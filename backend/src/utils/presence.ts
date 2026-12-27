@@ -1,4 +1,4 @@
-export const PRESENCE_STALE_MS = 95_000;
+export const PRESENCE_STALE_MS = 260_000;
 
 export function computeIsFreshlyOnline(
   isOnline: unknown,

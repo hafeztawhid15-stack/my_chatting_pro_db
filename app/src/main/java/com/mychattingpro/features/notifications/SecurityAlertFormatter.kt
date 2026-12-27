@@ -9,7 +9,8 @@ import com.mychattingpro.domain.models.SecurityAlertItem
 data class FormattedSecurityAlert(
     val title: String,
     val body: String,
-    val isUrgentLoginAlert: Boolean
+    val isUrgentLoginAlert: Boolean,
+    val isModerationAlert: Boolean = false
 )
 
 object SecurityAlertFormatter {
@@ -33,11 +34,7 @@ object SecurityAlertFormatter {
         atMs: Long,
         language: AppLanguage
     ): FormattedSecurityAlert {
-        val localizedCtx = context.createConfigurationContext(
-            android.content.res.Configuration(context.resources.configuration).apply {
-                setLocale(language.toLocale())
-            }
-        )
+        val localizedCtx = com.mychattingpro.core.localization.LocaleManager.localizedContext(context, language)
         return when (alertType) {
             "new_login" -> {
                 val title = localizedCtx.getString(R.string.security_new_login_title)
@@ -72,6 +69,34 @@ object SecurityAlertFormatter {
                 body = localizedCtx.getString(R.string.security_session_revoked_body),
                 isUrgentLoginAlert = false
             )
+            "account_warning" -> {
+                val reason = deviceName?.trim()?.takeIf { it.isNotEmpty() }
+                val body = if (reason != null) {
+                    localizedCtx.getString(R.string.security_account_warning_body_with_reason, reason)
+                } else {
+                    localizedCtx.getString(R.string.security_account_warning_body)
+                }
+                FormattedSecurityAlert(
+                    title = localizedCtx.getString(R.string.security_account_warning_title),
+                    body = body,
+                    isUrgentLoginAlert = false,
+                    isModerationAlert = true
+                )
+            }
+            "account_suspended" -> {
+                val reason = deviceName?.trim()?.takeIf { it.isNotEmpty() }
+                val body = if (reason != null) {
+                    localizedCtx.getString(R.string.security_account_suspended_body_with_reason, reason)
+                } else {
+                    localizedCtx.getString(R.string.security_account_suspended_body)
+                }
+                FormattedSecurityAlert(
+                    title = localizedCtx.getString(R.string.security_account_suspended_title),
+                    body = body,
+                    isUrgentLoginAlert = false,
+                    isModerationAlert = true
+                )
+            }
             else -> FormattedSecurityAlert(
                 title = localizedCtx.getString(R.string.security_generic_title),
                 body = localizedCtx.getString(R.string.security_generic_body),

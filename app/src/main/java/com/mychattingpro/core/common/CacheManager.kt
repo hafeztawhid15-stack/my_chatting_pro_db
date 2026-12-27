@@ -15,11 +15,10 @@ object CacheManager {
     suspend fun clearTemporaryCache(context: Context): Long = withContext(Dispatchers.IO) {
         var clearedBytes = 0L
 
-        // 1. Clear Coil memory + disk cache
+        // 1. Clear Coil in-memory cache only (keep durable offline image disk cache intact)
         runCatching {
             val loader = context.imageLoader
             loader.memoryCache?.clear()
-            loader.diskCache?.clear()
         }
 
         // 2. Clear temporary media & thumbnail subdirectories in app cacheDir ONLY
@@ -31,6 +30,32 @@ object CacheManager {
         )
 
         for (dir in tempDirs) {
+            if (dir.exists()) {
+                clearedBytes += deleteRecursivelySafe(dir)
+            }
+        }
+
+        clearedBytes
+    }
+
+    suspend fun clearAllUserMediaCache(context: Context): Long = withContext(Dispatchers.IO) {
+        var clearedBytes = clearTemporaryCache(context)
+
+        runCatching {
+            val loader = context.imageLoader
+            loader.memoryCache?.clear()
+            loader.diskCache?.clear()
+        }
+        clearedBytes += OfflineMediaCache.clearAll(context)
+
+        val userMediaCacheDirs = listOf(
+            File(context.cacheDir, "video_cache"),
+            File(context.cacheDir, "voice_cache"),
+            File(context.filesDir, "voice"),
+            File(context.filesDir, "saved_pictures")
+        )
+
+        for (dir in userMediaCacheDirs) {
             if (dir.exists()) {
                 clearedBytes += deleteRecursivelySafe(dir)
             }

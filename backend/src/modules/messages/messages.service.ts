@@ -5,6 +5,7 @@ import { ApiError } from '../../middleware/errorHandler';
 import { resolveStorageBucket, StorageClient } from '../../storage/supabaseStorage';
 import { RealtimeEnvelope } from '../../websocket/events';
 import { ConversationsService } from '../conversations/conversations.service';
+import { dispatchExternalPushOnly } from '../notifications/pushDispatcher';
 
 export type MessageType = 'text' | 'image' | 'video' | 'voice' | 'audio' | 'file' | 'call_log';
 
@@ -158,34 +159,28 @@ export class MessagesService {
       body: JSON.stringify({ memberIds, envelope, memberIsPrivate }),
     });
 
-    // Best-effort UnifiedPush fallback for recipients with registered external endpoints
+    // Best-effort UnifiedPush fallback for recipients
     if (typeof this.db.listNotificationEndpointsForUser === 'function') {
+      const senderProfile =
+        typeof this.db.getUserProfileBasic === 'function'
+          ? await this.db.getUserProfileBasic(senderId).catch(() => null)
+          : null;
+      const senderDisplayName = senderProfile?.display_name?.trim() || 'MY CHATTING PRO';
+
       await Promise.allSettled(
         recipientIds.map(async (rid) => {
-          const eps = await this.db.listNotificationEndpointsForUser(rid);
-          const targets = eps.filter(
-            (e) => e.transport === 'unified_push' && e.endpoint_url?.startsWith('https://')
-          );
-          if (targets.length === 0) return;
           const recipientIsPrivate = Boolean(memberIsPrivate[rid] ?? isPrivateScope);
-          const payload = JSON.stringify({
-            eventId: envelope.eventId,
+          await dispatchExternalPushOnly(this.env, this.db, rid, {
             category: 'message',
-            title: recipientIsPrivate ? 'MY CHATTING PRO' : 'New Message',
+            eventType: 'message.new',
+            title: recipientIsPrivate ? 'MY CHATTING PRO' : senderDisplayName,
             body: recipientIsPrivate ? 'New encrypted private message' : preview,
             conversationId: recipientIsPrivate ? undefined : input.conversationId,
+            messageId: recipientIsPrivate ? undefined : messageId,
+            senderName: recipientIsPrivate ? undefined : senderDisplayName,
+            eventId: envelope.eventId,
             isPrivate: recipientIsPrivate,
-            timestampMs: serverTimestampMs,
           });
-          await Promise.allSettled(
-            targets.map((ep) =>
-              fetch(ep.endpoint_url!, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: payload,
-              })
-            )
-          );
         })
       ).catch(() => undefined);
     }

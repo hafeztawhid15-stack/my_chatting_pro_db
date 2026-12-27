@@ -23,12 +23,35 @@ export interface Env {
   OWNER_MONITOR_KEY?: string;
   OWNER_USER_IDS?: string;
 
+  // Optional Backblaze B2 private-bucket storage secrets (preferred over Supabase Storage when configured)
+  B2_KEY_ID?: string;
+  B2_APPLICATION_KEY?: string;
+  B2_BUCKET_NAME?: string;
+  B2_BUCKET_ID?: string;
+
   // Optional dedicated TURN server credentials
   CLOUDFLARE_TURN_TOKEN_ID?: string;
   CLOUDFLARE_TURN_API_TOKEN?: string;
   STATIC_TURN_URLS?: string;
   STATIC_TURN_USERNAME?: string;
   STATIC_TURN_CREDENTIAL?: string;
+
+  // Optional GTSACM AI (Gemini API) secret stored in Cloudflare Worker Secrets
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+
+  // Optional Email OTP secrets for 4-step PIN reset (Brevo or Resend via Cloudflare Worker Secrets)
+  BREVO_API_KEY?: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+  EMAIL_FROM_NAME?: string;
+
+  // Optional Firebase Cloud Messaging (FCM HTTP v1) push secrets via Cloudflare Worker Secrets.
+  // Recommended: paste the entire Firebase Service Account JSON into FCM_SERVICE_ACCOUNT_JSON.
+  FCM_SERVICE_ACCOUNT_JSON?: string;
+  FCM_PROJECT_ID?: string;
+  FCM_CLIENT_EMAIL?: string;
+  FCM_PRIVATE_KEY?: string;
 }
 
 export interface AuthContext {

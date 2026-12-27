@@ -4,7 +4,9 @@ import android.content.Context
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import coil.request.CachePolicy
 import com.example.BuildConfig
+import com.mychattingpro.core.common.OfflineMediaCache
 import com.mychattingpro.core.datastore.AppPreferencesDataStore
 import com.mychattingpro.core.security.EncryptedTokenStore
 import com.mychattingpro.core.security.PrivateChatLockManager
@@ -24,7 +26,8 @@ class NetworkModule(
     context: Context,
     tokenStore: EncryptedTokenStore,
     prefsStore: AppPreferencesDataStore,
-    privateChatLockManager: PrivateChatLockManager = PrivateChatLockManager()
+    privateChatLockManager: PrivateChatLockManager = PrivateChatLockManager(),
+    onMaintenanceMode: (() -> Unit)? = null
 ) {
     val baseUrl: String = BuildConfig.CLOUDFLARE_API_BASE_URL
         .ifBlank { "https://my-chatting-pro-api.workers.dev" }
@@ -48,17 +51,21 @@ class NetworkModule(
         maxRequestsPerHost = 12
     }
 
+    val sessionRefreshCoordinator = SessionRefreshCoordinator(baseUrl, tokenStore, moshi)
+
+    private val apiHost: String? = runCatching { java.net.URI(baseUrl).host }.getOrNull()
+
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .dispatcher(httpDispatcher)
         .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
         .connectionPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
         .retryOnConnectionFailure(true)
-        .addInterceptor(AuthInterceptor(tokenStore, privateChatLockManager))
+        .addInterceptor(AuthInterceptor(tokenStore, privateChatLockManager, apiHost, onMaintenanceMode))
         .addInterceptor(loggingInterceptor)
-        .authenticator(TokenAuthenticator(baseUrl, tokenStore, moshi))
+        .authenticator(TokenAuthenticator(sessionRefreshCoordinator, apiHost))
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(300, TimeUnit.SECONDS)
         .build()
 
     private val wsOkHttpClient: OkHttpClient = OkHttpClient.Builder()
@@ -88,11 +95,16 @@ class NetworkModule(
         tokenStore = tokenStore,
         prefsStore = prefsStore,
         networkMonitor = networkMonitor,
-        moshi = moshi
+        moshi = moshi,
+        refreshCoordinator = sessionRefreshCoordinator
     )
 
     val imageLoader: ImageLoader = ImageLoader.Builder(context)
         .okHttpClient(okHttpClient)
+        .respectCacheHeaders(false)
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .networkCachePolicy(CachePolicy.ENABLED)
         .memoryCache {
             MemoryCache.Builder(context)
                 .maxSizePercent(0.25)
@@ -100,8 +112,8 @@ class NetworkModule(
         }
         .diskCache {
             DiskCache.Builder()
-                .directory(File(context.cacheDir, "image_cache"))
-                .maxSizePercent(0.08)
+                .directory(OfflineMediaCache.imageDiskCacheDir(context))
+                .maxSizeBytes(250L * 1024L * 1024L)
                 .build()
         }
         .crossfade(true)

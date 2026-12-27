@@ -2,7 +2,7 @@ import { Env } from '../../config/env';
 import { DatabaseClient } from '../../database/supabase';
 import { ApiError } from '../../middleware/errorHandler';
 import { recordAuditLog } from '../../security/audit';
-import { sanitizeAboutText, sanitizeDisplayName } from '../../security/validation';
+import { normalizeEmail, sanitizeAboutText, sanitizeDisplayName } from '../../security/validation';
 import { resolveStorageBucket, StorageClient } from '../../storage/supabaseStorage';
 import { computeIsFreshlyOnline } from '../../utils/presence';
 import { verifyPin } from '../auth/pin.crypto';
@@ -26,12 +26,16 @@ export class ProfilesService {
       displayName: row.display_name,
       about: row.about_text,
       avatarMediaId: row.avatar_media_id,
+      email: row.email ?? null,
       isOnline: computeIsFreshlyOnline(row.is_online, row.last_seen_ms),
       lastSeenMs: row.last_seen_ms,
     };
   }
 
-  async updateOwnProfile(userId: string, input: { displayName?: string; about?: string; avatarMediaId?: string | null }) {
+  async updateOwnProfile(
+    userId: string,
+    input: { displayName?: string; about?: string; avatarMediaId?: string | null; email?: string | null }
+  ) {
     const current = await this.getOwnProfile(userId);
     const nextName =
       input.displayName !== undefined
@@ -55,7 +59,29 @@ export class ProfilesService {
       }
     }
 
-    await this.db.updateOwnProfile(userId, nextName, nextAbout, nextAvatarId, Date.now());
+    const now = Date.now();
+    if (input.email !== undefined) {
+      const rawEmail = (input.email ?? '').trim();
+      if (!rawEmail) {
+        await this.db.updateUserEmail(userId, null, now);
+      } else {
+        const normalized = normalizeEmail(rawEmail);
+        if (!normalized) {
+          throw new ApiError(400, 'invalid_email', 'Please enter a valid email address.');
+        }
+        const existingOwner = await this.db.findUserByEmail(normalized);
+        if (existingOwner && existingOwner.id !== userId) {
+          throw new ApiError(
+            409,
+            'email_already_in_use',
+            'This email address is already linked to another account.'
+          );
+        }
+        await this.db.updateUserEmail(userId, normalized, now);
+      }
+    }
+
+    await this.db.updateOwnProfile(userId, nextName, nextAbout, nextAvatarId, now);
     return this.getOwnProfile(userId);
   }
 

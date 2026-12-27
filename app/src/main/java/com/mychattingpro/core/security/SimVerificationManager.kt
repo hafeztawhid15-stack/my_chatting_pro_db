@@ -60,7 +60,11 @@ class AndroidSimVerificationProvider(
             context,
             Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
-        return hasNumbers || hasState
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            hasNumbers && hasState
+        } else {
+            hasNumbers || hasState
+        }
     }
 
     @SuppressLint("MissingPermission", "HardwareIds")
@@ -83,6 +87,13 @@ class AndroidSimVerificationProvider(
 
         val hasReadyTelephonySlot = hasReadySimSlot(telephonyManager)
         if (activeSubs.isEmpty() && !hasReadyTelephonySlot) {
+            return SimCheckResult.NoSim
+        }
+
+        val defaultAbsent = runCatching {
+            telephonyManager.simState == TelephonyManager.SIM_STATE_ABSENT
+        }.getOrDefault(false)
+        if (defaultAbsent && !hasReadyTelephonySlot && activeSubs.isEmpty()) {
             return SimCheckResult.NoSim
         }
 
@@ -117,7 +128,7 @@ class AndroidSimVerificationProvider(
             }
 
             rawCandidates.forEach { candidate ->
-                normalizeSimCandidate(candidate, subIso)?.let { verifiedNumbers += it }
+                normalizeSimPhoneCandidate(candidate, subIso)?.let { verifiedNumbers += it }
             }
         }
 
@@ -137,7 +148,7 @@ class AndroidSimVerificationProvider(
             }
             val tmLine1 = runCatching { telephonyManager.line1Number }.getOrNull()
             if (!tmLine1.isNullOrBlank()) {
-                normalizeSimCandidate(tmLine1, tmIso)?.let { verifiedNumbers += it }
+                normalizeSimPhoneCandidate(tmLine1, tmIso)?.let { verifiedNumbers += it }
             }
         }
 
@@ -224,14 +235,36 @@ class AndroidSimVerificationProvider(
         return false
     }
 
-    private fun normalizeSimCandidate(raw: String?, simCountryIso: String?): String? {
-        val cleaned = raw?.trim().orEmpty()
-        if (cleaned.length < 6) return null
-        val country = if (!simCountryIso.isNullOrBlank() && simCountryIso.length == 2) {
-            CountryCatalog.findByIso(simCountryIso)
-        } else {
-            CountryCatalog.findByIso("BD")
+    companion object {
+        fun normalizeSimPhoneCandidate(raw: String?, simCountryIso: String?): String? {
+            var cleaned = raw?.trim().orEmpty()
+            if (cleaned.startsWith("tel:", ignoreCase = true)) {
+                cleaned = cleaned.substring(4).trim()
+            }
+            if (cleaned.length < 6) return null
+            if (cleaned.startsWith("00")) {
+                cleaned = "+${cleaned.drop(2)}"
+            }
+
+            val country = if (!simCountryIso.isNullOrBlank() && simCountryIso.length == 2) {
+                CountryCatalog.findByIso(simCountryIso)
+            } else {
+                CountryCatalog.findByIso("BD")
+            }
+
+            CountryCatalog.normalizeToE164(country, cleaned)?.let { return it }
+
+            if (!cleaned.startsWith("+")) {
+                val digits = cleaned.filter { it.isDigit() }
+                val callingDigits = country.callingCode.removePrefix("+")
+                if (digits.startsWith(callingDigits) && digits.length > callingDigits.length + 5) {
+                    CountryCatalog.normalizeToE164(country, "+$digits")?.let { return it }
+                }
+                if (digits.length >= 10) {
+                    CountryCatalog.normalizeToE164(country, "+$digits")?.let { return it }
+                }
+            }
+            return null
         }
-        return CountryCatalog.normalizeToE164(country, cleaned)
     }
 }

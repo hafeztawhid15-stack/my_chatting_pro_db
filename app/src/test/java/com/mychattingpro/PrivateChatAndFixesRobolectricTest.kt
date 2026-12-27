@@ -46,8 +46,7 @@ import com.mychattingpro.domain.repository.OwnerRepository
 import com.mychattingpro.domain.repository.PrivateChatRepository
 import com.mychattingpro.domain.repository.ProfileRepository
 import com.mychattingpro.domain.repository.SafetyRepository
-import com.mychattingpro.features.ads.InterstitialAdManager
-import com.mychattingpro.features.ads.findActivity
+import com.mychattingpro.core.common.findActivity
 import com.mychattingpro.features.chats.ChatsScreen
 import com.mychattingpro.features.chats.ChatsViewModel
 import com.mychattingpro.features.privatechat.PinGateMode
@@ -431,7 +430,6 @@ class PrivateChatAndFixesRobolectricTest {
                 SettingsScreen(
                     viewModel = settingsVm,
                     networkModule = networkModule,
-                    interstitialAdManager = InterstitialAdManager(context),
                     onOpenProfile = {},
                     onOpenNotificationSettings = {},
                     onOpenBlockedUsers = {},
@@ -448,6 +446,167 @@ class PrivateChatAndFixesRobolectricTest {
         composeRule.onNodeWithTag("settings_profile_card").assertIsDisplayed()
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_private_pin"))
         composeRule.onNodeWithTag("settings_private_pin").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_owner_monitor").assertDoesNotExist()
+    }
+
+    @Test
+    fun `settings wipe all data row and confirmation dialog localize cleanly in Bengali`() {
+        val prefs = AppPreferencesDataStore(context)
+        val tokenStore = InMemoryTokenStore(
+            StoredSession("u-1", "+8801712345678", "Tawhid", "Ready", null, "a", "r")
+        )
+        val networkModule = NetworkModule(context, tokenStore, prefs)
+        var wipeCalled = false
+        val fakeAuth = object : AuthRepository by FakeAuthRepo() {
+            override suspend fun wipeAllMediaAndChats(): Result<Unit> {
+                wipeCalled = true
+                return Result.success(Unit)
+            }
+        }
+        val settingsVm = SettingsViewModel(
+            appContext = context,
+            prefsStore = prefs,
+            tokenStore = tokenStore,
+            authRepository = fakeAuth,
+            safetyRepository = FakeSafetyRepo(),
+            ownerRepository = FakeOwnerRepo(),
+            privateChatRepository = FakePrivateChatRepository()
+        )
+
+        composeRule.setContent {
+            com.mychattingpro.core.localization.ProvideAppLocalization(AppLanguage.BENGALI) {
+                MyChattingProTheme {
+                    SettingsScreen(
+                        viewModel = settingsVm,
+                        networkModule = networkModule,
+                        onOpenProfile = {},
+                        onOpenNotificationSettings = {},
+                        onOpenBlockedUsers = {},
+                        onOpenActiveDevices = {},
+                        onOpenChangeLoginPin = {},
+                        onOpenRecoveryCode = {},
+                        onOpenForgotLoginPin = {},
+                        onLoggedOutOrDeleted = {}
+                    )
+                }
+            }
+        }
+        testDispatcher.scheduler.advanceUntilIdle()
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_check_updates"))
+        composeRule.onNodeWithTag("settings_wipe_all_data").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_wipe_all_data_confirm").assertIsDisplayed()
+        composeRule.onNodeWithText("সব ছবি, মিডিয়া, ভিডিও ও চ্যাট মুছবেন?").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_wipe_all_data_confirm").performClick()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            testDispatcher.scheduler.advanceUntilIdle()
+            wipeCalled
+        }
+        assertTrue(wipeCalled)
+    }
+
+    @Test
+    fun `message details sheet offers Save Video button in Bengali and English`() {
+        var saveClicked = false
+        val videoMsg = Message(
+            id = "m-vid-1",
+            conversationId = "c-1",
+            senderId = "u-2",
+            clientMessageId = "cid-vid-1",
+            type = MessageType.VIDEO,
+            bodyText = null,
+            media = MediaAttachment(
+                id = "med-vid-1",
+                category = "video",
+                originalFilename = "clip.mp4",
+                mimeType = "video/mp4",
+                sizeBytes = 4096L,
+                durationMs = 5000L
+            ),
+            status = com.mychattingpro.domain.models.MessageStatus.DELIVERED,
+            createdAtMs = 1_700_000_000_000L
+        )
+        composeRule.setContent {
+            com.mychattingpro.core.localization.ProvideAppLocalization(AppLanguage.BENGALI) {
+                MyChattingProTheme {
+                    com.mychattingpro.features.messages.MessageDetailsSheet(
+                        message = videoMsg,
+                        isMine = false,
+                        language = AppLanguage.BENGALI,
+                        onReply = {},
+                        onCopy = {},
+                        onShare = {},
+                        onSaveMedia = { saveClicked = true },
+                        onRetry = {},
+                        onDeleteForMe = {},
+                        onDeleteForEveryone = {},
+                        onReportClick = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("ভিডিও সেভ করুন").assertExists()
+        composeRule.onNodeWithTag("sheet_save_message").assertExists().performClick()
+        assertTrue(saveClicked)
+    }
+
+    @Test
+    fun `call viewmodel toggles ring light on video calls and ignores audio calls`() = runTest {
+        val prefs = AppPreferencesDataStore(context)
+        val tokenStore = InMemoryTokenStore(
+            StoredSession("u-1", "+8801712345678", "Tawhid", "Ready", null, "a", "r")
+        )
+        val networkModule = NetworkModule(context, tokenStore, prefs)
+        val fakeCallRepo = object : com.mychattingpro.domain.repository.CallRepository {
+            override fun observeCallHistory() = flowOf(emptyList<com.mychattingpro.domain.models.CallHistoryItem>())
+            override suspend fun refreshCallHistory(filter: com.mychattingpro.domain.models.CallHistoryFilter) =
+                Result.success(emptyList<com.mychattingpro.domain.models.CallHistoryItem>())
+            override suspend fun fetchIceServers() = Result.success(emptyList<com.mychattingpro.domain.models.IceServerConfig>() to false)
+            override suspend fun initiateCall(conversationId: String, calleeId: String, isVideo: Boolean) = Result.success("c-1")
+            override suspend fun updateCallState(callId: String, action: String) = Result.success(Unit)
+        }
+
+        val audioVm = com.mychattingpro.features.calls.CallViewModel(
+            context = context,
+            initialCallId = "c-audio",
+            conversationId = "conv-1",
+            peerUserId = "u-2",
+            isVideo = false,
+            isIncoming = false,
+            callRepository = fakeCallRepo,
+            socketManager = networkModule.realtimeSocketManager,
+            networkMonitor = networkModule.networkMonitor
+        )
+        audioVm.toggleRingLight()
+        assertFalse(audioVm.uiState.value.isRingLightOn)
+
+        val videoVm = com.mychattingpro.features.calls.CallViewModel(
+            context = context,
+            initialCallId = "c-video",
+            conversationId = "conv-1",
+            peerUserId = "u-2",
+            isVideo = true,
+            isIncoming = false,
+            callRepository = fakeCallRepo,
+            socketManager = networkModule.realtimeSocketManager,
+            networkMonitor = networkModule.networkMonitor
+        )
+        assertFalse(videoVm.uiState.value.isRingLightOn)
+        videoVm.toggleRingLight()
+        assertTrue(videoVm.uiState.value.isRingLightOn)
+        videoVm.toggleRingLight()
+        assertFalse(videoVm.uiState.value.isRingLightOn)
+
+        videoVm.toggleRingLight()
+        assertTrue(videoVm.uiState.value.isRingLightOn)
+        videoVm.endCall {}
+        advanceUntilIdle()
+        assertFalse(videoVm.uiState.value.isRingLightOn)
     }
 
     @Test
@@ -480,7 +639,7 @@ class PrivateChatAndFixesRobolectricTest {
         }
         testDispatcher.scheduler.advanceUntilIdle()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("profile_retry_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_inline_retry_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("profile_edit_toggle_button").assertIsDisplayed().performClick()
         testDispatcher.scheduler.advanceUntilIdle()
         composeRule.waitForIdle()

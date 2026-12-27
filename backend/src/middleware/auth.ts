@@ -2,6 +2,46 @@ import { Context, Next } from 'hono';
 import { AuthContext, Env } from '../config/env';
 import { createSupabaseDb, DatabaseClient } from '../database/supabase';
 import { sha256Hex, verifyJwt } from '../security/jwt';
+import { extractCloudflareApproxGeo } from '../utils/geo';
+
+const GEO_UPDATE_THROTTLE_MS = 5 * 60 * 1000;
+const GEO_CACHE_MAX_SIZE = 2000;
+const lastGeoUpdateByUser = new Map<string, { sig: string; atMs: number }>();
+
+function maybeUpdateApproxGeo(
+  c: Context<{ Bindings: Env; Variables: AppVariables }>,
+  db: DatabaseClient,
+  userId: string
+): void {
+  if (typeof db.updateUserApproxLocation !== 'function') return;
+  const geo = extractCloudflareApproxGeo(c.req.raw);
+  if (!geo.city && !geo.country) return;
+
+  const now = Date.now();
+  const sig = `${geo.city ?? ''}|${geo.country ?? ''}`;
+  const prev = lastGeoUpdateByUser.get(userId);
+  if (prev && prev.sig === sig && now - prev.atMs < GEO_UPDATE_THROTTLE_MS) {
+    return;
+  }
+
+  if (lastGeoUpdateByUser.size >= GEO_CACHE_MAX_SIZE) {
+    const oldestKey = lastGeoUpdateByUser.keys().next().value;
+    if (oldestKey) lastGeoUpdateByUser.delete(oldestKey);
+  }
+  lastGeoUpdateByUser.set(userId, { sig, atMs: now });
+
+  const geoPromise = db
+    .updateUserApproxLocation(userId, geo.city, geo.country, now)
+    .catch(() => {
+      // Allow retry on next request if persistence fails
+      lastGeoUpdateByUser.delete(userId);
+    });
+  try {
+    c.executionCtx.waitUntil(geoPromise);
+  } catch {
+    void geoPromise;
+  }
+}
 
 export type AppVariables = {
   auth: AuthContext;
@@ -61,7 +101,19 @@ export async function authMiddleware(
   const db = createSupabaseDb(c.env);
   const session = await db.verifyActiveSession(payload.sid, payload.sub);
 
-  if (!session || session.revoked_at_ms !== null || session.account_status !== 'active') {
+  if (!session || session.revoked_at_ms !== null) {
+    return c.json({ error: 'session_revoked', message: 'Session is no longer active' }, 401);
+  }
+  if (session.account_status === 'suspended') {
+    return c.json(
+      {
+        error: 'account_suspended',
+        message: 'Your account has been suspended and this phone number is permanently blocked.',
+      },
+      403
+    );
+  }
+  if (session.account_status !== 'active') {
     return c.json({ error: 'session_revoked', message: 'Session is no longer active' }, 401);
   }
 
@@ -72,6 +124,7 @@ export async function authMiddleware(
     userRole: session.user_role === 'owner' ? 'owner' : 'user',
   });
   c.set('db', db);
+  maybeUpdateApproxGeo(c, db, payload.sub);
   await next();
 }
 

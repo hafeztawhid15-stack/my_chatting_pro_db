@@ -15,10 +15,17 @@ import okhttp3.Route
 
 class AuthInterceptor(
     private val tokenStore: EncryptedTokenStore,
-    private val privateChatLockManager: PrivateChatLockManager? = null
+    private val privateChatLockManager: PrivateChatLockManager? = null,
+    private val allowedApiHost: String? = null,
+    private val onMaintenanceMode: (() -> Unit)? = null
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
+        if (!allowedApiHost.isNullOrBlank() &&
+            !original.url.host.equals(allowedApiHost, ignoreCase = true)
+        ) {
+            return chain.proceed(original)
+        }
         val path = original.url.encodedPath
         if (path.endsWith("/v1/auth/login") ||
             path.endsWith("/v1/auth/register") ||
@@ -46,63 +53,38 @@ class AuthInterceptor(
             if (peek?.contains("private_chat_locked") == true) {
                 privateChatLockManager?.lock()
             }
+        } else if (response.code == 503 && !path.contains("/v1/owner/")) {
+            val peek = runCatching { response.peekBody(512).string() }.getOrNull()
+            if (peek?.contains("maintenance_mode") == true) {
+                onMaintenanceMode?.invoke()
+            }
         }
         return response
     }
 }
 
 class TokenAuthenticator(
-    private val baseUrl: String,
-    private val tokenStore: EncryptedTokenStore,
-    private val moshi: Moshi
+    private val refreshCoordinator: SessionRefreshCoordinator,
+    private val allowedApiHost: String? = null
 ) : Authenticator {
 
-    private val lock = Any()
-    private val refreshClient = OkHttpClient.Builder().build()
-
     override fun authenticate(route: Route?, response: Response): Request? {
+        if (!allowedApiHost.isNullOrBlank() &&
+            !response.request.url.host.equals(allowedApiHost, ignoreCase = true)
+        ) {
+            return null
+        }
         if (responseCount(response) >= 2) return null
         val path = response.request.url.encodedPath
         if (path.endsWith("/v1/auth/refresh") || path.endsWith("/v1/auth/login")) return null
 
-        synchronized(lock) {
-            val currentSession = tokenStore.currentSessionOrNull()
-                ?: runBlocking { tokenStore.getSession() }
-                ?: return null
-            val requestAuth = response.request.header("Authorization")?.removePrefix("Bearer ")?.trim()
-
-            // Another thread already refreshed the token
-            if (requestAuth != null && requestAuth != currentSession.accessToken) {
-                return response.request.newBuilder()
-                    .header("Authorization", "Bearer ${currentSession.accessToken}")
-                    .build()
-            }
-
-            val reqAdapter = moshi.adapter(RefreshRequestDto::class.java)
-            val respAdapter = moshi.adapter(RefreshResponseDto::class.java)
-            val bodyJson = reqAdapter.toJson(RefreshRequestDto(currentSession.refreshToken))
-            val refreshReq = Request.Builder()
-                .url("${baseUrl.trimEnd('/')}/v1/auth/refresh")
-                .post(bodyJson.toRequestBody("application/json".toMediaType()))
+        val requestAuth = response.request.header("Authorization")?.removePrefix("Bearer ")?.trim()
+        return when (val result = refreshCoordinator.refreshSync(attemptedAccessToken = requestAuth)) {
+            is RefreshSessionResult.Success -> response.request.newBuilder()
+                .header("Authorization", "Bearer ${result.accessToken}")
                 .build()
-
-            return try {
-                refreshClient.newCall(refreshReq).execute().use { refreshResp ->
-                    if (!refreshResp.isSuccessful) {
-                        if (refreshResp.code == 401) {
-                            runBlocking { tokenStore.clearSession() }
-                        }
-                        return null
-                    }
-                    val parsed = refreshResp.body?.string()?.let { respAdapter.fromJson(it) } ?: return null
-                    runBlocking { tokenStore.updateTokens(parsed.accessToken, parsed.refreshToken) }
-                    response.request.newBuilder()
-                        .header("Authorization", "Bearer ${parsed.accessToken}")
-                        .build()
-                }
-            } catch (_: Exception) {
-                null
-            }
+            RefreshSessionResult.SessionRevoked,
+            RefreshSessionResult.TransientFailure -> null
         }
     }
 

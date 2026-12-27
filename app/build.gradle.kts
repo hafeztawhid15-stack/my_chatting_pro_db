@@ -6,6 +6,10 @@ plugins {
   alias(libs.plugins.secrets)
 }
 
+if (file("google-services.json").exists()) {
+  apply(plugin = "com.google.gms.google-services")
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -105,7 +109,8 @@ dependencies {
   implementation(libs.androidx.media3.ui)
   implementation(libs.stream.webrtc.android)
   implementation(libs.libphonenumber)
-  implementation(libs.play.services.ads)
+  implementation(platform(libs.firebase.bom))
+  implementation(libs.firebase.messaging)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

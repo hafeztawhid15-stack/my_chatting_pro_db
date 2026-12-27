@@ -8,8 +8,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -37,12 +42,17 @@ open class EncryptedTokenStore(private val context: Context) {
     private val keyAlias = "my_chatting_pro_session_aes_key"
     private val keyCipherPayload = stringPreferencesKey("encrypted_session_blob")
     private val keyOwnerMonitorCipher = stringPreferencesKey("encrypted_owner_key_blob")
+    private val storeMutex = Mutex()
+    private val keyLock = Any()
 
     @Volatile
     private var cachedSession: StoredSession? = null
 
     @Volatile
     private var hasLoadedSession = false
+
+    private val _isSessionLoaded = MutableStateFlow(false)
+    open val isSessionLoaded: StateFlow<Boolean> = _isSessionLoaded.asStateFlow()
 
     fun currentSessionOrNull(): StoredSession? = if (hasLoadedSession) cachedSession else null
 
@@ -66,18 +76,46 @@ open class EncryptedTokenStore(private val context: Context) {
 
     open val sessionFlow: Flow<StoredSession?> = context.tokenDataStore.data.map { prefs ->
         val encoded = prefs[keyCipherPayload]
-        val parsed = encoded?.let { decryptSession(it) }
-        cachedSession = parsed
-        hasLoadedSession = true
-        parsed
+        if (encoded == null) {
+            cachedSession = null
+            hasLoadedSession = true
+            _isSessionLoaded.value = true
+            null
+        } else {
+            val parsed = decryptSession(encoded)
+            if (parsed != null) {
+                cachedSession = parsed
+                hasLoadedSession = true
+                _isSessionLoaded.value = true
+                parsed
+            } else {
+                // Keep cached session if transient KeyStore error occurs while encrypted blob still exists
+                hasLoadedSession = true
+                _isSessionLoaded.value = true
+                cachedSession
+            }
+        }
     }
 
+    open suspend fun hasStoredSessionBlob(): Boolean = runCatching {
+        context.tokenDataStore.data.first()[keyCipherPayload] != null
+    }.getOrDefault(false)
+
     open suspend fun getSession(): StoredSession? {
-        if (hasLoadedSession) return cachedSession
-        return sessionFlow.first()
+        if (hasLoadedSession && cachedSession != null) return cachedSession
+        return storeMutex.withLock {
+            if (hasLoadedSession && cachedSession != null) return@withLock cachedSession
+            sessionFlow.first()
+        }
     }
 
     open suspend fun saveSession(session: StoredSession) {
+        storeMutex.withLock {
+            saveSessionLocked(session)
+        }
+    }
+
+    private suspend fun saveSessionLocked(session: StoredSession) {
         val raw = listOf(
             session.userId,
             session.phoneE164,
@@ -97,19 +135,29 @@ open class EncryptedTokenStore(private val context: Context) {
     }
 
     suspend fun updateTokens(accessToken: String, refreshToken: String) {
-        val current = getSession() ?: return
-        saveSession(current.copy(accessToken = accessToken, refreshToken = refreshToken))
+        storeMutex.withLock {
+            val current = cachedSession ?: sessionFlow.first() ?: run {
+                val blob = runCatching { context.tokenDataStore.data.first()[keyCipherPayload] }.getOrNull()
+                blob?.let { decryptSession(it) }
+            } ?: return@withLock
+            saveSessionLocked(current.copy(accessToken = accessToken, refreshToken = refreshToken))
+        }
     }
 
     open suspend fun updateUserProfile(displayName: String, about: String, avatarMediaId: String?) {
-        val current = getSession() ?: return
-        saveSession(
-            current.copy(
-                displayName = displayName,
-                about = about,
-                avatarMediaId = avatarMediaId
+        storeMutex.withLock {
+            val current = cachedSession ?: sessionFlow.first() ?: run {
+                val blob = runCatching { context.tokenDataStore.data.first()[keyCipherPayload] }.getOrNull()
+                blob?.let { decryptSession(it) }
+            } ?: return@withLock
+            saveSessionLocked(
+                current.copy(
+                    displayName = displayName,
+                    about = about,
+                    avatarMediaId = avatarMediaId
+                )
             )
-        )
+        }
     }
 
     open suspend fun saveOwnerKey(ownerKey: String?) {
@@ -122,6 +170,10 @@ open class EncryptedTokenStore(private val context: Context) {
         }
     }
 
+    open val hasOwnerKeyFlow: Flow<Boolean> = context.tokenDataStore.data.map { prefs ->
+        !prefs[keyOwnerMonitorCipher].isNullOrBlank()
+    }
+
     open suspend fun getOwnerKey(): String? {
         val prefs = context.tokenDataStore.data.first()
         val encoded = prefs[keyOwnerMonitorCipher] ?: return null
@@ -129,26 +181,41 @@ open class EncryptedTokenStore(private val context: Context) {
     }
 
     open suspend fun clearSession() {
-        cachedSession = null
-        hasLoadedSession = true
-        context.tokenDataStore.edit { it.clear() }
+        storeMutex.withLock {
+            cachedSession = null
+            hasLoadedSession = true
+            _isSessionLoaded.value = true
+            context.tokenDataStore.edit { it.clear() }
+        }
     }
 
-    private fun getOrCreateKey(): SecretKey {
-        return runCatching {
-            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            val existing = keyStore.getKey(keyAlias, null) as? SecretKey
-            if (existing != null) return existing
-            generateKeyStoreAesKey()
-        }.getOrElse { firstErr ->
-            SafeLogger.w("EncryptedTokenStore", "KeyStore load failed, resetting alias: ${firstErr.javaClass.simpleName}")
-            runCatching {
+    private fun getOrCreateKey(allowRecreate: Boolean = true): SecretKey? = synchronized(keyLock) {
+        val backoffs = longArrayOf(0L, 60L, 150L, 300L, 600L)
+        for (waitMs in backoffs) {
+            if (waitMs > 0L) runCatching { Thread.sleep(waitMs) }
+            val existing = runCatching {
                 val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 if (keyStore.containsAlias(keyAlias)) {
-                    keyStore.deleteEntry(keyAlias)
+                    keyStore.getKey(keyAlias, null) as? SecretKey
+                } else {
+                    null
                 }
+            }.getOrNull()
+            if (existing != null) return@synchronized existing
+        }
+
+        if (!allowRecreate) return@synchronized null
+
+        return@synchronized runCatching {
+            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (keyStore.containsAlias(keyAlias)) {
+                (keyStore.getKey(keyAlias, null) as? SecretKey) ?: generateKeyStoreAesKey()
+            } else {
+                generateKeyStoreAesKey()
             }
-            generateKeyStoreAesKey()
+        }.getOrElse { firstErr ->
+            SafeLogger.w("EncryptedTokenStore", "KeyStore load failed: ${firstErr.javaClass.simpleName}")
+            null
         }
     }
 
@@ -166,19 +233,35 @@ open class EncryptedTokenStore(private val context: Context) {
         return generator.generateKey()
     }
 
-    private fun encryptString(plain: String): String {
-        return try {
-            performAesGcmEncrypt(plain, getOrCreateKey())
-        } catch (e: Exception) {
-            SafeLogger.w("EncryptedTokenStore", "Encrypt retry after resetting key: ${e.javaClass.simpleName}")
+    private fun encryptString(plain: String): String = synchronized(keyLock) {
+        val retryDelays = longArrayOf(0L, 100L, 250L)
+        var lastErr: Exception? = null
+        for (waitMs in retryDelays) {
+            if (waitMs > 0L) runCatching { Thread.sleep(waitMs) }
+            try {
+                val key = getOrCreateKey(allowRecreate = true) ?: generateKeyStoreAesKey()
+                return@synchronized performAesGcmEncrypt(plain, key)
+            } catch (e: Exception) {
+                lastErr = e
+                SafeLogger.w("EncryptedTokenStore", "Encrypt attempt failed: ${e.javaClass.simpleName}")
+            }
+        }
+        // Only recreate key if it is missing or permanently invalidated — never wipe on transient hiccups
+        val shouldRecreate = lastErr is android.security.keystore.KeyPermanentlyInvalidatedException ||
+            runCatching {
+                val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                !keyStore.containsAlias(keyAlias)
+            }.getOrDefault(false)
+        if (shouldRecreate) {
             runCatching {
                 val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 if (keyStore.containsAlias(keyAlias)) {
                     keyStore.deleteEntry(keyAlias)
                 }
             }
-            performAesGcmEncrypt(plain, generateKeyStoreAesKey())
+            return@synchronized performAesGcmEncrypt(plain, generateKeyStoreAesKey())
         }
+        throw lastErr ?: IllegalStateException("KeyStore encryption failed")
     }
 
     private fun performAesGcmEncrypt(plain: String, key: SecretKey): String {
@@ -191,19 +274,24 @@ open class EncryptedTokenStore(private val context: Context) {
         return "$ivB64:$dataB64"
     }
 
-    private fun decryptPlainString(encoded: String): String? {
-        return try {
-            val parts = encoded.split(":", limit = 2)
-            if (parts.size != 2) return null
-            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-            val cipherBytes = Base64.decode(parts[1], Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-        } catch (e: Exception) {
-            SafeLogger.e("EncryptedTokenStore", "Failed to decrypt value", e.javaClass.simpleName)
-            null
+    private fun decryptPlainString(encoded: String): String? = synchronized(keyLock) {
+        val parts = encoded.split(":", limit = 2)
+        if (parts.size != 2) return null
+        val backoffs = longArrayOf(0L, 100L, 250L, 500L)
+        for (waitMs in backoffs) {
+            if (waitMs > 0L) runCatching { Thread.sleep(waitMs) }
+            try {
+                val key = getOrCreateKey(allowRecreate = false) ?: continue
+                val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+                val cipherBytes = Base64.decode(parts[1], Base64.NO_WRAP)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                return@synchronized String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            } catch (e: Exception) {
+                SafeLogger.e("EncryptedTokenStore", "Decrypt attempt failed", e.javaClass.simpleName)
+            }
         }
+        return@synchronized null
     }
 
     private fun decryptSession(encoded: String): StoredSession? {

@@ -15,6 +15,7 @@ import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -26,7 +27,10 @@ import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.mychattingpro.MainActivity
+import com.mychattingpro.core.common.findActivity
 import com.mychattingpro.core.datastore.AppPreferences
+import com.mychattingpro.core.localization.AppLanguage
+import com.mychattingpro.core.localization.LocaleManager
 import com.mychattingpro.features.calls.IncomingCallActionReceiver
 import java.util.Collections
 
@@ -40,8 +44,11 @@ class AppNotificationManager(private val context: Context) {
     companion object {
         const val CHANNEL_MESSAGES = "mcp_messages_v2"
         const val CHANNEL_CALLS = "mcp_calls_v2"
+        const val CHANNEL_MISSED_CALLS = "mcp_missed_calls_v1"
         const val CHANNEL_SECURITY = "mcp_security_v2"
+        const val CHANNEL_MODERATION = "mcp_moderation_v1"
         const val CHANNEL_ACCOUNT = "mcp_account_v2"
+        const val CHANNEL_REPORTS = "mcp_reports_v1"
         const val CHANNEL_SYNC = "mcp_realtime_sync"
 
         const val EXTRA_CALL_ID = "callId"
@@ -56,6 +63,90 @@ class AppNotificationManager(private val context: Context) {
         const val EXTRA_NAVIGATE_TO = "navigate_to"
         const val NAV_ACTIVE_DEVICES = "active_devices"
         const val NAV_NOTIFICATIONS = "notifications"
+        const val NAV_CALL_HISTORY = "call_history"
+        const val NAV_OWNER_MONITOR = "owner_monitor"
+        const val NAV_OWNER_REPORTS = "owner_reports"
+
+        fun canUseFullScreenIntent(context: Context): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.canUseFullScreenIntent() ?: true
+            } else {
+                true
+            }
+        }
+
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+            } else {
+                true
+            }
+        }
+
+        fun hasNotificationPermission(context: Context): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+        }
+
+        private fun tryStartSettingsIntent(context: Context, intent: Intent): Boolean {
+            val isActivityContext = context.findActivity() != null
+            if (!isActivityContext) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
+
+        fun openBatteryOptimizationSettings(context: Context): Boolean {
+            val pkgUri = Uri.parse("package:${context.packageName}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                if (tryStartSettingsIntent(context, listIntent)) return true
+            }
+            val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = pkgUri
+            }
+            return tryStartSettingsIntent(context, appDetails)
+        }
+
+        fun openFullScreenIntentSettings(context: Context): Boolean {
+            val pkgUri = Uri.parse("package:${context.packageName}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val direct = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                    data = pkgUri
+                }
+                if (tryStartSettingsIntent(context, direct)) return true
+            }
+            if (openAppNotificationSettings(context)) return true
+            val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = pkgUri
+            }
+            return tryStartSettingsIntent(context, appDetails)
+        }
+
+        fun openAppNotificationSettings(context: Context): Boolean {
+            val pkgUri = Uri.parse("package:${context.packageName}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val notifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+                if (tryStartSettingsIntent(context, notifIntent)) return true
+            }
+            val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = pkgUri
+            }
+            return tryStartSettingsIntent(context, appDetails)
+        }
     }
 
     private val displayedEventIds: MutableSet<String> = Collections.synchronizedSet(
@@ -83,8 +174,13 @@ class AppNotificationManager(private val context: Context) {
         createChannels()
     }
 
-    fun createChannels() {
+    fun createChannels(language: AppLanguage? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val resCtx = if (language != null) {
+                LocaleManager.localizedContext(context, language)
+            } else {
+                context
+            }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             // Delete legacy silent channels so devices upgrade cleanly to active-sound channels.
             runCatching { nm.deleteNotificationChannel("mcp_messages") }
@@ -94,7 +190,7 @@ class AppNotificationManager(private val context: Context) {
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_MESSAGES,
-                    context.getString(R.string.notif_channel_messages),
+                    resCtx.getString(R.string.notif_channel_messages),
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     setSound(Settings.System.DEFAULT_NOTIFICATION_URI, notifAudioAttributes)
@@ -108,7 +204,7 @@ class AppNotificationManager(private val context: Context) {
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_CALLS,
-                    context.getString(R.string.notif_channel_calls),
+                    resCtx.getString(R.string.notif_channel_calls),
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     setSound(null, null)
@@ -120,7 +216,7 @@ class AppNotificationManager(private val context: Context) {
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_SECURITY,
-                    context.getString(R.string.notif_channel_security),
+                    resCtx.getString(R.string.notif_channel_security),
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     setSound(Settings.System.DEFAULT_NOTIFICATION_URI, notifAudioAttributes)
@@ -130,8 +226,20 @@ class AppNotificationManager(private val context: Context) {
             )
             nm.createNotificationChannel(
                 NotificationChannel(
+                    CHANNEL_MODERATION,
+                    resCtx.getString(R.string.notif_channel_moderation),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    setSound(Settings.System.DEFAULT_NOTIFICATION_URI, notifAudioAttributes)
+                    enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setBypassDnd(true)
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
                     CHANNEL_ACCOUNT,
-                    context.getString(R.string.notif_channel_account),
+                    resCtx.getString(R.string.notif_channel_account),
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     setSound(Settings.System.DEFAULT_NOTIFICATION_URI, notifAudioAttributes)
@@ -140,8 +248,30 @@ class AppNotificationManager(private val context: Context) {
             )
             nm.createNotificationChannel(
                 NotificationChannel(
+                    CHANNEL_MISSED_CALLS,
+                    resCtx.getString(R.string.notif_missed_calls_label),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    setSound(Settings.System.DEFAULT_NOTIFICATION_URI, notifAudioAttributes)
+                    enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_REPORTS,
+                    resCtx.getString(R.string.notif_channel_reports),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    setSound(Settings.System.DEFAULT_NOTIFICATION_URI, notifAudioAttributes)
+                    enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
                     CHANNEL_SYNC,
-                    context.getString(R.string.notif_channel_sync),
+                    resCtx.getString(R.string.notif_channel_sync),
                     NotificationManager.IMPORTANCE_LOW
                 )
             )
@@ -194,23 +324,24 @@ class AppNotificationManager(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val lCtx = LocaleManager.localizedContext(context, prefs.language)
         val bodyText = if (prefs.showMessagePreview && !previewText.isNullOrBlank()) {
             previewText.take(120)
         } else {
-            context.getString(R.string.notif_new_message_body)
+            lCtx.getString(R.string.notif_new_message_body)
         }
         val senderPerson = Person.Builder()
-            .setName(senderName.ifBlank { context.getString(R.string.app_name) })
+            .setName(senderName.ifBlank { lCtx.getString(R.string.app_name) })
             .build()
         val mePerson = Person.Builder()
-            .setName(context.getString(R.string.app_name))
+            .setName(lCtx.getString(R.string.app_name))
             .build()
         val messagingStyle = NotificationCompat.MessagingStyle(mePerson)
             .addMessage(bodyText, System.currentTimeMillis(), senderPerson)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notif_chat)
-            .setContentTitle(context.getString(R.string.notif_new_message_title, senderName))
+            .setContentTitle(lCtx.getString(R.string.notif_new_message_title, senderName))
             .setContentText(bodyText)
             .setStyle(messagingStyle)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -276,10 +407,11 @@ class AppNotificationManager(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val lCtx = LocaleManager.localizedContext(context, prefs.language)
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notif_chat)
-            .setContentTitle(context.getString(R.string.app_name))
-            .setContentText(context.getString(R.string.notif_private_message_body))
+            .setContentTitle(lCtx.getString(R.string.app_name))
+            .setContentText(lCtx.getString(R.string.notif_private_message_body))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -356,16 +488,17 @@ class AppNotificationManager(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val safeCallerName = callerName.ifBlank { context.getString(R.string.app_name) }
+        val lCtx = LocaleManager.localizedContext(context, prefs.language)
+        val safeCallerName = callerName.ifBlank { lCtx.getString(R.string.app_name) }
         val callerPerson = Person.Builder()
             .setName(safeCallerName)
             .setImportant(true)
             .build()
 
         val subtitle = if (isVideo) {
-            context.getString(R.string.call_incoming_video)
+            lCtx.getString(R.string.call_incoming_video)
         } else {
-            context.getString(R.string.call_incoming_audio)
+            lCtx.getString(R.string.call_incoming_audio)
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_CALLS)
@@ -381,6 +514,7 @@ class AppNotificationManager(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
+            .setTimeoutAfter(50_000L)
             .setSilent(true)
             .setContentIntent(fullScreenPi)
             .setFullScreenIntent(fullScreenPi, true)
@@ -402,15 +536,31 @@ class AppNotificationManager(private val context: Context) {
         }
         if (!canPostSystemNotif) return
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_NAVIGATE_TO, NAV_CALL_HISTORY)
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            callId.hashCode() + 1,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val lCtx = LocaleManager.localizedContext(context, prefs.language)
+        val builder = NotificationCompat.Builder(context, CHANNEL_MISSED_CALLS)
             .setSmallIcon(R.drawable.ic_notif_chat)
-            .setContentTitle(callerName.ifBlank { context.getString(R.string.app_name) })
-            .setContentText(context.getString(R.string.notif_missed_call_body))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentTitle(callerName.ifBlank { lCtx.getString(R.string.app_name) })
+            .setContentText(lCtx.getString(R.string.notif_missed_call_body))
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+            .setContentIntent(pi)
         if (!prefs.messageSoundEnabled) {
             builder.setSilent(true)
         } else {
+            builder.setSilent(false)
             builder.setSound(resolveSystemNotificationUriForBuilder())
             if (prefs.vibrationEnabled) {
                 builder.setDefaults(Notification.DEFAULT_VIBRATE)
@@ -426,22 +576,33 @@ class AppNotificationManager(private val context: Context) {
         body: String,
         alertType: String,
         prefs: AppPreferences,
-        eventId: String? = null
+        eventId: String? = null,
+        isAppForeground: Boolean = false
     ) {
+        val isModerationAlert = alertType == "account_warning" || alertType == "account_suspended"
         val isAccountEvent = alertType == "account_deleted" || alertType == "recovery_code_updated"
-        if (!prefs.notificationsEnabled) return
-        if (isAccountEvent && !prefs.accountAlertsEnabled) return
-        if (!isAccountEvent && !prefs.securityAlertsEnabled) return
+        if (!isModerationAlert) {
+            if (!prefs.notificationsEnabled) return
+            if (isAccountEvent && !prefs.accountAlertsEnabled) return
+            if (!isAccountEvent && !prefs.securityAlertsEnabled) return
+        }
         if (!markEventSeen(eventId)) return
 
         val canPostSystemNotif = hasNotificationPermission()
-        if (!canPostSystemNotif && prefs.inAppAlertsEnabled) {
+        if (isModerationAlert && (!canPostSystemNotif || isAppForeground)) {
+            playLiveMessageSound(customSoundUri = null, prefs = prefs)
+            playMessageVibration(prefs = prefs)
+        } else if (!canPostSystemNotif && prefs.inAppAlertsEnabled) {
             playLiveMessageSound(customSoundUri = null, prefs = prefs)
             playMessageVibration(prefs = prefs)
         }
         if (!canPostSystemNotif) return
 
-        val channel = if (isAccountEvent) CHANNEL_ACCOUNT else CHANNEL_SECURITY
+        val channel = when {
+            isModerationAlert -> CHANNEL_MODERATION
+            isAccountEvent -> CHANNEL_ACCOUNT
+            else -> CHANNEL_SECURITY
+        }
         val navigateTarget = if (alertType == "new_login" || alertType == "suspicious_login_attempt") {
             NAV_ACTIVE_DEVICES
         } else {
@@ -463,19 +624,138 @@ class AppNotificationManager(private val context: Context) {
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setCategory(
+                if (isModerationAlert) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS
+            )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(false)
             .setAutoCancel(true)
             .setContentIntent(pi)
-        if (!prefs.messageSoundEnabled) {
+        if (!prefs.messageSoundEnabled && !isModerationAlert) {
+            builder.setSilent(true)
+        } else if (isModerationAlert && isAppForeground) {
+            // Sound & vibration already played immediately for foreground moderation alerts
             builder.setSilent(true)
         } else {
+            builder.setSilent(false)
             builder.setSound(resolveSystemNotificationUriForBuilder())
-            if (prefs.vibrationEnabled) {
+            if (prefs.vibrationEnabled || isModerationAlert) {
                 builder.setDefaults(Notification.DEFAULT_VIBRATE)
             }
         }
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(reqCode, builder.build())
+        }
+    }
+
+    fun showOwnerNewReportNotification(
+        reason: String,
+        prefs: AppPreferences,
+        eventId: String = "owner_report_${System.currentTimeMillis()}"
+    ) {
+        if (!markEventSeen(eventId)) return
+        val canPostSystemNotif = hasNotificationPermission()
+        if (!canPostSystemNotif) return
+
+        val lCtx = LocaleManager.localizedContext(context, prefs.language)
+        val title = lCtx.getString(R.string.owner_new_report_notif_title)
+        val localizedReason = when (reason.trim().lowercase()) {
+            "spam" -> lCtx.getString(R.string.report_reason_spam)
+            "abuse" -> lCtx.getString(R.string.report_reason_abuse)
+            "harassment" -> lCtx.getString(R.string.report_reason_harassment)
+            "other" -> lCtx.getString(R.string.report_reason_other)
+            else -> reason.ifBlank { lCtx.getString(R.string.report_reason_other) }
+        }
+        val body = lCtx.getString(R.string.owner_new_report_notif_body, localizedReason)
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_NAVIGATE_TO, NAV_OWNER_REPORTS)
+        }
+        val reqCode = eventId.hashCode()
+        val pi = PendingIntent.getActivity(
+            context,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_REPORTS)
+            .setSmallIcon(R.drawable.ic_notif_chat)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(resolveSystemNotificationUriForBuilder())
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(reqCode, builder.build())
+        }
+    }
+
+    fun showReportSubmittedNotification(
+        peerName: String,
+        reason: String,
+        details: String?,
+        prefs: AppPreferences,
+        eventId: String = "report_${peerName}_${System.currentTimeMillis()}"
+    ) {
+        if (!markEventSeen(eventId)) return
+
+        val canPostSystemNotif = hasNotificationPermission()
+        if (prefs.messageSoundEnabled) {
+            playLiveMessageSound(customSoundUri = null, prefs = prefs)
+        }
+        if (prefs.vibrationEnabled) {
+            playMessageVibration(prefs = prefs)
+        }
+        if (!canPostSystemNotif) return
+
+        val lCtx = LocaleManager.localizedContext(context, prefs.language)
+        val localizedReason = when (reason.trim().lowercase()) {
+            "spam" -> lCtx.getString(R.string.report_reason_spam)
+            "abuse" -> lCtx.getString(R.string.report_reason_abuse)
+            "harassment" -> lCtx.getString(R.string.report_reason_harassment)
+            "other" -> lCtx.getString(R.string.report_reason_other)
+            else -> reason.ifBlank { lCtx.getString(R.string.report_reason_other) }
+        }
+        val safePeer = peerName.ifBlank { lCtx.getString(R.string.app_name) }
+        val title = lCtx.getString(R.string.notif_report_submitted_title, safePeer)
+        val cleanDetails = details?.trim()?.takeIf { it.isNotEmpty() }
+        val body = if (cleanDetails != null) {
+            lCtx.getString(R.string.notif_report_submitted_body_with_details, localizedReason, cleanDetails)
+        } else {
+            lCtx.getString(R.string.notif_report_submitted_body, localizedReason)
+        }
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val reqCode = eventId.hashCode()
+        val pi = PendingIntent.getActivity(
+            context,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_REPORTS)
+            .setSmallIcon(R.drawable.ic_notif_chat)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
 
         runCatching {
             NotificationManagerCompat.from(context).notify(reqCode, builder.build())

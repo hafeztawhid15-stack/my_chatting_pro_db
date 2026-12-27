@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.mychattingpro.core.common.Country
 import com.mychattingpro.core.common.CountryCatalog
+import com.mychattingpro.core.localization.AppLanguage
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,17 +47,24 @@ fun CountryPickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
+    val config = LocalConfiguration.current
+    val activeLang = remember(config) {
+        val code = config.locales.takeIf { !it.isEmpty }?.get(0)?.toLanguageTag()
+        AppLanguage.fromCode(code)
+    }
 
     val allCountries = remember { CountryCatalog.allCountries }
     val popularCountries = remember(recentIsoCodes) {
         val merged = (recentIsoCodes + CountryCatalog.popularIsoCodes).distinct().take(6)
         merged.map { CountryCatalog.findByIso(it) }
     }
-    val filtered = remember(query, allCountries) {
+    val filtered = remember(query, allCountries, activeLang) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) allCountries
         else allCountries.filter {
+            val localized = CountryCatalog.localizedName(it, activeLang)
             it.name.lowercase().contains(q) ||
+                localized.lowercase().contains(q) ||
                 it.callingCode.contains(q) ||
                 it.iso2.lowercase().contains(q)
         }
@@ -99,10 +108,14 @@ fun CountryPickerSheet(
                         )
                     }
                     items(popularCountries, key = { "pop_${it.iso2}" }) { country ->
-                        CountryRow(country = country, onClick = {
-                            onSelect(country)
-                            onDismiss()
-                        })
+                        CountryRow(
+                            country = country,
+                            displayName = CountryCatalog.localizedName(country, activeLang),
+                            onClick = {
+                                onSelect(country)
+                                onDismiss()
+                            }
+                        )
                     }
                     item {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
@@ -116,10 +129,14 @@ fun CountryPickerSheet(
                 }
 
                 items(filtered, key = { it.iso2 }) { country ->
-                    CountryRow(country = country, onClick = {
-                        onSelect(country)
-                        onDismiss()
-                    })
+                    CountryRow(
+                        country = country,
+                        displayName = CountryCatalog.localizedName(country, activeLang),
+                        onClick = {
+                            onSelect(country)
+                            onDismiss()
+                        }
+                    )
                 }
             }
         }
@@ -129,6 +146,7 @@ fun CountryPickerSheet(
 @Composable
 private fun CountryRow(
     country: Country,
+    displayName: String,
     onClick: () -> Unit
 ) {
     Row(
@@ -145,7 +163,7 @@ private fun CountryRow(
         )
         Spacer(modifier = Modifier.width(14.dp))
         Text(
-            text = country.name,
+            text = displayName,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.weight(1f)
         )

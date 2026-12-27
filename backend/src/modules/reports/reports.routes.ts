@@ -5,6 +5,7 @@ import { AppVariables, authMiddleware } from '../../middleware/auth';
 import { rateLimitMiddleware } from '../../middleware/rateLimit';
 import { ApiError } from '../../middleware/errorHandler';
 import { recordAuditLog } from '../../security/audit';
+import { dispatchUserEventAndPush } from '../notifications/pushDispatcher';
 
 export const reportsRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -40,7 +41,16 @@ reportsRoutes.post(
       throw new ApiError(400, 'invalid_report', 'You cannot report your own account.');
     }
 
+    if (typeof db.findUserModerationTarget === 'function') {
+      const targetUser = await db.findUserModerationTarget(targetUserId).catch(() => null);
+      if (!targetUser) {
+        throw new ApiError(404, 'user_not_found', 'Reported user was not found.');
+      }
+    }
+
     const reportId = crypto.randomUUID();
+    const nowMs = Date.now();
+    let isDuplicate = false;
     try {
       await db.insertReport({
         id: reportId,
@@ -49,17 +59,14 @@ reportsRoutes.post(
         messageId: body.messageId ?? null,
         reason: normalizedReason,
         details: body.details ? body.details.trim().slice(0, 500) : null,
-        createdAtMs: Date.now(),
+        createdAtMs: nowMs,
       });
     } catch (err) {
       if (err instanceof UniqueViolationError) {
-        throw new ApiError(
-          409,
-          'duplicate_report',
-          'You already have an active open report for this user under the same category.'
-        );
+        isDuplicate = true;
+      } else {
+        throw err;
       }
-      throw err;
     }
 
     await recordAuditLog(db, {
@@ -67,9 +74,43 @@ reportsRoutes.post(
       eventType: 'safety.report_submitted',
       outcome: 'success',
       ip: c.req.header('CF-Connecting-IP'),
-      meta: { hasMessageId: Boolean(body.messageId), reason: normalizedReason },
+      meta: { hasMessageId: Boolean(body.messageId), reason: normalizedReason, deduplicated: isDuplicate },
     });
 
-    return c.json({ reportId, status: 'open', reason: normalizedReason }, 201);
+    if (!isDuplicate) {
+      const ownerIds = (c.env.OWNER_USER_IDS ?? '')
+        .split(',')
+        .map((id) => id.trim())
+        .filter((id) => id.length > 0 && id !== auth.userId);
+      if (ownerIds.length > 0 && c.env.USER_COORDINATOR) {
+        await Promise.allSettled(
+          ownerIds.map((ownerId) =>
+            dispatchUserEventAndPush(
+              c.env,
+              db,
+              ownerId,
+              {
+                eventId: `owner_rep:${reportId}`,
+                type: 'owner.report_new',
+                timestampMs: nowMs,
+                payload: {
+                  reportId,
+                  reason: normalizedReason,
+                },
+              },
+              {
+                category: 'account',
+                eventType: 'owner.report_new',
+                title: 'New Safety Report',
+                body: `New ${normalizedReason} report submitted. Open Owner Monitor to review.`,
+                eventId: `owner_rep:${reportId}`,
+              }
+            ).catch(() => undefined)
+          )
+        );
+      }
+    }
+
+    return c.json({ reportId, status: 'open', reason: normalizedReason }, isDuplicate ? 200 : 201);
   }
 );

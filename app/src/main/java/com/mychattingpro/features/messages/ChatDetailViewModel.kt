@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import androidx.annotation.StringRes
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +19,7 @@ import com.example.R
 import com.mychattingpro.core.common.AppError
 import com.mychattingpro.core.datastore.AppPreferencesDataStore
 import com.mychattingpro.core.localization.AppLanguage
+import com.mychattingpro.core.localization.LocaleManager
 import com.mychattingpro.core.network.NetworkMonitor
 import com.mychattingpro.core.network.RealtimeEvent
 import com.mychattingpro.core.network.RealtimeSocketManager
@@ -38,6 +40,7 @@ import com.mychattingpro.features.common.PeerProfileModalState
 import com.mychattingpro.features.media.MediaUploadHelper
 import com.mychattingpro.features.media.VoiceRecorderManager
 import com.mychattingpro.features.media.VoiceRecordingState
+import com.mychattingpro.features.notifications.AppNotificationManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -126,7 +129,7 @@ class ChatDetailViewModel(
     private val messageRepository: MessageRepository,
     private val safetyRepository: SafetyRepository,
     private val tokenStore: EncryptedTokenStore,
-    prefsStore: AppPreferencesDataStore,
+    private val prefsStore: AppPreferencesDataStore,
     private val socketManager: RealtimeSocketManager,
     private val okHttpClient: OkHttpClient,
     private val networkMonitor: NetworkMonitor,
@@ -135,7 +138,8 @@ class ChatDetailViewModel(
     private val callRepository: CallRepository? = null,
     private val baseUrl: String = BuildConfig.CLOUDFLARE_API_BASE_URL
         .ifBlank { "https://my-chatting-pro-api.workers.dev" }
-        .trimEnd('/') + "/"
+        .trimEnd('/') + "/",
+    private val notificationManager: AppNotificationManager? = null
 ) : ViewModel() {
 
     val voiceRecorder = VoiceRecorderManager(context)
@@ -172,7 +176,7 @@ class ChatDetailViewModel(
 
     val language: StateFlow<AppLanguage> = prefsStore.preferencesFlow
         .map { it.language }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppLanguage.ENGLISH)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), prefsStore.latestLanguage)
 
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
     val socketState: StateFlow<SocketConnectionState> = socketManager.connectionState
@@ -182,6 +186,15 @@ class ChatDetailViewModel(
 
     var myUserId: String? = null
         private set
+
+    private suspend fun lCtx(): Context =
+        LocaleManager.localizedContext(context, prefsStore)
+
+    private suspend fun lStr(@StringRes resId: Int, vararg args: Any): String =
+        LocaleManager.localizedString(context, prefsStore, resId, *args)
+
+    private fun lStrSync(@StringRes resId: Int, vararg args: Any): String =
+        LocaleManager.localizedString(context, prefsStore.latestLanguage, resId, *args)
 
     private val uploadJobs = mutableMapOf<String, Job>()
     private val submittedReadIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -213,7 +226,12 @@ class ChatDetailViewModel(
                 _uiState.value = _uiState.value.copy(isLoadingInitial = false, hasMoreOlder = hasMore)
             }.onFailure { err ->
                 val appErr = (err as? AppException)?.appError ?: AppError.ServerError()
-                _uiState.value = _uiState.value.copy(isLoadingInitial = false, error = appErr)
+                val hideOfflineNoise = appErr is AppError.NetworkUnavailable &&
+                    (!networkMonitor.isOnline.value || messages.value.isNotEmpty())
+                _uiState.value = _uiState.value.copy(
+                    isLoadingInitial = false,
+                    error = if (hideOfflineNoise) _uiState.value.error else appErr
+                )
             }
         }
 
@@ -266,7 +284,46 @@ class ChatDetailViewModel(
             }
         }
 
-        // Presence heartbeat & smart fallback refresh (skip frequent HTTP polling when WS is healthy)
+        // Automatically retry offline messages, refresh receipts, and send missed read receipts when back online
+        viewModelScope.launch {
+            var wasOnline = networkMonitor.isOnline.value
+            networkMonitor.isOnline.collect { online ->
+                if (online && !wasOnline) {
+                    runCatching { messageRepository.retryAllPendingMessages() }
+                    if (isPrivate && privateChatRepository != null) {
+                        runCatching { privateChatRepository.refreshPrivateConversations() }
+                        runCatching { privateChatRepository.loadLatestPrivateMessages(conversationId) }
+                    } else {
+                        runCatching { chatRepository.refreshConversations() }
+                        runCatching { messageRepository.loadLatestMessages(conversationId) }
+                    }
+                    val mine = myUserId ?: tokenStore.currentSessionOrNull()?.userId
+                    if (mine != null) {
+                        val unreadIds = messages.value
+                            .filter {
+                                it.senderId != mine &&
+                                    it.readAtMs == null &&
+                                    !it.id.startsWith("pending_")
+                            }
+                            .map { it.id }
+                        if (unreadIds.isNotEmpty()) {
+                            submittedReadIds.addAll(unreadIds)
+                            val receiptRes = if (isPrivate && privateChatRepository != null) {
+                                privateChatRepository.markPrivateReceipts(conversationId, unreadIds, read = true)
+                            } else {
+                                messageRepository.markReceipts(conversationId, unreadIds, read = true)
+                            }
+                            receiptRes.onFailure {
+                                submittedReadIds.removeAll(unreadIds.toSet())
+                            }
+                        }
+                    }
+                }
+                wasOnline = online
+            }
+        }
+
+        // Presence heartbeat & smart fallback refresh (keeps ticks live even if a WS event is missed)
         viewModelScope.launch {
             var pollCycle = 0
             while (isActive) {
@@ -274,6 +331,13 @@ class ChatDetailViewModel(
                 pollCycle++
                 if (networkMonitor.isOnline.value) {
                     socketManager.sendPresencePing()
+                    if (!socketManager.isConnected() || pollCycle % 2 == 0) {
+                        if (isPrivate && privateChatRepository != null) {
+                            runCatching { privateChatRepository.loadLatestPrivateMessages(conversationId) }
+                        } else {
+                            runCatching { messageRepository.loadLatestMessages(conversationId) }
+                        }
+                    }
                     if (!socketManager.isConnected() || pollCycle % 4 == 0) {
                         if (isPrivate && privateChatRepository != null) {
                             privateChatRepository.refreshPrivateConversations()
@@ -291,8 +355,10 @@ class ChatDetailViewModel(
             socketManager.sendPresencePing()
             if (isPrivate && privateChatRepository != null) {
                 privateChatRepository.refreshPrivateConversations()
+                privateChatRepository.loadLatestPrivateMessages(conversationId)
             } else {
                 chatRepository.refreshConversations()
+                messageRepository.loadLatestMessages(conversationId)
                 callRepository?.refreshCallHistory(CallHistoryFilter.ALL)
             }
         }
@@ -486,7 +552,7 @@ class ChatDetailViewModel(
     fun sendRecordedVoiceNote() {
         val result = voiceRecorder.stopRecording()
         if (result == null) {
-            val msg = voiceRecorder.state.value.error ?: context.getString(R.string.err_empty_media_file)
+            val msg = voiceRecorder.state.value.error ?: lStrSync(R.string.err_empty_media_file)
             _uiState.value = _uiState.value.copy(error = AppError.ServerError(msg))
             return
         }
@@ -550,24 +616,18 @@ class ChatDetailViewModel(
 
         audioLoadJob = viewModelScope.launch {
             val resolvedFile = withContext(Dispatchers.IO) {
-                // 1. Prefer valid local file if available (for instant playback of own or cached notes)
-                if (!localUriString.isNullOrBlank()) {
-                    val uri = Uri.parse(localUriString)
-                    if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
-                        val f = File(uri.path!!)
-                        if (f.exists() && f.length() > 0L) return@withContext Result.success(f)
-                    }
-                }
+                // 1. Prefer durable local/offline voice file first (works fully offline!)
+                com.mychattingpro.core.common.OfflineMediaCache.findVoiceFile(
+                    context = context,
+                    mediaId = mediaId,
+                    localUri = localUriString
+                )?.let { return@withContext Result.success(it) }
 
                 if (mediaId == null) {
                     return@withContext Result.failure<File>(IllegalStateException("Missing audio source"))
                 }
 
-                val cacheDir = File(context.cacheDir, "voice_cache").apply { mkdirs() }
-                val cachedFile = File(cacheDir, "$mediaId.audio")
-                if (cachedFile.exists() && cachedFile.length() > 0L) {
-                    return@withContext Result.success(cachedFile)
-                }
+                val cachedFile = com.mychattingpro.core.common.OfflineMediaCache.voiceFile(context, mediaId)
 
                 // 2. Download via authenticated Cloudflare /v1/media/{id}/content (carries JWT & Private unlock token)
                 val primaryUrl = "${baseUrl}v1/media/$mediaId/content"
@@ -738,44 +798,64 @@ class ChatDetailViewModel(
 
     fun downloadAndOpenFile(message: Message) {
         val media = message.media ?: return
+        val isApk = MediaUploadHelper.isApkFile(media.originalFilename, media.mimeType)
+        val effectiveMime = MediaUploadHelper.resolveFileMimeType(media.originalFilename, media.mimeType)
         _uiState.value = _uiState.value.copy(downloadingMessageId = message.id, error = null)
         viewModelScope.launch {
-            val urlRes = messageRepository.getSignedMediaUrl(media.id)
-            urlRes.onSuccess { signedUrl ->
-                val fileRes = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
-                        val safeName = media.originalFilename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                        val target = File(dir, safeName)
-                        val req = Request.Builder().url(signedUrl).build()
-                        okHttpClient.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) error("Download HTTP ${resp.code}")
-                            resp.body?.byteStream()?.use { input ->
-                                FileOutputStream(target).use { output -> input.copyTo(output) }
-                            } ?: error("Empty body")
-                        }
-                        target
+            val fileRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
+                    val safeName = media.originalFilename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    val target = File(dir, safeName)
+
+                    val primaryUrl = "${baseUrl}v1/media/${media.id}/content"
+                    var downloaded = downloadAudioToFile(primaryUrl, target)
+                    if (!downloaded) {
+                        val signedUrl = messageRepository.getSignedMediaUrl(media.id).getOrThrow()
+                        downloaded = downloadAudioToFile(signedUrl, target)
                     }
+                    if (!downloaded || !target.exists() || target.length() <= 0L) {
+                        error("Failed to download file")
+                    }
+
+                    val savedUri = MediaUploadHelper.saveFileToDownloads(
+                        context = context,
+                        sourceFile = target,
+                        preferredFilename = media.originalFilename,
+                        mimeType = effectiveMime
+                    )
+                    target to savedUri
                 }
-                _uiState.value = _uiState.value.copy(downloadingMessageId = null)
-                fileRes.onSuccess { localFile ->
-                    val contentUri = FileProvider.getUriForFile(
+            }
+            _uiState.value = _uiState.value.copy(downloadingMessageId = null)
+            fileRes.onSuccess { (localFile, _) ->
+                _uiState.value = _uiState.value.copy(
+                    infoToast = lStr(
+                        if (isApk) R.string.apk_saved_to_downloads else R.string.file_saved_to_downloads,
+                        media.originalFilename
+                    )
+                )
+                val contentUri = runCatching {
+                    FileProvider.getUriForFile(
                         context,
                         "${context.packageName}.fileprovider",
                         localFile
                     )
+                }.getOrNull()
+                if (contentUri != null) {
                     val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(contentUri, media.mimeType)
+                        setDataAndType(contentUri, effectiveMime)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    runCatching { context.startActivity(viewIntent) }.onFailure {
-                        _uiState.value = _uiState.value.copy(error = AppError.ServerError("No app available to open ${media.originalFilename}"))
+                    val opened = runCatching { context.startActivity(viewIntent) }.isSuccess
+                    if (!opened && !isApk) {
+                        _uiState.value = _uiState.value.copy(
+                            infoToast = lStr(R.string.file_saved_to_downloads, media.originalFilename)
+                        )
                     }
-                }.onFailure {
-                    _uiState.value = _uiState.value.copy(error = AppError.StorageFailure)
                 }
             }.onFailure {
-                _uiState.value = _uiState.value.copy(downloadingMessageId = null, error = AppError.StorageFailure)
+                _uiState.value = _uiState.value.copy(error = AppError.StorageFailure)
             }
         }
     }
@@ -785,7 +865,7 @@ class ChatDetailViewModel(
         if (text.isEmpty()) return
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText("Message", text))
-        _uiState.value = _uiState.value.copy(infoToast = context.getString(R.string.msg_copied))
+        _uiState.value = _uiState.value.copy(infoToast = lStrSync(R.string.msg_copied))
     }
 
     fun shareMessage(message: Message) {
@@ -799,18 +879,18 @@ class ChatDetailViewModel(
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, text)
             }
-            val chooser = Intent.createChooser(sendIntent, context.getString(R.string.action_share)).apply {
+            val chooser = Intent.createChooser(sendIntent, lStrSync(R.string.action_share)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             runCatching { context.startActivity(chooser) }.onFailure {
-                _uiState.value = _uiState.value.copy(error = AppError.ServerError(context.getString(R.string.share_failed)))
+                _uiState.value = _uiState.value.copy(error = AppError.ServerError(lStrSync(R.string.share_failed)))
             }
             return
         }
 
         _uiState.value = _uiState.value.copy(
             isSharingMessage = true,
-            infoToast = context.getString(R.string.share_preparing)
+            infoToast = lStrSync(R.string.share_preparing)
         )
         viewModelScope.launch {
             val resolved = resolveShareableMediaFile(message)
@@ -829,72 +909,141 @@ class ChatDetailViewModel(
                     }
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                val chooser = Intent.createChooser(sendIntent, context.getString(R.string.action_share)).apply {
+                val chooser = Intent.createChooser(sendIntent, lStr(R.string.action_share)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 runCatching { context.startActivity(chooser) }.onFailure {
-                    _uiState.value = _uiState.value.copy(error = AppError.ServerError(context.getString(R.string.share_failed)))
+                    _uiState.value = _uiState.value.copy(error = AppError.ServerError(lStr(R.string.share_failed)))
                 }
             }.onFailure {
-                _uiState.value = _uiState.value.copy(error = AppError.ServerError(context.getString(R.string.share_failed)))
+                _uiState.value = _uiState.value.copy(error = AppError.ServerError(lStr(R.string.share_failed)))
             }
         }
     }
 
-    fun saveImageToGallery(message: Message) {
-        if (message.type != MessageType.IMAGE || message.deletedForAllAtMs != null) return
+    suspend fun loadVideoThumbnail(message: Message): File? {
+        if (message.type != MessageType.VIDEO || message.deletedForAllAtMs != null) return null
+        val mediaId = message.media?.id
+        return MediaUploadHelper.getOrExtractVideoThumbnailForMessage(
+            context = context,
+            mediaId = mediaId,
+            localUri = message.localUri,
+            okHttpClient = okHttpClient,
+            authenticatedMediaUrl = mediaId?.let { "${baseUrl}v1/media/$it/content" },
+            signedUrlProvider = {
+                mediaId?.let { messageRepository.getSignedMediaUrl(it).getOrNull() }
+            }
+        )
+    }
+
+    fun saveImageToGallery(message: Message) = saveMediaToGallery(message)
+
+    fun saveMediaToGallery(message: Message) {
+        val isVideo = when (message.type) {
+            MessageType.VIDEO -> true
+            MessageType.IMAGE -> false
+            else -> return
+        }
+        if (message.deletedForAllAtMs != null) return
         touchPrivateActivity()
         _uiState.value = _uiState.value.copy(downloadingMessageId = message.id, error = null)
         viewModelScope.launch {
             val result = runCatching {
-                val bytes = withContext(Dispatchers.IO) {
+                val (sourceFile, shouldDeleteTemp) = withContext(Dispatchers.IO) {
+                    val tempDir = File(context.cacheDir, "temp_media").apply { mkdirs() }
+                    val mediaId = message.media?.id
+                    val defaultExt = if (isVideo) "mp4" else "jpg"
+
+                    // 1. Check existing local URI first
                     val localStr = message.localUri
                     if (!localStr.isNullOrBlank()) {
-                        val parsed = Uri.parse(localStr)
-                        if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
-                            val f = File(parsed.path!!)
-                            if (f.exists() && f.length() > 0L) return@withContext f.readBytes()
-                        } else if (parsed.scheme == "content") {
-                            context.contentResolver.openInputStream(parsed)?.use { it.readBytes() }?.let {
-                                if (it.isNotEmpty()) return@withContext it
+                        val parsed = runCatching { Uri.parse(localStr) }.getOrNull()
+                        if (parsed?.scheme == "file" && !parsed.path.isNullOrBlank()) {
+                            val localFile = File(parsed.path!!)
+                            if (localFile.exists() && localFile.length() > 0L) {
+                                return@withContext (localFile to false)
                             }
+                        } else if (parsed?.scheme == "content") {
+                            val tempOut = File(tempDir, "gallery_src_${UUID.randomUUID()}.$defaultExt")
+                            context.contentResolver.openInputStream(parsed)?.use { input ->
+                                FileOutputStream(tempOut).use { output ->
+                                    val buffer = ByteArray(32 * 1024)
+                                    var read: Int
+                                    while (input.read(buffer).also { read = it } != -1) {
+                                        output.write(buffer, 0, read)
+                                    }
+                                    output.flush()
+                                }
+                            }
+                            if (tempOut.exists() && tempOut.length() > 0L) {
+                                return@withContext (tempOut to true)
+                            }
+                            tempOut.delete()
                         }
                     }
-                    val mediaId = message.media?.id ?: error("Missing media")
-                    val primaryUrl = "${baseUrl}v1/media/$mediaId/content"
-                    val primaryBytes = runCatching {
-                        okHttpClient.newCall(Request.Builder().url(primaryUrl).build()).execute().use { resp ->
-                            if (resp.isSuccessful) resp.body?.bytes() else null
+
+                    val targetMediaId = mediaId ?: error("Missing media")
+
+                    // 2. Check durable OfflineMediaCache first for videos/images so offline gallery saves succeed
+                    val downloadTarget: File
+                    val deleteAfterSave: Boolean
+                    if (isVideo) {
+                        com.mychattingpro.core.common.OfflineMediaCache.findVideoFile(context, targetMediaId, localStr)?.let { cachedVideo ->
+                            return@withContext (cachedVideo to false)
                         }
-                    }.getOrNull()
-                    if (primaryBytes != null && primaryBytes.isNotEmpty()) {
-                        return@withContext primaryBytes
+                        downloadTarget = com.mychattingpro.core.common.OfflineMediaCache.videoFile(context, targetMediaId)
+                        deleteAfterSave = false
+                    } else {
+                        com.mychattingpro.core.common.OfflineMediaCache.findImageFile(context, targetMediaId, localStr)?.let { cachedImage ->
+                            return@withContext (cachedImage to false)
+                        }
+                        downloadTarget = File(tempDir, "gallery_img_${UUID.randomUUID()}.tmp")
+                        deleteAfterSave = true
                     }
-                    val signedUrl = messageRepository.getSignedMediaUrl(mediaId).getOrThrow()
-                    okHttpClient.newCall(Request.Builder().url(signedUrl).build()).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            resp.body?.bytes() ?: error("Empty body")
-                        } else {
-                            error("HTTP ${resp.code}")
-                        }
+
+                    // 3. Stream-download via authenticated endpoint first, fallback to signed URL
+                    val primaryUrl = "${baseUrl}v1/media/$targetMediaId/content"
+                    if (downloadAudioToFile(primaryUrl, downloadTarget)) {
+                        return@withContext (downloadTarget to deleteAfterSave)
+                    }
+                    val signedUrl = messageRepository.getSignedMediaUrl(targetMediaId).getOrThrow()
+                    if (downloadAudioToFile(signedUrl, downloadTarget)) {
+                        return@withContext (downloadTarget to deleteAfterSave)
+                    }
+                    downloadTarget.delete()
+                    error("Failed to download media")
+                }
+
+                try {
+                    val defaultExt = if (isVideo) "mp4" else "jpg"
+                    val filename = message.media?.originalFilename?.ifBlank { null }
+                        ?: "MCP_${System.currentTimeMillis()}.$defaultExt"
+                    val mime = message.media?.mimeType
+                    MediaUploadHelper.saveMediaFileToGallery(
+                        context = context,
+                        sourceFile = sourceFile,
+                        isVideo = isVideo,
+                        preferredFilename = filename,
+                        mimeType = mime
+                    )
+                } finally {
+                    if (shouldDeleteTemp) {
+                        sourceFile.delete()
                     }
                 }
-                val filename = message.media?.originalFilename?.ifBlank { null }
-                    ?: "MCP_${System.currentTimeMillis()}.jpg"
-                val mime = message.media?.mimeType?.takeIf { it.startsWith("image/") }
-                    ?: if (filename.lowercase().endsWith(".png")) "image/png" else "image/jpeg"
-                MediaUploadHelper.saveImageToGallery(
-                    context = context,
-                    imageBytes = bytes,
-                    preferredFilename = filename,
-                    mimeType = mime
-                )
             }
             _uiState.value = _uiState.value.copy(downloadingMessageId = null)
             result.onSuccess {
-                _uiState.value = _uiState.value.copy(infoToast = context.getString(R.string.media_saved_to_gallery))
+                _uiState.value = _uiState.value.copy(
+                    infoToast = lStr(
+                        if (isVideo) R.string.media_video_saved_to_gallery
+                        else R.string.media_saved_to_gallery
+                    )
+                )
             }.onFailure {
-                _uiState.value = _uiState.value.copy(error = AppError.ServerError(context.getString(R.string.media_save_failed)))
+                _uiState.value = _uiState.value.copy(
+                    error = AppError.ServerError(lStr(R.string.media_save_failed))
+                )
             }
         }
     }
@@ -940,7 +1089,21 @@ class ChatDetailViewModel(
                 }
             }
 
-            val mediaId = media?.id ?: error("Missing media")
+            val mediaId = media?.id
+            if (mediaId != null) {
+                val cachedOffline = when (message.type) {
+                    MessageType.VIDEO -> com.mychattingpro.core.common.OfflineMediaCache.findVideoFile(context, mediaId, message.localUri)
+                    MessageType.IMAGE -> com.mychattingpro.core.common.OfflineMediaCache.findImageFile(context, mediaId, message.localUri)
+                    MessageType.VOICE, MessageType.AUDIO -> com.mychattingpro.core.common.OfflineMediaCache.findVoiceFile(context, mediaId, message.localUri)
+                    else -> null
+                }
+                if (cachedOffline != null) {
+                    cachedOffline.copyTo(target, overwrite = true)
+                    return@runCatching target to mimeType
+                }
+            }
+
+            if (mediaId == null) error("Missing media")
             val primaryUrl = "${baseUrl}v1/media/$mediaId/content"
             if (downloadAudioToFile(primaryUrl, target)) {
                 return@runCatching target to mimeType
@@ -971,7 +1134,7 @@ class ChatDetailViewModel(
             }
             res.onSuccess {
                 _uiState.value = _uiState.value.copy(
-                    infoToast = context.getString(R.string.msg_deleted_for_everyone_notice)
+                    infoToast = lStr(R.string.msg_deleted_for_everyone_notice)
                 )
             }.onFailure { err ->
                 val appErr = (err as? AppException)?.appError ?: AppError.ServerError()
@@ -993,7 +1156,7 @@ class ChatDetailViewModel(
             }
             res.onSuccess {
                 _uiState.value = _uiState.value.copy(
-                    infoToast = context.getString(R.string.msg_deleted_for_me_notice)
+                    infoToast = lStr(R.string.msg_deleted_for_me_notice)
                 )
             }.onFailure { err ->
                 val appErr = (err as? AppException)?.appError ?: AppError.ServerError()
@@ -1024,7 +1187,7 @@ class ChatDetailViewModel(
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         selectedCallIds = _uiState.value.selectedCallIds - callId,
-                        infoToast = context.getString(R.string.call_history_deleted_notice)
+                        infoToast = lStr(R.string.call_history_deleted_notice)
                     )
                 }
                 .onFailure { err ->
@@ -1043,7 +1206,7 @@ class ChatDetailViewModel(
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         selectedCallIds = emptySet(),
-                        infoToast = context.getString(R.string.call_history_deleted_notice)
+                        infoToast = lStr(R.string.call_history_deleted_notice)
                     )
                 }
                 .onFailure { err ->
@@ -1060,7 +1223,7 @@ class ChatDetailViewModel(
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         selectedCallIds = emptySet(),
-                        infoToast = context.getString(R.string.call_history_cleared_notice)
+                        infoToast = lStr(R.string.call_history_cleared_notice)
                     )
                 }
                 .onFailure { err ->
@@ -1086,10 +1249,11 @@ class ChatDetailViewModel(
                 )
             }.onFailure { err ->
                 val appErr = (err as? AppException)?.appError ?: AppError.ServerError()
+                val localizedCtx = lCtx()
                 _uiState.value = _uiState.value.copy(
                     peerProfileModal = PeerProfileModalState(
                         isLoading = false,
-                        errorMessage = appErr.toLocalizedMessage(context)
+                        errorMessage = appErr.toLocalizedMessage(localizedCtx)
                     )
                 )
             }
@@ -1110,7 +1274,11 @@ class ChatDetailViewModel(
             }
             res.onSuccess {
                 _uiState.value = _uiState.value.copy(
-                    infoToast = if (mutedUntilMs != null) "Notifications muted" else "Notifications unmuted"
+                    infoToast = if (mutedUntilMs != null) {
+                        lStr(R.string.chat_notice_muted)
+                    } else {
+                        lStr(R.string.chat_notice_unmuted)
+                    }
                 )
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(error = (err as? AppException)?.appError ?: AppError.ServerError())
@@ -1128,7 +1296,7 @@ class ChatDetailViewModel(
             }
             res.onSuccess {
                 _uiState.value = _uiState.value.copy(
-                    infoToast = soundLabel ?: "Default notification sound restored"
+                    infoToast = soundLabel ?: lStr(R.string.chat_notice_sound_reset)
                 )
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(error = (err as? AppException)?.appError ?: AppError.ServerError())
@@ -1138,13 +1306,22 @@ class ChatDetailViewModel(
 
     fun togglePin(currentlyPinned: Boolean) {
         touchPrivateActivity()
+        val nextPinned = !currentlyPinned
         viewModelScope.launch {
             val res = if (isPrivate && privateChatRepository != null) {
-                privateChatRepository.setPrivatePinned(conversationId, !currentlyPinned)
+                privateChatRepository.setPrivatePinned(conversationId, nextPinned)
             } else {
-                chatRepository.setPinned(conversationId, !currentlyPinned)
+                chatRepository.setPinned(conversationId, nextPinned)
             }
-            res.onFailure { err ->
+            res.onSuccess {
+                _uiState.value = _uiState.value.copy(
+                    infoToast = if (nextPinned) {
+                        lStr(R.string.chat_notice_pinned)
+                    } else {
+                        lStr(R.string.chat_notice_unpinned)
+                    }
+                )
+            }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(error = (err as? AppException)?.appError ?: AppError.ServerError())
             }
         }
@@ -1152,13 +1329,22 @@ class ChatDetailViewModel(
 
     fun toggleMarkUnread(currentlyUnread: Boolean) {
         touchPrivateActivity()
+        val nextUnread = !currentlyUnread
         viewModelScope.launch {
             val res = if (isPrivate && privateChatRepository != null) {
-                privateChatRepository.setPrivateMarkedUnread(conversationId, !currentlyUnread)
+                privateChatRepository.setPrivateMarkedUnread(conversationId, nextUnread)
             } else {
-                chatRepository.setMarkedUnread(conversationId, !currentlyUnread)
+                chatRepository.setMarkedUnread(conversationId, nextUnread)
             }
-            res.onFailure { err ->
+            res.onSuccess {
+                _uiState.value = _uiState.value.copy(
+                    infoToast = if (nextUnread) {
+                        lStr(R.string.chat_notice_marked_unread)
+                    } else {
+                        lStr(R.string.chat_notice_marked_read)
+                    }
+                )
+            }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(error = (err as? AppException)?.appError ?: AppError.ServerError())
             }
         }
@@ -1166,15 +1352,20 @@ class ChatDetailViewModel(
 
     fun toggleArchive(currentlyArchived: Boolean) {
         touchPrivateActivity()
+        val nextArchived = !currentlyArchived
         viewModelScope.launch {
             val res = if (isPrivate && privateChatRepository != null) {
-                privateChatRepository.setPrivateArchived(conversationId, !currentlyArchived)
+                privateChatRepository.setPrivateArchived(conversationId, nextArchived)
             } else {
-                chatRepository.setArchived(conversationId, !currentlyArchived)
+                chatRepository.setArchived(conversationId, nextArchived)
             }
             res.onSuccess {
                 _uiState.value = _uiState.value.copy(
-                    infoToast = if (!currentlyArchived) "Chat archived" else "Chat restored"
+                    infoToast = if (nextArchived) {
+                        lStr(R.string.chat_notice_archived)
+                    } else {
+                        lStr(R.string.chat_notice_unarchived)
+                    }
                 )
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(error = (err as? AppException)?.appError ?: AppError.ServerError())
@@ -1191,7 +1382,7 @@ class ChatDetailViewModel(
                 chatRepository.clearConversation(conversationId)
             }
             res.onSuccess {
-                _uiState.value = _uiState.value.copy(infoToast = "Chat cleared")
+                _uiState.value = _uiState.value.copy(infoToast = lStr(R.string.chat_notice_cleared))
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(error = (err as? AppException)?.appError ?: AppError.ServerError())
             }
@@ -1207,7 +1398,14 @@ class ChatDetailViewModel(
                 chatRepository.deleteConversation(conversationId)
             }
             res.onSuccess {
-                _uiState.value = _uiState.value.copy(conversationDeleted = true)
+                _uiState.value = _uiState.value.copy(
+                    conversationDeleted = true,
+                    infoToast = if (isPrivate) {
+                        lStr(R.string.chat_notice_private_deleted)
+                    } else {
+                        lStr(R.string.chat_notice_deleted)
+                    }
+                )
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(error = (err as? AppException)?.appError ?: AppError.ServerError())
             }
@@ -1221,7 +1419,7 @@ class ChatDetailViewModel(
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         conversationDeleted = true,
-                        infoToast = context.getString(R.string.chat_moved_to_private_notice)
+                        infoToast = lStr(R.string.chat_moved_to_private_notice)
                     )
                 }
                 .onFailure { err ->
@@ -1238,7 +1436,7 @@ class ChatDetailViewModel(
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         conversationDeleted = true,
-                        infoToast = context.getString(R.string.chat_moved_to_regular_notice)
+                        infoToast = lStr(R.string.chat_moved_to_regular_notice)
                     )
                 }
                 .onFailure { err ->
@@ -1254,7 +1452,16 @@ class ChatDetailViewModel(
             } else {
                 safetyRepository.blockUser(peerUserId)
             }
-            res.onFailure { err ->
+            res.onSuccess {
+                _uiState.value = _uiState.value.copy(
+                    infoToast = if (currentlyBlocked) {
+                        lStr(R.string.chat_notice_unblocked)
+                    } else {
+                        lStr(R.string.chat_notice_blocked)
+                    }
+                )
+                refreshConversationState()
+            }.onFailure { err ->
                 val appErr = (err as? AppException)?.appError ?: AppError.ServerError()
                 _uiState.value = _uiState.value.copy(error = appErr)
             }
@@ -1265,7 +1472,20 @@ class ChatDetailViewModel(
         viewModelScope.launch {
             safetyRepository.report(peerUserId, messageId, reason, details)
                 .onSuccess {
-                    _uiState.value = _uiState.value.copy(infoToast = "Report submitted.")
+                    val prefs = runCatching { prefsStore.current() }
+                        .getOrDefault(com.mychattingpro.core.datastore.AppPreferences())
+                    val peerLabel = conversation.value?.peerDisplayName?.takeIf { it.isNotBlank() }
+                        ?: lStr(R.string.app_name)
+                    notificationManager?.showReportSubmittedNotification(
+                        peerName = peerLabel,
+                        reason = reason,
+                        details = details,
+                        prefs = prefs,
+                        eventId = "report_${peerUserId}_${System.currentTimeMillis()}"
+                    )
+                    _uiState.value = _uiState.value.copy(
+                        infoToast = lStr(R.string.chat_notice_report_submitted)
+                    )
                 }
                 .onFailure { err ->
                     val appErr = (err as? AppException)?.appError ?: AppError.ServerError()

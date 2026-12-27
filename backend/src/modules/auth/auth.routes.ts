@@ -3,6 +3,7 @@ import { Env } from '../../config/env';
 import { createSupabaseDb } from '../../database/supabase';
 import { AppVariables, authMiddleware } from '../../middleware/auth';
 import { rateLimitMiddleware } from '../../middleware/rateLimit';
+import { extractCloudflareApproxGeo } from '../../utils/geo';
 import { AuthService } from './auth.service';
 
 export const authRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -32,6 +33,7 @@ authRoutes.post(
       pin?: string;
       confirmPin?: string;
       displayName?: string;
+      email?: string;
       deviceName?: string;
       appVersion?: string;
     }>();
@@ -44,9 +46,11 @@ authRoutes.post(
       pin: body.pin ?? '',
       confirmPin: body.confirmPin ?? '',
       displayName: body.displayName,
+      email: body.email,
       deviceName: body.deviceName,
       appVersion: body.appVersion,
       clientIp: c.req.header('CF-Connecting-IP'),
+      approxGeo: extractCloudflareApproxGeo(c.req.raw),
     });
     return c.json(result, 201);
   }
@@ -70,6 +74,7 @@ authRoutes.post(
       deviceName: body.deviceName,
       appVersion: body.appVersion,
       clientIp: c.req.header('CF-Connecting-IP'),
+      approxGeo: extractCloudflareApproxGeo(c.req.raw),
     });
     return c.json(result, 200);
   }
@@ -81,7 +86,11 @@ authRoutes.post(
   async (c) => {
     const body = await c.req.json<{ refreshToken?: string }>();
     const service = new AuthService(c.env, createSupabaseDb(c.env));
-    const result = await service.refresh(body.refreshToken ?? '', c.req.header('CF-Connecting-IP'));
+    const result = await service.refresh(
+      body.refreshToken ?? '',
+      c.req.header('CF-Connecting-IP'),
+      extractCloudflareApproxGeo(c.req.raw)
+    );
     return c.json(result, 200);
   }
 );
@@ -199,6 +208,61 @@ authRoutes.post(
       deviceName: body.deviceName,
       appVersion: body.appVersion,
       clientIp: c.req.header('CF-Connecting-IP'),
+      approxGeo: extractCloudflareApproxGeo(c.req.raw),
+    });
+    return c.json(result, 200);
+  }
+);
+
+authRoutes.post(
+  '/pin/reset/request-otp',
+  rateLimitMiddleware({ prefix: 'auth_pin_otp_req', maxRequests: 10, windowMs: 60_000, blockMs: 300_000 }),
+  async (c) => {
+    const body = await c.req.json<{ phone?: string }>();
+    const service = new AuthService(c.env, createSupabaseDb(c.env));
+    const result = await service.requestPinResetOtp({
+      phone: body.phone ?? '',
+      clientIp: c.req.header('CF-Connecting-IP'),
+    });
+    return c.json(result, 200);
+  }
+);
+
+authRoutes.post(
+  '/pin/reset/verify-otp',
+  rateLimitMiddleware({ prefix: 'auth_pin_otp_verify', maxRequests: 15, windowMs: 60_000, blockMs: 300_000 }),
+  async (c) => {
+    const body = await c.req.json<{ phone?: string; otp?: string }>();
+    const service = new AuthService(c.env, createSupabaseDb(c.env));
+    const result = await service.verifyPinResetOtp({
+      phone: body.phone ?? '',
+      otp: body.otp ?? '',
+      clientIp: c.req.header('CF-Connecting-IP'),
+    });
+    return c.json(result, 200);
+  }
+);
+
+authRoutes.post(
+  '/pin/reset/confirm',
+  rateLimitMiddleware({ prefix: 'auth_pin_otp_confirm', maxRequests: 10, windowMs: 300_000, blockMs: 600_000 }),
+  async (c) => {
+    const body = await c.req.json<{
+      resetToken?: string;
+      newPin?: string;
+      confirmNewPin?: string;
+      deviceName?: string;
+      appVersion?: string;
+    }>();
+    const service = new AuthService(c.env, createSupabaseDb(c.env));
+    const result = await service.confirmPinResetWithOtpToken({
+      resetToken: body.resetToken ?? '',
+      newPin: body.newPin ?? '',
+      confirmNewPin: body.confirmNewPin ?? '',
+      deviceName: body.deviceName,
+      appVersion: body.appVersion,
+      clientIp: c.req.header('CF-Connecting-IP'),
+      approxGeo: extractCloudflareApproxGeo(c.req.raw),
     });
     return c.json(result, 200);
   }

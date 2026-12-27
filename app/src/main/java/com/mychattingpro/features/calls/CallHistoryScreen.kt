@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.mychattingpro.core.common.AppError
+import com.mychattingpro.core.datastore.AppPreferencesDataStore
 import com.mychattingpro.core.localization.AppLanguage
 import com.mychattingpro.core.localization.DateTimeFormatters
 import com.mychattingpro.core.network.NetworkModule
@@ -85,6 +86,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -102,8 +104,17 @@ data class CallHistoryUiState(
 
 class CallHistoryViewModel(
     private val callRepository: CallRepository,
-    private val chatRepository: ChatRepository? = null
+    private val chatRepository: ChatRepository? = null,
+    private val prefsStore: AppPreferencesDataStore? = null
 ) : ViewModel() {
+
+    val language: StateFlow<AppLanguage> =
+        (prefsStore?.preferencesFlow?.map { it.language } ?: flowOf(AppLanguage.ENGLISH))
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                prefsStore?.latestLanguage ?: AppLanguage.ENGLISH
+            )
 
     private val filterFlow = MutableStateFlow(CallHistoryFilter.ALL)
     private val selectedCallIdsFlow = MutableStateFlow<Set<String>>(emptySet())
@@ -270,6 +281,7 @@ fun CallHistoryScreen(
     onStartCallback: (CallHistoryItem, Boolean) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val language by viewModel.language.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val inSelectionMode = state.selectedCallIds.isNotEmpty()
 
@@ -391,17 +403,17 @@ fun CallHistoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val filters = listOf(
-                    CallHistoryFilter.ALL to context.getString(R.string.call_filter_all),
-                    CallHistoryFilter.INCOMING to context.getString(R.string.call_filter_incoming),
-                    CallHistoryFilter.OUTGOING to context.getString(R.string.call_filter_outgoing),
-                    CallHistoryFilter.MISSED to context.getString(R.string.call_filter_missed),
-                    CallHistoryFilter.REJECTED to context.getString(R.string.call_filter_rejected)
+                    CallHistoryFilter.ALL to R.string.call_filter_all,
+                    CallHistoryFilter.INCOMING to R.string.call_filter_incoming,
+                    CallHistoryFilter.OUTGOING to R.string.call_filter_outgoing,
+                    CallHistoryFilter.MISSED to R.string.call_filter_missed,
+                    CallHistoryFilter.REJECTED to R.string.call_filter_rejected
                 )
-                items(filters) { (filter, label) ->
+                items(filters) { (filter, labelResId) ->
                     FilterChip(
                         selected = state.selectedFilter == filter,
                         onClick = { viewModel.selectFilter(filter) },
-                        label = { Text(label) },
+                        label = { Text(stringResource(labelResId)) },
                         modifier = Modifier.testTag("call_filter_${filter.apiValue}")
                     )
                 }
@@ -463,6 +475,7 @@ fun CallHistoryScreen(
                         CallHistoryRow(
                             item = item,
                             peerIsOnline = state.peerOnlineMap[item.peerUserId],
+                            language = language,
                             networkModule = networkModule,
                             inSelectionMode = inSelectionMode,
                             isSelected = isSelected,
@@ -560,6 +573,7 @@ fun CallHistoryScreen(
 private fun CallHistoryRow(
     item: CallHistoryItem,
     peerIsOnline: Boolean?,
+    language: AppLanguage,
     networkModule: NetworkModule,
     inSelectionMode: Boolean,
     isSelected: Boolean,
@@ -601,6 +615,8 @@ private fun CallHistoryRow(
                 onClick = {
                     if (inSelectionMode) {
                         onToggleSelect()
+                    } else {
+                        onAudioCall()
                     }
                 },
                 onLongClick = onToggleSelect
@@ -671,7 +687,7 @@ private fun CallHistoryRow(
                     }
                     val context = LocalContext.current
                     Text(
-                        text = "$statusText • $callTypeLabel • ${DateTimeFormatters.formatFullDateTime(context, item.startedAtMs, AppLanguage.ENGLISH)}",
+                        text = "$statusText • $callTypeLabel • ${DateTimeFormatters.formatFullDateTime(context, item.startedAtMs, language)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isMissedOrRejected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

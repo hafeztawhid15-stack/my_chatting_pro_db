@@ -6,8 +6,10 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,15 +23,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Info
@@ -83,11 +86,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.mychattingpro.core.common.findActivity
 import com.mychattingpro.core.localization.AppLanguage
+import com.mychattingpro.core.localization.LanguagePickerDialog
 import com.mychattingpro.core.network.NetworkModule
+import com.mychattingpro.core.theme.OnlineGreen
 import com.mychattingpro.core.theme.ThemePreference
-import com.mychattingpro.features.ads.InterstitialAdManager
-import com.mychattingpro.features.ads.findActivity
 import com.mychattingpro.features.common.FiveDigitPinField
 import com.mychattingpro.features.common.UserAvatar
 
@@ -101,7 +105,6 @@ private const val FEEDBACK_EMAIL = "hafeztawhid15@gmail.com"
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     networkModule: NetworkModule,
-    interstitialAdManager: InterstitialAdManager,
     onOpenProfile: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onOpenBlockedUsers: () -> Unit,
@@ -115,7 +118,6 @@ fun SettingsScreen(
     val session by viewModel.session.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
 
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -126,10 +128,9 @@ fun SettingsScreen(
     var deletePin by remember { mutableStateOf("") }
     var deleteConfirmText by remember { mutableStateOf("") }
     var showPrivatePinDialog by remember { mutableStateOf(false) }
-    var showAutoDeleteInfoDialog by remember { mutableStateOf(false) }
+    var showWipeAllDataDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        interstitialAdManager.preload(resetRetry = true)
         viewModel.loadPrivatePinStatus()
     }
 
@@ -151,10 +152,6 @@ fun SettingsScreen(
         Toast.makeText(context, context.getString(noticeId), Toast.LENGTH_SHORT).show()
         showPrivatePinDialog = false
         viewModel.clearPrivatePinFeedback()
-    }
-
-    fun withSettingsAd(action: () -> Unit) {
-        interstitialAdManager.showThen(activity, action)
     }
 
     val appVersionName = BuildConfig.VERSION_NAME
@@ -184,7 +181,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(4.dp))
                 // Profile Card -> opens ProfileScreen in read-only view mode (Edit button is only top-left inside ProfileScreen)
                 ElevatedCard(
-                    onClick = { withSettingsAd(onOpenProfile) },
+                    onClick = onOpenProfile,
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -238,10 +235,12 @@ fun SettingsScreen(
             }
 
             item {
-                // Non-editable Owner / Developer Badge
-                Surface(
+                // Static Developer / Owner Attribution Badge (Owner Monitoring is in the 3-dot menu)
+                ElevatedCard(
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 600.dp)
@@ -279,7 +278,7 @@ fun SettingsScreen(
                             imageVector = Icons.Rounded.VerifiedUser,
                             contentDescription = stringResource(R.string.settings_owner_label),
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -297,28 +296,21 @@ fun SettingsScreen(
                         SettingsRowItem(
                             icon = Icons.Outlined.Language,
                             title = stringResource(R.string.settings_language),
-                            subtitle = prefs.language.nativeLabel,
-                            onClick = { withSettingsAd { showLanguageDialog = true } },
+                            onClick = { showLanguageDialog = true },
                             testTag = "settings_language"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.DarkMode,
                             title = stringResource(R.string.settings_theme),
-                            subtitle = when (prefs.themePreference) {
-                                ThemePreference.SYSTEM -> stringResource(R.string.theme_system)
-                                ThemePreference.LIGHT -> stringResource(R.string.theme_light)
-                                ThemePreference.DARK -> stringResource(R.string.theme_dark)
-                            },
-                            onClick = { withSettingsAd { showThemeDialog = true } },
+                            onClick = { showThemeDialog = true },
                             testTag = "settings_theme"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.Notifications,
                             title = stringResource(R.string.settings_notifications_title),
-                            subtitle = stringResource(R.string.settings_notifications_desc),
-                            onClick = { withSettingsAd(onOpenNotificationSettings) },
+                            onClick = onOpenNotificationSettings,
                             testTag = "settings_notifications"
                         )
                     }
@@ -338,43 +330,73 @@ fun SettingsScreen(
                         SettingsRowItem(
                             icon = Icons.Outlined.Password,
                             title = stringResource(R.string.change_login_pin_title),
-                            onClick = { withSettingsAd(onOpenChangeLoginPin) },
+                            onClick = onOpenChangeLoginPin,
                             testTag = "settings_change_login_pin"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.Key,
                             title = stringResource(R.string.recovery_code_title),
-                            subtitle = if (prefs.recoveryCodeConfigured) {
-                                stringResource(R.string.recovery_code_status_active)
-                            } else {
-                                stringResource(R.string.recovery_code_status_missing)
+                            trailingBadge = {
+                                val isActive = prefs.recoveryCodeConfigured
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    modifier = Modifier.testTag("settings_recovery_code_status_badge")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (isActive) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(OnlineGreen)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (isActive) {
+                                                stringResource(R.string.recovery_code_badge_active)
+                                            } else {
+                                                stringResource(R.string.recovery_code_badge_not_active)
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isActive) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             },
-                            onClick = { withSettingsAd(onOpenRecoveryCode) },
+                            onClick = onOpenRecoveryCode,
                             testTag = "settings_recovery_code"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.LockReset,
                             title = stringResource(R.string.forgot_login_pin_title),
-                            onClick = { withSettingsAd(onOpenForgotLoginPin) },
+                            onClick = onOpenForgotLoginPin,
                             testTag = "settings_forgot_login_pin"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.Lock,
                             title = stringResource(R.string.settings_private_pin),
-                            subtitle = if (uiState.hasPrivatePin == false) {
-                                stringResource(R.string.settings_private_pin_not_set_desc)
-                            } else {
-                                stringResource(R.string.settings_private_pin_desc)
-                            },
                             onClick = {
-                                withSettingsAd {
-                                    viewModel.clearPrivatePinFeedback()
-                                    viewModel.loadPrivatePinStatus()
-                                    showPrivatePinDialog = true
-                                }
+                                viewModel.clearPrivatePinFeedback()
+                                viewModel.loadPrivatePinStatus()
+                                showPrivatePinDialog = true
                             },
                             testTag = "settings_private_pin"
                         )
@@ -382,32 +404,30 @@ fun SettingsScreen(
                         SettingsRowItem(
                             icon = Icons.Outlined.Devices,
                             title = stringResource(R.string.settings_active_devices),
-                            subtitle = stringResource(R.string.settings_active_devices_desc),
-                            onClick = { withSettingsAd(onOpenActiveDevices) },
+                            onClick = onOpenActiveDevices,
                             testTag = "settings_active_devices"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.AutoMirrored.Rounded.Logout,
                             title = stringResource(R.string.logout_all_devices_title),
-                            subtitle = stringResource(R.string.logout_all_devices_desc),
-                            onClick = { withSettingsAd { showLogoutAllDialog = true } },
+                            onClick = { showLogoutAllDialog = true },
                             testTag = "settings_logout_all_devices"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.Block,
                             title = stringResource(R.string.settings_blocked_users),
-                            onClick = { withSettingsAd(onOpenBlockedUsers) },
+                            onClick = onOpenBlockedUsers,
                             testTag = "settings_blocked_users"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
-                            icon = Icons.Outlined.AutoDelete,
-                            title = stringResource(R.string.settings_auto_delete_title),
-                            subtitle = stringResource(R.string.settings_auto_delete_subtitle),
-                            onClick = { showAutoDeleteInfoDialog = true },
-                            testTag = "settings_auto_delete"
+                            icon = Icons.Outlined.DeleteSweep,
+                            title = stringResource(R.string.settings_wipe_all_data_title),
+                            isDestructive = true,
+                            onClick = { showWipeAllDataDialog = true },
+                            testTag = "settings_wipe_all_data"
                         )
                     }
                 }
@@ -426,26 +446,21 @@ fun SettingsScreen(
                         SettingsRowItem(
                             icon = Icons.Outlined.SystemUpdate,
                             title = stringResource(R.string.check_for_updates),
-                            subtitle = if (uiState.isCheckingUpdate) {
-                                stringResource(R.string.checking_updates)
-                            } else {
-                                "v$appVersionName ($appVersionCode)"
-                            },
-                            onClick = { withSettingsAd { viewModel.checkForUpdates() } },
+                            onClick = { viewModel.checkForUpdates() },
                             testTag = "settings_check_updates"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.StarOutline,
                             title = stringResource(R.string.rate_this_app),
-                            onClick = { withSettingsAd { openPlayStoreListing(context) } },
+                            onClick = { openPlayStoreListing(context) },
                             testTag = "settings_rate_app"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.Share,
                             title = stringResource(R.string.share_app),
-                            onClick = { withSettingsAd { shareApp(context) } },
+                            onClick = { shareApp(context) },
                             testTag = "settings_share_app"
                         )
                     }
@@ -464,38 +479,35 @@ fun SettingsScreen(
                         SettingsRowItem(
                             icon = Icons.Outlined.PlayCircle,
                             title = stringResource(R.string.settings_youtube_label),
-                            subtitle = stringResource(R.string.settings_youtube_subtitle),
-                            onClick = { withSettingsAd { openExternalUrl(context, YOUTUBE_URL) } },
+                            onClick = { openExternalUrl(context, YOUTUBE_URL) },
                             testTag = "settings_youtube"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.Public,
                             title = stringResource(R.string.settings_facebook),
-                            onClick = { withSettingsAd { openExternalUrl(context, FACEBOOK_URL) } },
+                            onClick = { openExternalUrl(context, FACEBOOK_URL) },
                             testTag = "settings_facebook"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.Email,
                             title = stringResource(R.string.settings_feedback),
-                            subtitle = FEEDBACK_EMAIL,
-                            onClick = { withSettingsAd { openFeedbackEmail(context) } },
+                            onClick = { openFeedbackEmail(context) },
                             testTag = "settings_feedback"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.Policy,
                             title = stringResource(R.string.settings_privacy_policy),
-                            onClick = { withSettingsAd { openExternalUrl(context, PRIVACY_POLICY_URL) } },
+                            onClick = { openExternalUrl(context, PRIVACY_POLICY_URL) },
                             testTag = "settings_privacy_policy"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
                             icon = Icons.Outlined.Info,
                             title = stringResource(R.string.settings_version),
-                            subtitle = "v$appVersionName ($appVersionCode)",
-                            onClick = { withSettingsAd { showVersionDialog = true } },
+                            onClick = { showVersionDialog = true },
                             testTag = "settings_version"
                         )
                     }
@@ -515,7 +527,7 @@ fun SettingsScreen(
                         SettingsRowItem(
                             icon = Icons.AutoMirrored.Rounded.Logout,
                             title = stringResource(R.string.action_logout),
-                            onClick = { withSettingsAd { showLogoutDialog = true } },
+                            onClick = { showLogoutDialog = true },
                             testTag = "settings_logout"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -524,12 +536,10 @@ fun SettingsScreen(
                             title = stringResource(R.string.settings_delete_account),
                             isDestructive = true,
                             onClick = {
-                                withSettingsAd {
-                                    deletePin = ""
-                                    deleteConfirmText = ""
-                                    viewModel.clearError()
-                                    showDeleteAccountDialog = true
-                                }
+                                deletePin = ""
+                                deleteConfirmText = ""
+                                viewModel.clearError()
+                                showDeleteAccountDialog = true
                             },
                             testTag = "settings_delete_account"
                         )
@@ -541,44 +551,10 @@ fun SettingsScreen(
     }
 
     if (showLanguageDialog) {
-        AlertDialog(
-            onDismissRequest = { showLanguageDialog = false },
-            title = { Text(stringResource(R.string.settings_language)) },
-            text = {
-                Column {
-                    AppLanguage.entries.forEach { lang ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.setLanguage(lang)
-                                    showLanguageDialog = false
-                                }
-                                .padding(vertical = 10.dp)
-                                .testTag("language_option_${lang.code}"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = prefs.language == lang,
-                                onClick = {
-                                    viewModel.setLanguage(lang)
-                                    showLanguageDialog = false
-                                }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = lang.nativeLabel,
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLanguageDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+        LanguagePickerDialog(
+            selectedLanguage = prefs.language,
+            onLanguageSelected = { lang -> viewModel.setLanguage(lang) },
+            onDismiss = { showLanguageDialog = false }
         )
     }
 
@@ -661,29 +637,48 @@ fun SettingsScreen(
         )
     }
 
-    if (showAutoDeleteInfoDialog) {
+    if (showWipeAllDataDialog) {
         AlertDialog(
-            onDismissRequest = { showAutoDeleteInfoDialog = false },
+            onDismissRequest = {
+                if (!uiState.isWipingAllData) showWipeAllDataDialog = false
+            },
             icon = {
                 Icon(
-                    imageVector = Icons.Outlined.AutoDelete,
-                    contentDescription = stringResource(R.string.settings_auto_delete_title),
-                    tint = MaterialTheme.colorScheme.primary
+                    imageVector = Icons.Outlined.DeleteSweep,
+                    contentDescription = stringResource(R.string.settings_wipe_all_data_title),
+                    tint = MaterialTheme.colorScheme.error
                 )
             },
-            title = { Text(stringResource(R.string.settings_auto_delete_title)) },
+            title = { Text(stringResource(R.string.settings_wipe_all_data_confirm_title)) },
             text = {
                 Text(
-                    text = stringResource(R.string.settings_auto_delete_info_body),
+                    text = stringResource(R.string.settings_wipe_all_data_confirm_body),
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
                 TextButton(
-                    onClick = { showAutoDeleteInfoDialog = false },
-                    modifier = Modifier.testTag("settings_auto_delete_dialog_confirm")
+                    enabled = !uiState.isWipingAllData,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        viewModel.wipeAllMediaAndChats()
+                        showWipeAllDataDialog = false
+                    },
+                    modifier = Modifier.testTag("settings_wipe_all_data_confirm")
                 ) {
-                    Text(stringResource(R.string.action_confirm))
+                    if (uiState.isWipingAllData) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !uiState.isWipingAllData,
+                    onClick = { showWipeAllDataDialog = false }
+                ) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -1126,6 +1121,7 @@ private fun SettingsRowItem(
     title: String,
     subtitle: String? = null,
     isDestructive: Boolean = false,
+    trailingBadge: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
     testTag: String
 ) {
@@ -1137,7 +1133,7 @@ private fun SettingsRowItem(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1159,10 +1155,15 @@ private fun SettingsRowItem(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+        if (trailingBadge != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            trailingBadge()
+            Spacer(modifier = Modifier.width(4.dp))
         }
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -1175,7 +1176,9 @@ private fun SettingsRowItem(
 private fun openExternalUrl(context: Context, url: String) {
     runCatching {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context.findActivity() == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
         context.startActivity(intent)
     }.onFailure {
@@ -1186,7 +1189,9 @@ private fun openExternalUrl(context: Context, url: String) {
 private fun openPlayStoreListing(context: Context) {
     val pkg = BuildConfig.APPLICATION_ID
     val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (context.findActivity() == null) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
     }
     try {
         context.startActivity(marketIntent)
@@ -1207,20 +1212,27 @@ private fun shareApp(context: Context) {
     }
     runCatching {
         val chooser = Intent.createChooser(intent, context.getString(R.string.share_app)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context.findActivity() == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
         context.startActivity(chooser)
+    }.onFailure {
+        Toast.makeText(context, context.getString(R.string.share_failed), Toast.LENGTH_SHORT).show()
     }
 }
 
 private fun openFeedbackEmail(context: Context) {
+    val subject = context.getString(R.string.settings_feedback_subject, context.getString(R.string.app_name))
     val uri = Uri.Builder()
         .scheme("mailto")
         .opaquePart(FEEDBACK_EMAIL)
-        .appendQueryParameter("subject", "${context.getString(R.string.app_name)} Feedback")
+        .appendQueryParameter("subject", subject)
         .build()
     val intent = Intent(Intent.ACTION_SENDTO, uri).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (context.findActivity() == null) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
     }
     runCatching {
         context.startActivity(intent)

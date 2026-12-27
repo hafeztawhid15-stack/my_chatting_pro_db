@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 data class ProfileUiState(
     val displayName: String = "",
     val about: String = "",
+    val email: String = "",
     val phoneE164: String = "",
     val avatarMediaId: String? = null,
     val isEditMode: Boolean = false,
@@ -36,6 +37,7 @@ class ProfileViewModel(
 
     private var savedSnapshotName: String = ""
     private var savedSnapshotAbout: String = ""
+    private var savedSnapshotEmail: String = ""
 
     init {
         loadProfile()
@@ -68,9 +70,11 @@ class ProfileViewModel(
                 .onSuccess { p ->
                     savedSnapshotName = p.displayName
                     savedSnapshotAbout = p.about
+                    savedSnapshotEmail = p.email.orEmpty()
                     _uiState.value = _uiState.value.copy(
                         displayName = p.displayName,
                         about = p.about,
+                        email = p.email.orEmpty(),
                         phoneE164 = p.phoneE164,
                         avatarMediaId = p.avatarMediaId,
                         isInitialLoading = false,
@@ -98,6 +102,7 @@ class ProfileViewModel(
             isEditMode = false,
             displayName = savedSnapshotName,
             about = savedSnapshotAbout,
+            email = savedSnapshotEmail,
             error = null
         )
     }
@@ -108,6 +113,10 @@ class ProfileViewModel(
 
     fun updateAbout(about: String) {
         _uiState.value = _uiState.value.copy(about = about, savedSuccess = false, error = null)
+    }
+
+    fun updateEmail(email: String) {
+        _uiState.value = _uiState.value.copy(email = email, savedSuccess = false, error = null)
     }
 
     fun consumeSavedNotice() {
@@ -146,18 +155,26 @@ class ProfileViewModel(
     fun saveProfile() {
         val state = _uiState.value
         if (state.displayName.isBlank()) return
+        val trimmedEmail = state.email.trim().lowercase()
+        if (trimmedEmail.isNotEmpty() && (trimmedEmail.length > 254 || !SIMPLE_EMAIL_REGEX.matches(trimmedEmail))) {
+            _uiState.value = state.copy(error = AppError.InvalidEmail)
+            return
+        }
         _uiState.value = state.copy(isLoading = true, error = null, savedSuccess = false)
         viewModelScope.launch {
-            profileRepository.updateProfile(
+            profileRepository.updateProfileWithEmail(
                 displayName = state.displayName.trim(),
                 about = state.about.trim(),
-                avatarMediaId = state.avatarMediaId
+                avatarMediaId = state.avatarMediaId,
+                email = trimmedEmail.ifBlank { null }
             ).onSuccess { p ->
                 savedSnapshotName = p.displayName
                 savedSnapshotAbout = p.about
+                savedSnapshotEmail = p.email.orEmpty()
                 _uiState.value = _uiState.value.copy(
                     displayName = p.displayName,
                     about = p.about,
+                    email = p.email.orEmpty(),
                     isEditMode = false,
                     isLoading = false,
                     loadFailed = false,
@@ -168,5 +185,9 @@ class ProfileViewModel(
                 _uiState.value = _uiState.value.copy(isLoading = false, error = appErr)
             }
         }
+    }
+
+    private companion object {
+        val SIMPLE_EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     }
 }

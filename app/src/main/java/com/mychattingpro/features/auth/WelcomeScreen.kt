@@ -2,6 +2,7 @@ package com.mychattingpro.features.auth
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,17 +19,26 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -38,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.mychattingpro.core.localization.AppLanguage
+import com.mychattingpro.core.localization.LanguagePickerDialog
 
 @Composable
 fun WelcomeScreen(
@@ -46,6 +57,8 @@ fun WelcomeScreen(
     onNavigateToLogin: () -> Unit,
     onNavigateToCreateAccount: () -> Unit
 ) {
+    var showLanguageDialog by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -53,7 +66,11 @@ fun WelcomeScreen(
                 Brush.verticalGradient(
                     listOf(
                         MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        lerp(
+                            MaterialTheme.colorScheme.background,
+                            MaterialTheme.colorScheme.surfaceVariant,
+                            0.45f
+                        )
                     )
                 )
             )
@@ -70,18 +87,47 @@ fun WelcomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Language selector chips at top
+            // Search button + horizontally scrollable language selector chips with flags & native names
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AppLanguage.entries.forEach { lang ->
-                    FilterChip(
-                        selected = currentLanguage == lang,
-                        onClick = { onLanguageSelected(lang) },
-                        label = { Text(lang.nativeLabel, style = MaterialTheme.typography.labelLarge) },
-                        modifier = Modifier.testTag("welcome_lang_${lang.code}")
-                    )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    IconButton(
+                        onClick = { showLanguageDialog = true },
+                        modifier = Modifier.testTag("welcome_lang_search_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = stringResource(R.string.hint_search_language),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = currentLanguage == lang,
+                            onClick = { onLanguageSelected(lang) },
+                            label = {
+                                Text(
+                                    text = lang.displayLabelWithFlag,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            },
+                            modifier = Modifier.testTag("welcome_lang_${lang.code}")
+                        )
+                    }
                 }
             }
 
@@ -175,5 +221,13 @@ fun WelcomeScreen(
                 )
             }
         }
+    }
+
+    if (showLanguageDialog) {
+        LanguagePickerDialog(
+            selectedLanguage = currentLanguage,
+            onLanguageSelected = onLanguageSelected,
+            onDismiss = { showLanguageDialog = false }
+        )
     }
 }

@@ -12,6 +12,7 @@ import com.mychattingpro.domain.models.IceServerConfig
 import com.mychattingpro.domain.repository.CallRepository
 import com.mychattingpro.domain.repository.ChatRepository
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,10 @@ data class CallUiState(
     val turnConfigured: Boolean = false,
     val peerIsOnline: Boolean? = null,
     val peerLastSeenMs: Long? = null,
+    val selectedEffect: VideoEffectPreset = VideoEffectPreset.NONE,
+    val glowIntensity: Float = 0.0f,
+    val isRingLightOn: Boolean = false,
+    val ringLightStyle: RingLightStyle = RingLightStyle.NORMAL,
     val error: AppError? = null
 )
 
@@ -71,6 +76,7 @@ class CallViewModel(
     private var connectingWatchdogJob: Job? = null
     private var offerRetryJob: Job? = null
     private var acceptRetryJob: Job? = null
+    private var disconnectedRecoveryJob: Job? = null
     private var startedSession = false
     private var cachedIceServers: List<IceServerConfig>? = null
     private var incomingHandled = false
@@ -81,12 +87,14 @@ class CallViewModel(
     private var hasRemoteAnswer = false
     private var pendingOfferSdp: String? = null
     private var lastSignalTimestampMs: Long = 0L
-    private var iceRestartOnFailAttempted = false
+    private var iceRestartAttempts = 0
+    private var lastIceRestartAtMs = 0L
     private var iceFallbackRelayCount = 0
     private var lastPeerAcceptedHandledAtMs = 0L
 
     init {
         webRtcManager.setSignalEmitter(::emitCallSignal)
+        webRtcManager.applyNetworkQualityProfile(networkMonitor.isMeteredOrConstrained.value)
         listenToSignaling()
         observeNetworkForReconnecting()
         observePeerPresence()
@@ -106,9 +114,11 @@ class CallViewModel(
                             cancelAllTimers()
                             incomingHandled = true
                             onStopIncomingAlert(activeCallId)
+                            webRtcManager.setLowLightBoost(false)
                             webRtcManager.endSession()
                             _uiState.value = _uiState.value.copy(
                                 stage = WebRtcConnectionStage.FAILED,
+                                isRingLightOn = false,
                                 error = AppError.UserBlocked
                             )
                             return@collect
@@ -125,13 +135,78 @@ class CallViewModel(
 
     private fun observeNetworkForReconnecting() {
         viewModelScope.launch {
+            var wasOnline = networkMonitor.isOnline.value
             networkMonitor.isOnline.collect { online ->
                 val st = _uiState.value.stage
+                val isCallActive = st == WebRtcConnectionStage.CONNECTED ||
+                    st == WebRtcConnectionStage.CONNECTING ||
+                    st == WebRtcConnectionStage.RECONNECTING
                 if (!online && (st == WebRtcConnectionStage.CONNECTED || st == WebRtcConnectionStage.CONNECTING)) {
                     _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.RECONNECTING)
+                } else if (online && !wasOnline && isCallActive) {
+                    recoverCallAfterNetworkChange(reason = "online_restored")
                 }
+                wasOnline = online
             }
         }
+        viewModelScope.launch {
+            var previousGen = networkMonitor.networkGeneration.value
+            networkMonitor.networkGeneration.collect { gen ->
+                if (gen > previousGen) {
+                    val st = _uiState.value.stage
+                    if (st == WebRtcConnectionStage.CONNECTED ||
+                        st == WebRtcConnectionStage.CONNECTING ||
+                        st == WebRtcConnectionStage.RECONNECTING
+                    ) {
+                        recoverCallAfterNetworkChange(reason = "network_handoff")
+                    }
+                }
+                previousGen = gen
+            }
+        }
+        viewModelScope.launch {
+            networkMonitor.isMeteredOrConstrained.collect { constrained ->
+                webRtcManager.applyNetworkQualityProfile(constrained)
+            }
+        }
+    }
+
+    private fun recoverCallAfterNetworkChange(reason: String) {
+        if (!peerConnectionReady || activeCallId.isBlank()) return
+        val st = _uiState.value.stage
+        if (st == WebRtcConnectionStage.ENDED || st == WebRtcConnectionStage.FAILED) return
+        socketManager.forceReconnect()
+        startSignalPolling(activeCallId)
+        webRtcManager.applyNetworkQualityProfile(networkMonitor.isMeteredOrConstrained.value)
+        attemptIceRestart(force = reason == "network_handoff" || st == WebRtcConnectionStage.RECONNECTING)
+    }
+
+    private fun attemptIceRestart(force: Boolean = false): Boolean {
+        if (!peerConnectionReady || activeCallId.isBlank()) return false
+        val now = System.currentTimeMillis()
+        if (iceRestartAttempts >= MAX_ICE_RESTARTS) return false
+        if (!force && (now - lastIceRestartAtMs) < ICE_RESTART_COOLDOWN_MS) return false
+        if ((now - lastIceRestartAtMs) < 1_500L) return false
+        lastIceRestartAtMs = now
+        iceRestartAttempts++
+        iceFallbackRelayCount = 0
+        startSignalPolling(activeCallId)
+        if (!isIncoming) {
+            webRtcManager.createAndSendOffer(iceRestart = true)
+        } else {
+            emitCallSignal(
+                "call.ice_restart",
+                JSONObject().apply {
+                    put("callId", activeCallId)
+                    put("conversationId", conversationId)
+                    put("targetUserId", peerUserId)
+                }
+            )
+            if (!hasRemoteOffer) {
+                sendAcceptSignal()
+            }
+        }
+        return true
     }
 
     private fun emitCallSignal(type: String, payload: JSONObject) {
@@ -195,15 +270,22 @@ class CallViewModel(
 
         viewModelScope.launch {
             socketManager.start()
-            val iceRes = callRepository.fetchIceServers()
-            val (iceServers, turnConfigured) = iceRes.getOrElse {
-                defaultStunServers() to false
-            }
-            cachedIceServers = iceServers
-            _uiState.value = _uiState.value.copy(turnConfigured = turnConfigured)
+            webRtcManager.applyNetworkQualityProfile(networkMonitor.isMeteredOrConstrained.value)
 
             if (!isIncoming) {
-                val created = callRepository.initiateCall(conversationId, peerUserId, isVideo)
+                val iceDeferred = async {
+                    callRepository.fetchIceServers().getOrElse {
+                        defaultStunServers() to false
+                    }
+                }
+                val createDeferred = async {
+                    callRepository.initiateCall(conversationId, peerUserId, isVideo)
+                }
+                val (iceServers, turnConfigured) = iceDeferred.await()
+                cachedIceServers = iceServers
+                _uiState.value = _uiState.value.copy(turnConfigured = turnConfigured)
+
+                val created = createDeferred.await()
                 created.onSuccess { cid ->
                     activeCallId = cid
                     _uiState.value = _uiState.value.copy(callId = cid)
@@ -238,6 +320,12 @@ class CallViewModel(
                     )
                 }
             } else {
+                val iceRes = callRepository.fetchIceServers()
+                val (iceServers, turnConfigured) = iceRes.getOrElse {
+                    defaultStunServers() to false
+                }
+                cachedIceServers = iceServers
+                _uiState.value = _uiState.value.copy(turnConfigured = turnConfigured)
                 emitCallSignal(
                     "call.ringing",
                     JSONObject().apply {
@@ -273,8 +361,12 @@ class CallViewModel(
                     "rejected", "ended", "missed" -> {
                         cancelAllTimers()
                         onStopIncomingAlert(callId)
+                        webRtcManager.setLowLightBoost(false)
                         webRtcManager.endSession()
-                        _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.ENDED)
+                        _uiState.value = _uiState.value.copy(
+                            stage = WebRtcConnectionStage.ENDED,
+                            isRingLightOn = false
+                        )
                         break
                     }
                 }
@@ -297,8 +389,12 @@ class CallViewModel(
                         put("targetUserId", peerUserId)
                     }
                 )
+                webRtcManager.setLowLightBoost(false)
                 webRtcManager.endSession()
-                _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.ENDED)
+                _uiState.value = _uiState.value.copy(
+                    stage = WebRtcConnectionStage.ENDED,
+                    isRingLightOn = false
+                )
             }
         }
     }
@@ -316,7 +412,14 @@ class CallViewModel(
 
         viewModelScope.launch {
             socketManager.start()
-            val fetched = callRepository.fetchIceServers().getOrNull()
+            webRtcManager.applyNetworkQualityProfile(networkMonitor.isMeteredOrConstrained.value)
+            val iceDeferred = async {
+                if (cachedIceServers != null) null else callRepository.fetchIceServers().getOrNull()
+            }
+            val acceptStateJob = launch {
+                runCatching { callRepository.updateCallState(activeCallId, "accept") }
+            }
+            val fetched = iceDeferred.await()
             if (fetched != null) {
                 cachedIceServers = fetched.first
                 _uiState.value = _uiState.value.copy(turnConfigured = fetched.second)
@@ -347,7 +450,7 @@ class CallViewModel(
                 hasRemoteOffer = true
                 webRtcManager.handleRemoteOfferAndSendAnswer(offer)
             }
-            callRepository.updateCallState(activeCallId, "accept")
+            acceptStateJob.join()
             sendAcceptSignal()
             startAcceptRetryIfNoOffer()
         }
@@ -393,8 +496,12 @@ class CallViewModel(
                     put("targetUserId", peerUserId)
                 }
             )
+            webRtcManager.setLowLightBoost(false)
             webRtcManager.endSession()
-            _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.ENDED)
+            _uiState.value = _uiState.value.copy(
+                stage = WebRtcConnectionStage.ENDED,
+                isRingLightOn = false
+            )
             onDone()
         }
     }
@@ -418,8 +525,12 @@ class CallViewModel(
                     }
                 )
             }
+            webRtcManager.setLowLightBoost(false)
             webRtcManager.endSession()
-            _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.ENDED)
+            _uiState.value = _uiState.value.copy(
+                stage = WebRtcConnectionStage.ENDED,
+                isRingLightOn = false
+            )
             onDone()
         }
     }
@@ -446,6 +557,61 @@ class CallViewModel(
         webRtcManager.switchCamera()
     }
 
+    fun selectVideoEffect(preset: VideoEffectPreset) {
+        val currentGlow = _uiState.value.glowIntensity
+        val resolvedGlow = when {
+            preset == VideoEffectPreset.NONE -> 0.0f
+            currentGlow < 0.05f -> preset.defaultGlow
+            else -> currentGlow
+        }
+        _uiState.value = _uiState.value.copy(
+            selectedEffect = preset,
+            glowIntensity = resolvedGlow
+        )
+        webRtcManager.setVideoEffect(preset, resolvedGlow)
+    }
+
+    fun setGlowIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1f)
+        val currentPreset = _uiState.value.selectedEffect
+        val resolvedPreset = if (currentPreset == VideoEffectPreset.NONE && clamped > 0.05f) {
+            VideoEffectPreset.FACE_GLOW
+        } else {
+            currentPreset
+        }
+        _uiState.value = _uiState.value.copy(
+            selectedEffect = resolvedPreset,
+            glowIntensity = clamped
+        )
+        webRtcManager.setVideoEffect(resolvedPreset, clamped)
+    }
+
+    fun toggleRingLight() {
+        if (!_uiState.value.isVideo) return
+        val next = !_uiState.value.isRingLightOn
+        _uiState.value = _uiState.value.copy(isRingLightOn = next)
+        webRtcManager.setLowLightBoost(next)
+    }
+
+    fun selectRingLightStyle(style: RingLightStyle) {
+        if (!_uiState.value.isVideo) return
+        _uiState.value = _uiState.value.copy(
+            isRingLightOn = true,
+            ringLightStyle = style
+        )
+        webRtcManager.setLowLightBoost(true)
+    }
+
+    fun nextRingLightStyle() {
+        if (!_uiState.value.isVideo) return
+        selectRingLightStyle(_uiState.value.ringLightStyle.next())
+    }
+
+    fun previousRingLightStyle() {
+        if (!_uiState.value.isVideo) return
+        selectRingLightStyle(_uiState.value.ringLightStyle.previous())
+    }
+
     private fun onStageChanged(stage: WebRtcConnectionStage) {
         val current = _uiState.value.stage
         // Prevent late WebRTC connection state callbacks from regressing an active CONNECTED call back to CONNECTING
@@ -460,18 +626,25 @@ class CallViewModel(
 
         if (stage == WebRtcConnectionStage.FAILED &&
             peerConnectionReady &&
-            !iceRestartOnFailAttempted &&
-            (hasRemoteOffer || hasRemoteAnswer || !isIncoming)
+            (hasRemoteOffer || hasRemoteAnswer || !isIncoming) &&
+            attemptIceRestart(force = true)
         ) {
-            iceRestartOnFailAttempted = true
-            _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.CONNECTING)
+            _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.RECONNECTING)
             startConnectingWatchdog()
-            if (!isIncoming) {
-                webRtcManager.createAndSendOffer(iceRestart = true)
-            } else {
-                sendAcceptSignal()
-            }
             return
+        }
+
+        if (stage == WebRtcConnectionStage.RECONNECTING) {
+            startDisconnectedRecoveryTimer()
+        } else if (stage == WebRtcConnectionStage.CONNECTED ||
+            stage == WebRtcConnectionStage.ENDED ||
+            stage == WebRtcConnectionStage.FAILED
+        ) {
+            disconnectedRecoveryJob?.cancel()
+            disconnectedRecoveryJob = null
+            if (stage == WebRtcConnectionStage.CONNECTED) {
+                iceRestartAttempts = 0
+            }
         }
 
         if (stage == WebRtcConnectionStage.CONNECTING ||
@@ -497,7 +670,14 @@ class CallViewModel(
             acceptRetryJob?.cancel()
         }
 
-        _uiState.value = _uiState.value.copy(stage = stage)
+        val isTerminal = stage == WebRtcConnectionStage.ENDED || stage == WebRtcConnectionStage.FAILED
+        if (isTerminal) {
+            webRtcManager.setLowLightBoost(false)
+        }
+        _uiState.value = _uiState.value.copy(
+            stage = stage,
+            isRingLightOn = if (isTerminal) false else _uiState.value.isRingLightOn
+        )
         if (stage == WebRtcConnectionStage.CONNECTED && durationJob == null) {
             durationJob = viewModelScope.launch {
                 while (isActive) {
@@ -506,6 +686,20 @@ class CallViewModel(
                         durationSeconds = _uiState.value.durationSeconds + 1
                     )
                 }
+            }
+        }
+    }
+
+    private fun startDisconnectedRecoveryTimer() {
+        if (disconnectedRecoveryJob?.isActive == true) return
+        disconnectedRecoveryJob = viewModelScope.launch {
+            delay(3_000L)
+            if (_uiState.value.stage == WebRtcConnectionStage.RECONNECTING && networkMonitor.isOnline.value) {
+                recoverCallAfterNetworkChange(reason = "disconnected_timeout")
+            }
+            delay(6_000L)
+            if (_uiState.value.stage == WebRtcConnectionStage.RECONNECTING && networkMonitor.isOnline.value) {
+                recoverCallAfterNetworkChange(reason = "disconnected_retry")
             }
         }
     }
@@ -535,9 +729,11 @@ class CallViewModel(
                         }
                     )
                 }
+                webRtcManager.setLowLightBoost(false)
                 webRtcManager.endSession()
                 _uiState.value = _uiState.value.copy(
                     stage = WebRtcConnectionStage.FAILED,
+                    isRingLightOn = false,
                     error = AppError.CallFailure
                 )
             }
@@ -560,8 +756,12 @@ class CallViewModel(
                         if (activeCallId.isNotBlank() && event.callId == activeCallId) {
                             cancelAllTimers()
                             onStopIncomingAlert(activeCallId)
+                            webRtcManager.setLowLightBoost(false)
                             webRtcManager.endSession()
-                            _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.ENDED)
+                            _uiState.value = _uiState.value.copy(
+                                stage = WebRtcConnectionStage.ENDED,
+                                isRingLightOn = false
+                            )
                         }
                     }
                     is RealtimeEvent.CallStateChanged -> {
@@ -573,8 +773,12 @@ class CallViewModel(
                                 "rejected", "ended", "missed" -> {
                                     cancelAllTimers()
                                     onStopIncomingAlert(activeCallId)
+                                    webRtcManager.setLowLightBoost(false)
                                     webRtcManager.endSession()
-                                    _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.ENDED)
+                                    _uiState.value = _uiState.value.copy(
+                                        stage = WebRtcConnectionStage.ENDED,
+                                        isRingLightOn = false
+                                    )
                                 }
                             }
                         }
@@ -623,12 +827,23 @@ class CallViewModel(
                                     webRtcManager.handleRemoteIceCandidate(sdpMid, mLineIdx, cand)
                                 }
                             }
+                            "call.ice_restart" -> {
+                                if (!isIncoming && peerConnectionReady) {
+                                    lastIceRestartAtMs = System.currentTimeMillis()
+                                    startSignalPolling(activeCallId)
+                                    webRtcManager.createAndSendOffer(iceRestart = true)
+                                }
+                            }
                             "call.reject", "call.end" -> {
                                 cancelAllTimers()
                                 incomingHandled = true
                                 onStopIncomingAlert(activeCallId)
+                                webRtcManager.setLowLightBoost(false)
                                 webRtcManager.endSession()
-                                _uiState.value = _uiState.value.copy(stage = WebRtcConnectionStage.ENDED)
+                                _uiState.value = _uiState.value.copy(
+                                    stage = WebRtcConnectionStage.ENDED,
+                                    isRingLightOn = false
+                                )
                             }
                         }
                     }
@@ -637,9 +852,11 @@ class CallViewModel(
                             cancelAllTimers()
                             incomingHandled = true
                             onStopIncomingAlert(activeCallId)
+                            webRtcManager.setLowLightBoost(false)
                             webRtcManager.endSession()
                             _uiState.value = _uiState.value.copy(
                                 stage = WebRtcConnectionStage.FAILED,
+                                isRingLightOn = false,
                                 error = AppError.UserBlocked
                             )
                         }
@@ -700,6 +917,7 @@ class CallViewModel(
         signalPollJob?.cancel()
         ringTimeoutJob?.cancel()
         connectingWatchdogJob?.cancel()
+        disconnectedRecoveryJob?.cancel()
         offerRetryJob?.cancel()
         acceptRetryJob?.cancel()
         durationJob?.cancel()
@@ -721,5 +939,10 @@ class CallViewModel(
         cancelAllTimers()
         onStopIncomingAlert(activeCallId)
         webRtcManager.release()
+    }
+
+    private companion object {
+        const val MAX_ICE_RESTARTS = 5
+        const val ICE_RESTART_COOLDOWN_MS = 2_500L
     }
 }

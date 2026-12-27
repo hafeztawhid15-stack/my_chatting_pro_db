@@ -37,6 +37,7 @@ data class AuthUiState(
     val pin: String = "",
     val confirmPin: String = "",
     val displayName: String = "",
+    val emailInput: String = "",
     val loginStep: Int = 1, // 1: Country & Phone, 2: 5-Digit PIN
     val createStep: Int = 1, // 1: SIM + Country & Phone, 2: Display Name, 3: Create PIN, 4: Confirm PIN
     val isLoading: Boolean = false,
@@ -140,6 +141,10 @@ class AuthViewModel(
 
     fun updateDisplayName(name: String) {
         _uiState.value = _uiState.value.copy(displayName = name, error = null)
+    }
+
+    fun updateEmail(email: String) {
+        _uiState.value = _uiState.value.copy(emailInput = email, error = null)
     }
 
     fun setLanguage(lang: AppLanguage) {
@@ -284,18 +289,46 @@ class AuthViewModel(
                 }
             }
             2 -> {
-                _uiState.value = state.copy(
+                val e164 = CountryCatalog.normalizeToE164(state.selectedCountry, state.phoneInput)
+                if (e164 == null) {
+                    _uiState.value = state.copy(createStep = 1, error = AppError.InvalidPhone)
+                    return
+                }
+                refreshSimVerification(autoFillIfBlank = false)
+                val simErr = simVerifier.verifyRegistrationNumber(state.selectedCountry, e164)
+                if (simErr != null) {
+                    _uiState.value = _uiState.value.copy(createStep = 1, error = simErr)
+                    return
+                }
+                val trimmedEmail = state.emailInput.trim().lowercase()
+                if (trimmedEmail.isNotEmpty() && (trimmedEmail.length > 254 || !SIMPLE_EMAIL_REGEX.matches(trimmedEmail))) {
+                    _uiState.value = _uiState.value.copy(error = AppError.InvalidEmail)
+                    return
+                }
+                _uiState.value = _uiState.value.copy(
                     displayName = state.displayName.trim(),
+                    emailInput = trimmedEmail,
                     createStep = 3,
                     error = null
                 )
             }
             3 -> {
-                if (state.pin.length != 5 || !state.pin.all { it.isDigit() }) {
-                    _uiState.value = state.copy(error = AppError.InvalidPin)
+                val e164 = CountryCatalog.normalizeToE164(state.selectedCountry, state.phoneInput)
+                if (e164 == null) {
+                    _uiState.value = state.copy(createStep = 1, error = AppError.InvalidPhone)
                     return
                 }
-                _uiState.value = state.copy(createStep = 4, error = null)
+                refreshSimVerification(autoFillIfBlank = false)
+                val simErr = simVerifier.verifyRegistrationNumber(state.selectedCountry, e164)
+                if (simErr != null) {
+                    _uiState.value = _uiState.value.copy(createStep = 1, error = simErr)
+                    return
+                }
+                if (state.pin.length != 5 || !state.pin.all { it.isDigit() }) {
+                    _uiState.value = _uiState.value.copy(error = AppError.InvalidPin)
+                    return
+                }
+                _uiState.value = _uiState.value.copy(createStep = 4, error = null)
             }
         }
     }
@@ -342,23 +375,35 @@ class AuthViewModel(
             return
         }
 
+        val trimmedEmail = state.emailInput.trim().lowercase()
+        if (trimmedEmail.isNotEmpty() && (trimmedEmail.length > 254 || !SIMPLE_EMAIL_REGEX.matches(trimmedEmail))) {
+            _uiState.value = _uiState.value.copy(createStep = 2, error = AppError.InvalidEmail)
+            return
+        }
+
         _uiState.value = _uiState.value.copy(isLoading = true, error = null)
         viewModelScope.launch {
-            val result = authRepository.register(
+            val result = authRepository.registerWithEmail(
                 phoneE164 = e164,
                 country = state.selectedCountry,
                 pin = state.pin,
                 confirmPin = state.confirmPin,
-                displayName = state.displayName.trim()
+                displayName = state.displayName.trim(),
+                email = trimmedEmail.ifBlank { null }
             )
             result.onSuccess {
                 _uiState.value = _uiState.value.copy(isLoading = false, pin = "", confirmPin = "")
                 onSuccess()
             }.onFailure { throwable ->
                 val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                val targetStep = when (appErr) {
+                    is AppError.DuplicateAccount, is AppError.AccountSuspended -> 1
+                    is AppError.InvalidEmail, is AppError.EmailAlreadyInUse -> 2
+                    else -> _uiState.value.createStep
+                }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    createStep = if (appErr is AppError.DuplicateAccount) 1 else _uiState.value.createStep,
+                    createStep = targetStep,
                     error = appErr
                 )
             }
@@ -377,5 +422,9 @@ class AuthViewModel(
 
     fun resetFlow() {
         _uiState.value = AuthUiState(selectedCountry = _uiState.value.selectedCountry)
+    }
+
+    private companion object {
+        val SIMPLE_EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     }
 }

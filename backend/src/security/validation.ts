@@ -10,6 +10,32 @@ export function isValidFiveDigitPin(pin: string): boolean {
   return /^\d{5}$/.test(pin);
 }
 
+export function isValidSixDigitOtp(otp: string): boolean {
+  return /^\d{6}$/.test(otp);
+}
+
+export function normalizeEmail(raw: string | undefined | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed.length > 254 || /[\r\n\s]/.test(trimmed)) return null;
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function maskEmailAddress(email: string): string {
+  const parts = email.split('@');
+  if (parts.length !== 2) return '***';
+  const local = parts[0] ?? '';
+  const domain = parts[1] ?? '';
+  if (local.length <= 2) {
+    return `${local.slice(0, 1)}***@${domain}`;
+  }
+  return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
+}
+
 export function sanitizeDisplayName(name: string): string | null {
   const trimmed = name.trim().replace(/\s+/g, ' ');
   if (trimmed.length < 1 || trimmed.length > 60) {

@@ -11,14 +11,20 @@ import com.mychattingpro.domain.models.ConversationPeerProfile
 import com.mychattingpro.domain.models.IceServerConfig
 import com.mychattingpro.domain.models.MediaAttachment
 import com.mychattingpro.domain.models.Message
+import com.mychattingpro.domain.models.MessageStatus
 import com.mychattingpro.domain.models.MessageType
 import com.mychattingpro.domain.models.OwnerActivitySnapshot
+import com.mychattingpro.domain.models.OwnerBannedPhonesSnapshot
+import com.mychattingpro.domain.models.OwnerReportsSnapshot
+import com.mychattingpro.domain.models.PinResetOtpChallenge
 import com.mychattingpro.domain.models.PrivatePinStatus
 import com.mychattingpro.domain.models.PublicUser
 import com.mychattingpro.domain.models.SecurityAlertItem
+import com.mychattingpro.domain.models.SystemServerStatus
 import com.mychattingpro.domain.models.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 interface AuthRepository {
     suspend fun checkPhoneAvailable(phoneE164: String): Result<Boolean>
@@ -42,7 +48,25 @@ interface AuthRepository {
         newPin: String,
         confirmNewPin: String
     ): Result<UserProfile>
+    suspend fun registerWithEmail(
+        phoneE164: String,
+        country: Country,
+        pin: String,
+        confirmPin: String,
+        displayName: String,
+        email: String?
+    ): Result<UserProfile> = register(phoneE164, country, pin, confirmPin, displayName)
+    suspend fun requestPinResetOtp(phoneE164: String): Result<PinResetOtpChallenge> =
+        Result.failure(UnsupportedOperationException("Not implemented"))
+    suspend fun verifyPinResetOtp(phoneE164: String, otp: String): Result<String> =
+        Result.failure(UnsupportedOperationException("Not implemented"))
+    suspend fun confirmPinResetWithOtp(
+        resetToken: String,
+        newPin: String,
+        confirmNewPin: String
+    ): Result<UserProfile> = Result.failure(UnsupportedOperationException("Not implemented"))
     suspend fun deleteAccount(pin: String, confirmText: String = "DELETE"): Result<String>
+    suspend fun wipeAllMediaAndChats(): Result<Unit> = Result.success(Unit)
     suspend fun getActiveSessions(): Result<List<ActiveDeviceSession>>
     suspend fun revokeSession(sessionId: String): Result<Unit>
     suspend fun syncNotificationEndpoint(): Result<Unit>
@@ -62,17 +86,87 @@ interface OwnerRepository {
         page: Int = 1,
         limit: Int = 20
     ): Result<OwnerActivitySnapshot>
+
+    suspend fun fetchOwnerReports(
+        ownerKey: String,
+        status: String = "open",
+        page: Int = 1,
+        limit: Int = 25
+    ): Result<OwnerReportsSnapshot> = Result.success(OwnerReportsSnapshot(0, emptyList()))
+
+    suspend fun updateOwnerReportStatus(
+        ownerKey: String,
+        reportId: String,
+        status: String,
+        note: String? = null
+    ): Result<Unit> = Result.success(Unit)
+
+    suspend fun warnUser(
+        ownerKey: String,
+        targetUserId: String,
+        message: String,
+        reportId: String? = null
+    ): Result<Unit> = Result.success(Unit)
+
+    suspend fun suspendUser(
+        ownerKey: String,
+        targetUserId: String,
+        reason: String,
+        reportId: String? = null
+    ): Result<Unit> = Result.success(Unit)
+
+    suspend fun unsuspendUser(
+        ownerKey: String,
+        targetUserId: String
+    ): Result<Unit> = Result.success(Unit)
+
+    suspend fun fetchOwnerActivityFiltered(
+        ownerKey: String,
+        query: String = "",
+        status: String = "all",
+        page: Int = 1,
+        limit: Int = 20
+    ): Result<OwnerActivitySnapshot> = fetchOwnerActivity(ownerKey, query, page, limit)
+
+    suspend fun fetchBannedPhones(
+        ownerKey: String,
+        query: String = "",
+        page: Int = 1,
+        limit: Int = 25
+    ): Result<OwnerBannedPhonesSnapshot> = Result.success(OwnerBannedPhonesSnapshot(emptyList()))
+
+    suspend fun unbanPhone(
+        ownerKey: String,
+        banId: String? = null,
+        userId: String? = null
+    ): Result<Unit> = Result.success(Unit)
+
+    suspend fun fetchServerStatus(
+        ownerKey: String
+    ): Result<SystemServerStatus> = Result.success(SystemServerStatus(isOnline = true, updatedAtMs = 0L))
+
+    suspend fun setServerStatus(
+        ownerKey: String,
+        isOnline: Boolean
+    ): Result<SystemServerStatus> = Result.success(SystemServerStatus(isOnline = isOnline, updatedAtMs = System.currentTimeMillis()))
 }
 
 interface ProfileRepository {
     suspend fun fetchMyProfile(): Result<UserProfile>
     suspend fun updateProfile(displayName: String, about: String, avatarMediaId: String?): Result<UserProfile>
+    suspend fun updateProfileWithEmail(
+        displayName: String,
+        about: String,
+        avatarMediaId: String?,
+        email: String?
+    ): Result<UserProfile> = updateProfile(displayName, about, avatarMediaId)
     suspend fun uploadProfilePhoto(uri: Uri): Result<MediaAttachment>
 }
 
 interface ChatRepository {
     fun observeConversations(): Flow<List<Conversation>>
     fun observeConversation(conversationId: String): Flow<Conversation?>
+    fun observeLastMessageStatuses(): Flow<Map<String, MessageStatus>> = flowOf(emptyMap())
     suspend fun refreshConversations(): Result<Unit>
     suspend fun searchUser(phoneE164: String, nameFilter: String?): Result<PublicUser?>
     suspend fun startDirectChat(targetUserId: String): Result<Conversation>
@@ -132,6 +226,7 @@ interface PrivateChatRepository {
     ): Result<Unit>
     fun observePrivateConversations(): Flow<List<Conversation>>
     fun observePrivateConversation(conversationId: String): Flow<Conversation?>
+    fun observePrivateLastMessageStatuses(): Flow<Map<String, MessageStatus>> = flowOf(emptyMap())
     suspend fun refreshPrivateConversations(): Result<Unit>
     suspend fun searchUserForPrivateChat(phoneE164: String, nameFilter: String?): Result<PublicUser?>
     suspend fun startPrivateDirectChat(targetUserId: String): Result<Conversation>

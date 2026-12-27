@@ -37,7 +37,14 @@ data class UserProfile(
     val about: String,
     val avatarMediaId: String?,
     val isOnline: Boolean = false,
-    val lastSeenMs: Long? = null
+    val lastSeenMs: Long? = null,
+    val email: String? = null
+)
+
+data class PinResetOtpChallenge(
+    val maskedEmail: String,
+    val expiresInSeconds: Int,
+    val expiresAtMs: Long
 )
 
 data class PublicUser(
@@ -187,7 +194,9 @@ data class OwnerActivitySummary(
     val currentlyOnlineUsers: Int,
     val activeLast24hUsers: Int,
     val activeSessionsCount: Int,
-    val generatedAtMs: Long
+    val generatedAtMs: Long,
+    val suspendedUsersCount: Int = 0,
+    val openReportsCount: Int = 0
 )
 
 data class OwnerTrackedUser(
@@ -201,7 +210,16 @@ data class OwnerTrackedUser(
     val latestDeviceName: String,
     val latestPlatform: String,
     val latestAppVersion: String,
-    val activeSessionCount: Int
+    val activeSessionCount: Int,
+    val accountStatus: String = "active",
+    val userRole: String = "user",
+    val approxCity: String? = null,
+    val approxCountry: String? = null,
+    val approxLocationUpdatedAtMs: Long? = null,
+    val openReportsCount: Int = 0,
+    val banReason: String? = null,
+    val bannedAtMs: Long? = null,
+    val isSelf: Boolean = false
 )
 
 data class OwnerActivitySnapshot(
@@ -209,6 +227,55 @@ data class OwnerActivitySnapshot(
     val users: List<OwnerTrackedUser>,
     val page: Int = 1,
     val totalCount: Int = users.size,
+    val hasMore: Boolean = false
+)
+
+data class OwnerBannedPhoneItem(
+    val banId: String,
+    val userId: String?,
+    val displayName: String,
+    val countryIso2: String,
+    val maskedPhone: String,
+    val accountStatus: String = "suspended",
+    val reason: String? = null,
+    val bannedAtMs: Long = 0L
+)
+
+data class OwnerBannedPhonesSnapshot(
+    val bannedPhones: List<OwnerBannedPhoneItem>,
+    val page: Int = 1,
+    val totalCount: Int = bannedPhones.size,
+    val hasMore: Boolean = false
+)
+
+data class OwnerReportItem(
+    val reportId: String,
+    val reporterUserId: String,
+    val reporterName: String,
+    val reporterMaskedPhone: String,
+    val targetUserId: String,
+    val targetName: String,
+    val targetMaskedPhone: String,
+    val targetAccountStatus: String = "active",
+    val targetCountryIso2: String? = null,
+    val targetApproxCity: String? = null,
+    val targetApproxCountry: String? = null,
+    val messageId: String? = null,
+    val reason: String,
+    val details: String? = null,
+    val status: String = "open",
+    val createdAtMs: Long,
+    val resolvedAtMs: Long? = null,
+    val resolutionNote: String? = null,
+    val targetIsOwner: Boolean = false,
+    val targetIsSelf: Boolean = false
+)
+
+data class OwnerReportsSnapshot(
+    val openCount: Int = 0,
+    val reports: List<OwnerReportItem>,
+    val page: Int = 1,
+    val totalCount: Int = reports.size,
     val hasMore: Boolean = false
 )
 
@@ -220,3 +287,9 @@ data class AppUpdateInfo(
     val checkedOnline: Boolean = false,
     val storeUrl: String = ""
 )
+
+data class SystemServerStatus(
+    val isOnline: Boolean = true,
+    val updatedAtMs: Long = 0L
+)
+

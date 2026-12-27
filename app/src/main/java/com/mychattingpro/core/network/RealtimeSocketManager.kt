@@ -81,6 +81,15 @@ sealed interface RealtimeEvent {
         val isBlockedByActor: Boolean,
         val blockedBetween: Boolean
     ) : RealtimeEvent
+    data class OwnerReportReceived(
+        val eventId: String,
+        val reportId: String,
+        val reason: String
+    ) : RealtimeEvent
+    data class SystemMaintenance(
+        val isOnline: Boolean,
+        val updatedAtMs: Long
+    ) : RealtimeEvent
 }
 
 class RealtimeSocketManager(
@@ -89,11 +98,17 @@ class RealtimeSocketManager(
     private val tokenStore: EncryptedTokenStore,
     private val prefsStore: AppPreferencesDataStore,
     private val networkMonitor: NetworkMonitor,
-    private val moshi: Moshi? = null
+    private val moshi: Moshi? = null,
+    private val refreshCoordinator: SessionRefreshCoordinator? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val refreshLock = Any()
-    private val refreshClient = OkHttpClient.Builder().build()
+    private val fallbackCoordinator by lazy {
+        SessionRefreshCoordinator(
+            baseUrl = baseUrl,
+            tokenStore = tokenStore,
+            moshi = moshi ?: Moshi.Builder().build()
+        )
+    }
 
     private val _connectionState = MutableStateFlow(SocketConnectionState.DISCONNECTED)
     val connectionState: StateFlow<SocketConnectionState> = _connectionState.asStateFlow()
@@ -107,6 +122,8 @@ class RealtimeSocketManager(
     private var reconnectJob: Job? = null
     @Volatile
     private var shouldStayConnected = false
+    @Volatile
+    private var isAppInForeground = true
     private var backoffAttempt = 0
     private val pendingOutboundSignals = Collections.synchronizedList(mutableListOf<String>())
 
@@ -118,8 +135,21 @@ class RealtimeSocketManager(
                     backoffAttempt = 0
                     reconnectJob?.cancel()
                     connectIfNeeded()
+                } else if (!online && previousOnline) {
+                    // Stop spinning reconnect timers & heartbeats while device has no internet
+                    reconnectJob?.cancel()
+                    heartbeatJob?.cancel()
                 }
                 previousOnline = online
+            }
+        }
+        scope.launch {
+            var previousGen = networkMonitor.networkGeneration.value
+            networkMonitor.networkGeneration.collect { gen ->
+                if (gen > previousGen && shouldStayConnected && networkMonitor.isOnline.value) {
+                    forceReconnect()
+                }
+                previousGen = gen
             }
         }
     }
@@ -134,8 +164,28 @@ class RealtimeSocketManager(
         )
     )
 
+    fun setAppInForeground(inForeground: Boolean) {
+        val changed = isAppInForeground != inForeground
+        isAppInForeground = inForeground
+        if (changed && inForeground && shouldStayConnected) {
+            sendPresencePing()
+        }
+    }
+
     fun start() {
         shouldStayConnected = true
+        connectIfNeeded()
+    }
+
+    fun forceReconnect() {
+        shouldStayConnected = true
+        backoffAttempt = 0
+        reconnectJob?.cancel()
+        heartbeatJob?.cancel()
+        val old = activeSocket
+        activeSocket = null
+        runCatching { old?.cancel() }
+        _connectionState.value = SocketConnectionState.RECONNECTING
         connectIfNeeded()
     }
 
@@ -220,7 +270,7 @@ class RealtimeSocketManager(
                 return@launch
             }
             if (!networkMonitor.isOnline.value) {
-                scheduleReconnect()
+                _connectionState.value = SocketConnectionState.DISCONNECTED
                 return@launch
             }
 
@@ -273,16 +323,25 @@ class RealtimeSocketManager(
                     if (response?.code == 401) {
                         heartbeatJob?.cancel()
                         activeSocket = null
+                        val failedAccessToken = response.request.header("Authorization")
+                            ?.removePrefix("Bearer ")
+                            ?.trim()
                         scope.launch {
-                            val refreshed = refreshAccessTokenSync()
-                            if (refreshed && shouldStayConnected) {
-                                backoffAttempt = 0
-                                _connectionState.value = SocketConnectionState.RECONNECTING
-                                connectIfNeeded()
-                            } else if (tokenStore.getSession() == null) {
-                                stop()
-                            } else {
-                                cleanupSocketAndReconnect()
+                            val coordinator = refreshCoordinator ?: fallbackCoordinator
+                            when (coordinator.refreshSync(attemptedAccessToken = failedAccessToken)) {
+                                is RefreshSessionResult.Success -> {
+                                    if (shouldStayConnected) {
+                                        backoffAttempt = 0
+                                        _connectionState.value = SocketConnectionState.RECONNECTING
+                                        connectIfNeeded()
+                                    }
+                                }
+                                RefreshSessionResult.SessionRevoked -> {
+                                    stop()
+                                }
+                                RefreshSessionResult.TransientFailure -> {
+                                    cleanupSocketAndReconnect()
+                                }
                             }
                         }
                         return
@@ -290,47 +349,6 @@ class RealtimeSocketManager(
                     cleanupSocketAndReconnect()
                 }
             })
-        }
-    }
-
-    private fun refreshAccessTokenSync(): Boolean {
-        synchronized(refreshLock) {
-            val session = runBlocking { tokenStore.getSession() } ?: return false
-            return try {
-                val reqJson = JSONObject().apply {
-                    put("refreshToken", session.refreshToken)
-                }.toString()
-                val req = Request.Builder()
-                    .url("${baseUrl.trimEnd('/')}/v1/auth/refresh")
-                    .post(reqJson.toRequestBody("application/json".toMediaType()))
-                    .build()
-                refreshClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        if (resp.code == 401) {
-                            runBlocking { tokenStore.clearSession() }
-                        }
-                        return false
-                    }
-                    val raw = resp.body?.string() ?: return false
-                    val parsedAccess: String
-                    val parsedRefresh: String
-                    val adapter = moshi?.adapter(RefreshResponseDto::class.java)
-                    if (adapter != null) {
-                        val dto = adapter.fromJson(raw) ?: return false
-                        parsedAccess = dto.accessToken
-                        parsedRefresh = dto.refreshToken
-                    } else {
-                        val json = JSONObject(raw)
-                        parsedAccess = json.optString("accessToken")
-                        parsedRefresh = json.optString("refreshToken")
-                    }
-                    if (parsedAccess.isBlank() || parsedRefresh.isBlank()) return false
-                    runBlocking { tokenStore.updateTokens(parsedAccess, parsedRefresh) }
-                    true
-                }
-            } catch (_: Exception) {
-                false
-            }
         }
     }
 
@@ -350,7 +368,9 @@ class RealtimeSocketManager(
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
             while (isActive) {
-                delay(25_000)
+                val intervalMs = if (isAppInForeground) 45_000L else 110_000L
+                delay(intervalMs)
+                if (!networkMonitor.isOnline.value) break
                 val sent = webSocket.send("""{"type":"ping"}""")
                 if (!sent) break
             }
@@ -411,7 +431,8 @@ class RealtimeSocketManager(
                 type == "call.accept" ||
                 type == "call.offer" ||
                 type == "call.answer" ||
-                type == "call.ice"
+                type == "call.ice" ||
+                type == "call.ice_restart"
             if (isTransientCallSignal && ts > 0L && (System.currentTimeMillis() - ts) > 90_000L) {
                 return
             }
@@ -521,7 +542,7 @@ class RealtimeSocketManager(
                         )
                     )
                 }
-                "call.ringing", "call.accept", "call.reject", "call.offer", "call.answer", "call.ice", "call.end" -> {
+                "call.ringing", "call.accept", "call.reject", "call.offer", "call.answer", "call.ice", "call.ice_restart", "call.end" -> {
                     _events.tryEmit(
                         RealtimeEvent.CallSignal(
                             type = type,
@@ -545,6 +566,23 @@ class RealtimeSocketManager(
                         )
                     )
                 }
+                "owner.report_new" -> {
+                    _events.tryEmit(
+                        RealtimeEvent.OwnerReportReceived(
+                            eventId = eventId,
+                            reportId = payload.optString("reportId"),
+                            reason = payload.optString("reason", "Other")
+                        )
+                    )
+                }
+                "system.maintenance" -> {
+                    _events.tryEmit(
+                        RealtimeEvent.SystemMaintenance(
+                            isOnline = payload.optBoolean("isOnline", true),
+                            updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis())
+                        )
+                    )
+                }
             }
         } catch (e: Exception) {
             SafeLogger.e("RealtimeWS", "Failed to parse event", e.javaClass.simpleName)
@@ -557,6 +595,7 @@ class RealtimeSocketManager(
                 ?: payload.optString("subType").takeIf { it.isNotBlank() }
                 ?: "security"
             val deviceName = payload.optString("deviceName").takeIf { it.isNotBlank() }
+                ?: payload.optString("warningMessage").takeIf { it.isNotBlank() }
             val sessionId = payload.optString("sessionId").takeIf { it.isNotBlank() }
             val revokedSessionId = payload.optString("revokedSessionId").takeIf { it.isNotBlank() }
             val keepSessionId = payload.optString("keepSessionId").takeIf { it.isNotBlank() }

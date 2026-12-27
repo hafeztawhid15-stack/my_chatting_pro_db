@@ -11,7 +11,8 @@ data class RegisterRequestDto(
     val confirmPin: String,
     val displayName: String,
     val deviceName: String,
-    val appVersion: String
+    val appVersion: String,
+    val email: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -71,14 +72,16 @@ data class ProfileDto(
     val about: String,
     val avatarMediaId: String?,
     val isOnline: Boolean = false,
-    val lastSeenMs: Long? = null
+    val lastSeenMs: Long? = null,
+    val email: String? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class UpdateProfileRequestDto(
     val displayName: String?,
     val about: String?,
-    val avatarMediaId: String? = null
+    val avatarMediaId: String? = null,
+    val email: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -123,6 +126,41 @@ data class GenerateRecoveryCodeResponseDto(
 data class ResetLoginPinRequestDto(
     val phone: String,
     val recoveryCode: String,
+    val newPin: String,
+    val confirmNewPin: String,
+    val deviceName: String,
+    val appVersion: String
+)
+
+@JsonClass(generateAdapter = true)
+data class RequestPinResetOtpDto(
+    val phone: String
+)
+
+@JsonClass(generateAdapter = true)
+data class RequestPinResetOtpResponseDto(
+    val ok: Boolean = true,
+    val maskedEmail: String,
+    val expiresInSeconds: Int = 60,
+    val expiresAtMs: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class VerifyPinResetOtpDto(
+    val phone: String,
+    val otp: String
+)
+
+@JsonClass(generateAdapter = true)
+data class VerifyPinResetOtpResponseDto(
+    val verified: Boolean = true,
+    val resetToken: String,
+    val expiresInSeconds: Int = 300
+)
+
+@JsonClass(generateAdapter = true)
+data class ConfirmPinResetOtpDto(
+    val resetToken: String,
     val newPin: String,
     val confirmNewPin: String,
     val deviceName: String,
@@ -293,6 +331,35 @@ data class MediaUploadResponseDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class DirectUploadInitRequestDto(
+    val category: String,
+    val conversationId: String,
+    val filename: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val durationMs: Long? = null,
+    val width: Int? = null,
+    val height: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class DirectUploadInitResponseDto(
+    val supported: Boolean,
+    val mediaId: String? = null,
+    val uploadUrl: String? = null,
+    val authorizationToken: String? = null,
+    val encodedFileName: String? = null,
+    val mimeType: String? = null,
+    val originalFilename: String? = null,
+    val maxBytes: Long? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class DirectUploadCompleteRequestDto(
+    val mediaId: String
+)
+
+@JsonClass(generateAdapter = true)
 data class SignedMediaUrlResponseDto(
     val mediaId: String,
     val signedToken: String,
@@ -451,26 +518,37 @@ data class SecurityAlertsResponseDto(
 
 @JsonClass(generateAdapter = true)
 data class OwnerActivitySummaryDto(
-    val totalRegisteredUsers: Int,
-    val currentlyOnlineUsers: Int,
-    val activeLast24hUsers: Int,
-    val activeSessionsCount: Int,
-    val generatedAtMs: Long
+    val totalRegisteredUsers: Int? = 0,
+    val currentlyOnlineUsers: Int? = 0,
+    val activeLast24hUsers: Int? = 0,
+    val activeSessionsCount: Int? = 0,
+    val suspendedUsersCount: Int? = 0,
+    val openReportsCount: Int? = 0,
+    val generatedAtMs: Long? = 0L
 )
 
 @JsonClass(generateAdapter = true)
 data class OwnerTrackedUserDto(
     val userId: String,
-    val displayName: String,
-    val countryIso2: String,
-    val maskedPhone: String,
-    val isOnline: Boolean,
-    val lastSeenMs: Long?,
-    val createdAtMs: Long,
-    val latestDeviceName: String,
-    val latestPlatform: String,
-    val latestAppVersion: String,
-    val activeSessionCount: Int
+    val displayName: String? = null,
+    val countryIso2: String? = null,
+    val maskedPhone: String? = null,
+    val accountStatus: String? = "active",
+    val userRole: String? = "user",
+    val isOnline: Boolean? = false,
+    val lastSeenMs: Long? = null,
+    val createdAtMs: Long? = 0L,
+    val approxCity: String? = null,
+    val approxCountry: String? = null,
+    val approxLocationUpdatedAtMs: Long? = null,
+    val banReason: String? = null,
+    val bannedAtMs: Long? = null,
+    val latestDeviceName: String? = null,
+    val latestPlatform: String? = null,
+    val latestAppVersion: String? = null,
+    val activeSessionCount: Int? = 0,
+    val openReportsCount: Int? = 0,
+    val isSelf: Boolean? = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -483,9 +561,93 @@ data class OwnerPaginationDto(
 
 @JsonClass(generateAdapter = true)
 data class OwnerActivityResponseDto(
-    val summary: OwnerActivitySummaryDto,
+    val summary: OwnerActivitySummaryDto? = null,
     val pagination: OwnerPaginationDto? = null,
-    val users: List<OwnerTrackedUserDto>
+    val users: List<OwnerTrackedUserDto>? = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerReportItemDto(
+    val reportId: String,
+    val reporterUserId: String? = null,
+    val reporterName: String? = null,
+    val reporterMaskedPhone: String? = null,
+    val targetUserId: String,
+    val targetName: String? = null,
+    val targetMaskedPhone: String? = null,
+    val targetAccountStatus: String? = "active",
+    val targetCountryIso2: String? = null,
+    val targetApproxCity: String? = null,
+    val targetApproxCountry: String? = null,
+    val messageId: String? = null,
+    val reason: String? = null,
+    val details: String? = null,
+    val status: String? = "open",
+    val createdAtMs: Long? = 0L,
+    val resolvedAtMs: Long? = null,
+    val resolutionNote: String? = null,
+    val targetIsOwner: Boolean? = false,
+    val targetIsSelf: Boolean? = false
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerReportsResponseDto(
+    val openCount: Int? = 0,
+    val pagination: OwnerPaginationDto? = null,
+    val reports: List<OwnerReportItemDto>? = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class WarnUserRequestDto(
+    val message: String? = null,
+    val reportId: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SuspendUserRequestDto(
+    val reason: String? = null,
+    val reportId: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateReportStatusRequestDto(
+    val status: String,
+    val note: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerActionResponseDto(
+    val ok: Boolean = true,
+    val userId: String? = null,
+    val reportId: String? = null,
+    val status: String? = null,
+    val accountStatus: String? = null,
+    val permanentPhoneBan: Boolean = false,
+    val warningMessage: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerBannedPhoneDto(
+    val banId: String,
+    val userId: String? = null,
+    val displayName: String? = null,
+    val countryIso2: String? = null,
+    val maskedPhone: String? = null,
+    val accountStatus: String? = "suspended",
+    val reason: String? = null,
+    val bannedAtMs: Long? = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerBannedPhonesResponseDto(
+    val pagination: OwnerPaginationDto? = null,
+    val bannedPhones: List<OwnerBannedPhoneDto>? = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class UnbanPhoneRequestDto(
+    val banId: String? = null,
+    val userId: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -525,4 +687,74 @@ data class PrivatePinUnlockResponseDto(
     val unlocked: Boolean,
     val privateUnlockToken: String,
     val expiresInSeconds: Int
+)
+
+@JsonClass(generateAdapter = true)
+data class WipeAllDataResponseDto(
+    val ok: Boolean = true,
+    val wipedAtMs: Long = 0L,
+    val deletedMediaObjects: Int = 0,
+    val clearedConversations: Int = 0,
+    val deletedCalls: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class AiChatHistoryItemDto(
+    val role: String,
+    val text: String
+)
+
+@JsonClass(generateAdapter = true)
+data class AiAttachmentDto(
+    val mimeType: String,
+    val dataBase64: String,
+    val kind: String = "image"
+)
+
+@JsonClass(generateAdapter = true)
+data class AiWebSourceDto(
+    val title: String = "",
+    val url: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class AiChatRequestDto(
+    val message: String? = null,
+    val history: List<AiChatHistoryItemDto> = emptyList(),
+    val attachments: List<AiAttachmentDto> = emptyList(),
+    val mode: String = "chat",
+    val locale: String = "bn",
+    val clientTimeZone: String? = null,
+    val clientLocalDateTime: String? = null,
+    val clientDayOfWeek: String? = null,
+    val languageMode: String = "auto",
+    val targetLanguageName: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AiChatResponseDto(
+    val reply: String,
+    val model: String = "",
+    val generatedAtMs: Long = 0L,
+    val sources: List<AiWebSourceDto> = emptyList(),
+    val usedWebSearch: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SystemStatusResponseDto(
+    val isOnline: Boolean = true,
+    val updatedAtMs: Long = 0L,
+    val isOwner: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SetServerStatusRequestDto(
+    val isOnline: Boolean
+)
+
+@JsonClass(generateAdapter = true)
+data class ServerStatusResultDto(
+    val ok: Boolean = true,
+    val isOnline: Boolean = true,
+    val updatedAtMs: Long = 0L
 )

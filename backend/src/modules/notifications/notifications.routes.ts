@@ -6,24 +6,40 @@ import { ApiError } from '../../middleware/errorHandler';
 export const notificationsRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 /**
- * Registers only genuine Non-Firebase notification transports:
+ * Registers push/sync transports for a device:
+ * - 'fcm': Optional Firebase Cloud Messaging (HTTP v1) registration token
+ * - 'unified_push': Optional user-configured UnifiedPush HTTPS endpoint (e.g. ntfy)
  * - 'websocket_foreground': Active Cloudflare Durable Object WebSocket / Android Foreground Service
- * - 'unified_push': Optional user-configured UnifiedPush HTTP endpoint (e.g. ntfy)
- * Firebase Cloud Messaging (FCM) is strictly excluded.
  */
 notificationsRoutes.post('/endpoints', authMiddleware, async (c) => {
   const auth = c.get('auth');
   const db = c.get('db');
   const body = await c.req.json<{
-    transport?: 'unified_push' | 'websocket_foreground';
+    transport?: 'fcm' | 'unified_push' | 'websocket_foreground';
     endpointUrl?: string | null;
   }>();
 
-  const transport = body.transport === 'unified_push' ? 'unified_push' : 'websocket_foreground';
+  const transport =
+    body.transport === 'fcm'
+      ? 'fcm'
+      : body.transport === 'unified_push'
+        ? 'unified_push'
+        : 'websocket_foreground';
+
+  let storedEndpointUrl: string | null = null;
+
   if (transport === 'unified_push') {
-    if (!body.endpointUrl || !body.endpointUrl.startsWith('https://')) {
+    const cleanUrl = (body.endpointUrl ?? '').trim();
+    if (!cleanUrl || !cleanUrl.startsWith('https://')) {
       throw new ApiError(400, 'invalid_endpoint', 'UnifiedPush endpoint must be a valid HTTPS URL.');
     }
+    storedEndpointUrl = cleanUrl;
+  } else if (transport === 'fcm') {
+    const cleanToken = (body.endpointUrl ?? '').trim();
+    if (!cleanToken || cleanToken.length < 20 || cleanToken.length > 4096 || /\s/.test(cleanToken)) {
+      throw new ApiError(400, 'invalid_endpoint', 'FCM registration token is invalid.');
+    }
+    storedEndpointUrl = cleanToken;
   }
 
   await db.upsertNotificationEndpoint({
@@ -31,7 +47,7 @@ notificationsRoutes.post('/endpoints', authMiddleware, async (c) => {
     userId: auth.userId,
     deviceId: auth.deviceId,
     transport,
-    endpointUrl: transport === 'unified_push' ? body.endpointUrl ?? null : null,
+    endpointUrl: storedEndpointUrl,
     updatedAtMs: Date.now(),
   });
 

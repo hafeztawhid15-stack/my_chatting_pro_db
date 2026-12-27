@@ -1,6 +1,7 @@
 package com.mychattingpro.core.common
 
 import com.google.i18n.phonenumbers.PhoneNumberUtil
+import com.mychattingpro.core.localization.AppLanguage
 import java.util.Locale
 
 data class Country(
@@ -34,6 +35,12 @@ object CountryCatalog {
                 flagEmoji = isoToFlagEmoji(iso)
             )
         }.sortedBy { it.name }
+    }
+
+    fun localizedName(country: Country, language: AppLanguage): String {
+        if (language == AppLanguage.ENGLISH) return country.name
+        val localized = Locale("", country.iso2).getDisplayCountry(language.toLocale())
+        return localized.takeIf { it.isNotBlank() } ?: country.name
     }
 
     fun findByIso(iso2: String): Country =

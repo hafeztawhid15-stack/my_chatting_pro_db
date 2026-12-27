@@ -35,7 +35,8 @@ data class AppPreferences(
     val accountAlertsEnabled: Boolean = true,
     val backgroundSyncEnabled: Boolean = true,
     val unifiedPushEnabled: Boolean = false,
-    val unifiedPushEndpointUrl: String = ""
+    val unifiedPushEndpointUrl: String = "",
+    val bgAlertBannerDismissed: Boolean = false
 )
 
 class AppPreferencesDataStore(private val context: Context) {
@@ -61,14 +62,25 @@ class AppPreferencesDataStore(private val context: Context) {
     private val keyBgSync = booleanPreferencesKey("background_sync_enabled")
     private val keyUnifiedPushEnabled = booleanPreferencesKey("notif_unified_push_enabled")
     private val keyUnifiedPushUrl = stringPreferencesKey("notif_unified_push_url")
+    private val keyBgAlertBannerDismissed = booleanPreferencesKey("bg_alert_banner_dismissed")
+
+    @Volatile
+    var latestLanguage: AppLanguage = AppLanguage.ENGLISH
+        private set
+
+    @Volatile
+    var latestThemePreference: ThemePreference = ThemePreference.SYSTEM
+        private set
 
     val preferencesFlow: Flow<AppPreferences> = context.appPrefsDataStore.data.map { prefs ->
         val lang = AppLanguage.fromCode(prefs[keyLanguage])
+        latestLanguage = lang
         val theme = when (prefs[keyTheme]) {
             ThemePreference.LIGHT.name -> ThemePreference.LIGHT
             ThemePreference.DARK.name -> ThemePreference.DARK
             else -> ThemePreference.SYSTEM
         }
+        latestThemePreference = theme
         val recent = prefs[keyRecentCountries]
             ?.split(",")
             ?.filter { it.isNotBlank() }
@@ -95,17 +107,20 @@ class AppPreferencesDataStore(private val context: Context) {
             accountAlertsEnabled = prefs[keyAccountAlerts] ?: true,
             backgroundSyncEnabled = prefs[keyBgSync] ?: true,
             unifiedPushEnabled = prefs[keyUnifiedPushEnabled] ?: false,
-            unifiedPushEndpointUrl = prefs[keyUnifiedPushUrl].orEmpty()
+            unifiedPushEndpointUrl = prefs[keyUnifiedPushUrl].orEmpty(),
+            bgAlertBannerDismissed = prefs[keyBgAlertBannerDismissed] ?: false
         )
     }
 
     suspend fun current(): AppPreferences = preferencesFlow.first()
 
     suspend fun setLanguage(language: AppLanguage) {
+        latestLanguage = language
         context.appPrefsDataStore.edit { it[keyLanguage] = language.code }
     }
 
     suspend fun setThemePreference(theme: ThemePreference) {
+        latestThemePreference = theme
         context.appPrefsDataStore.edit { it[keyTheme] = theme.name }
     }
 
@@ -170,6 +185,10 @@ class AppPreferencesDataStore(private val context: Context) {
             it[keyUnifiedPushEnabled] = enabled
             it[keyUnifiedPushUrl] = endpointUrl.trim()
         }
+    }
+
+    suspend fun setBgAlertBannerDismissed(dismissed: Boolean) {
+        context.appPrefsDataStore.edit { it[keyBgAlertBannerDismissed] = dismissed }
     }
 
     suspend fun recordRecentCountry(iso2: String) {

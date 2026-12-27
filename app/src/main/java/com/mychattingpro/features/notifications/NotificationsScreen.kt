@@ -187,12 +187,13 @@ fun NotificationsScreen(
                             val formatted = remember(alert.id, alert.alertType, alert.deviceName, alert.createdAtMs, language) {
                                 SecurityAlertFormatter.format(context, alert, language)
                             }
-                            val containerColor = if (formatted.isUrgentLoginAlert && !alert.isRead) {
+                            val isHighlighted = formatted.isUrgentLoginAlert || formatted.isModerationAlert
+                            val containerColor = if (isHighlighted && !alert.isRead) {
                                 MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerLow
                             }
-                            val borderStroke = if (formatted.isUrgentLoginAlert) {
+                            val borderStroke = if (isHighlighted) {
                                 BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
                             } else {
                                 null
@@ -222,7 +223,7 @@ fun NotificationsScreen(
                                         ) {
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
-                                                color = if (formatted.isUrgentLoginAlert) {
+                                                color = if (isHighlighted) {
                                                     MaterialTheme.colorScheme.errorContainer
                                                 } else {
                                                     MaterialTheme.colorScheme.primaryContainer
@@ -231,13 +232,13 @@ fun NotificationsScreen(
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Icon(
-                                                        imageVector = if (formatted.isUrgentLoginAlert) {
+                                                        imageVector = if (isHighlighted) {
                                                             Icons.Rounded.WarningAmber
                                                         } else {
                                                             Icons.Rounded.Security
                                                         },
                                                         contentDescription = null,
-                                                        tint = if (formatted.isUrgentLoginAlert) {
+                                                        tint = if (isHighlighted) {
                                                             MaterialTheme.colorScheme.error
                                                         } else {
                                                             MaterialTheme.colorScheme.primary
@@ -254,7 +255,7 @@ fun NotificationsScreen(
                                                         text = formatted.title,
                                                         style = MaterialTheme.typography.titleSmall,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = if (formatted.isUrgentLoginAlert) {
+                                                        color = if (isHighlighted) {
                                                             MaterialTheme.colorScheme.error
                                                         } else {
                                                             MaterialTheme.colorScheme.onSurface
@@ -282,7 +283,7 @@ fun NotificationsScreen(
                                             }
                                         }
 
-                                        if (!alert.deviceName.isNullOrBlank()) {
+                                        if (!alert.deviceName.isNullOrBlank() && !formatted.isModerationAlert) {
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
@@ -356,7 +357,7 @@ fun NotificationsScreen(
                                                     fontWeight = FontWeight.Bold
                                                 )
                                             }
-                                        } else {
+                                        } else if (!formatted.isModerationAlert) {
                                             OutlinedButton(
                                                 onClick = {
                                                     scope.launch { authRepository.markSecurityAlertRead(alert.id) }

@@ -39,7 +39,6 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.mychattingpro.core.network.NetworkModule
 import com.mychattingpro.domain.models.Conversation
-import com.mychattingpro.features.ads.InterstitialAdManager
 import com.mychattingpro.features.settings.SettingsScreen
 import com.mychattingpro.features.settings.SettingsViewModel
 
@@ -48,12 +47,13 @@ fun MainTabsScreen(
     chatsViewModel: ChatsViewModel,
     settingsViewModel: SettingsViewModel,
     networkModule: NetworkModule,
-    interstitialAdManager: InterstitialAdManager,
     onOpenProfile: () -> Unit,
     onOpenConversation: (Conversation) -> Unit,
     onOpenBlockedUsers: () -> Unit,
     onOpenActiveDevices: () -> Unit,
     onOpenOwnerMonitor: () -> Unit,
+    onOpenOwnerReports: () -> Unit = {},
+    onOpenGtsacmAi: () -> Unit = {},
     onOpenPrivateChat: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenCallHistory: () -> Unit = {},
@@ -72,7 +72,6 @@ fun MainTabsScreen(
     ) { }
 
     LaunchedEffect(Unit) {
-        interstitialAdManager.preload(resetRetry = true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && askedNotificationPermission == 0) {
             askedNotificationPermission = 1
             val granted = ContextCompat.checkSelfPermission(
@@ -151,8 +150,11 @@ fun MainTabsScreen(
                         onOpenConversation = onOpenConversation,
                         onOpenPrivateChat = onOpenPrivateChat,
                         onOpenOwnerMonitor = onOpenOwnerMonitor,
+                        onOpenOwnerReports = onOpenOwnerReports,
+                        onOpenGtsacmAi = onOpenGtsacmAi,
                         onOpenNotifications = onOpenNotifications,
-                        onOpenCallHistory = onOpenCallHistory
+                        onOpenCallHistory = onOpenCallHistory,
+                        onOpenNotificationSettings = onOpenNotificationSettings
                     )
                     1 -> AddChatScreen(
                         viewModel = chatsViewModel,
@@ -162,7 +164,6 @@ fun MainTabsScreen(
                     else -> SettingsScreen(
                         viewModel = settingsViewModel,
                         networkModule = networkModule,
-                        interstitialAdManager = interstitialAdManager,
                         onOpenProfile = onOpenProfile,
                         onOpenNotificationSettings = onOpenNotificationSettings,
                         onOpenBlockedUsers = onOpenBlockedUsers,

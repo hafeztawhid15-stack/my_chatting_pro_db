@@ -17,7 +17,8 @@ interface SocketAttachment {
  */
 export class UserRealtimeCoordinator extends DurableObject<Env> {
   private readonly maxBuffer = 100;
-  private readonly presenceTimeoutMs = 90_000;
+  private readonly presenceTimeoutMs = 240_000;
+  private readonly disconnectGraceMs = 15_000;
   private lastPingDbUpdateMs = 0;
   private readonly pairAuthCache = new Map<string, number>();
   private readonly callParticipantCache = new Map<string, number>();
@@ -447,10 +448,11 @@ export class UserRealtimeCoordinator extends DurableObject<Env> {
     const remaining = this.ctx.getWebSockets().filter((sock) => sock !== ws);
     if (remaining.length === 0) {
       const now = Date.now();
-      await this.ctx.storage.put('last_active_ms', 0);
-      const db = createSupabaseDb(this.env);
-      await db.updateUserPresence(attachment.userId, false, now);
-      this.ctx.waitUntil(this.broadcastPresenceToPeers(attachment.userId, false, now));
+      // Grace period avoids offline flickering during brief Wi-Fi/4G switches;
+      // explicit logout still sends 'presence.offline' for instant offline status.
+      await this.ctx.storage.put('presence_user_id', attachment.userId);
+      await this.ctx.storage.put('last_active_ms', now);
+      await this.ctx.storage.setAlarm(now + this.disconnectGraceMs);
     }
   }
 

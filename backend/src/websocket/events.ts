@@ -22,7 +22,9 @@ export type RealtimeEventType =
   | 'call.state'
   | 'security.alert'
   | 'safety.block_changed'
-  | 'conversation.updated';
+  | 'conversation.updated'
+  | 'owner.report_new'
+  | 'system.maintenance';
 
 export interface RealtimeEnvelope<T = Record<string, unknown>> {
   eventId: string;

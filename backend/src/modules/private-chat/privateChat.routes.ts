@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { Env } from '../../config/env';
 import { AppVariables, authMiddleware, privateChatAuthMiddleware } from '../../middleware/auth';
 import { rateLimitMiddleware } from '../../middleware/rateLimit';
-import { createSupabaseStorage } from '../../storage/supabaseStorage';
+import { createMediaStorage } from '../../storage/backblazeStorage';
 import { ConversationsService } from '../conversations/conversations.service';
 import { MessagesService, MessageType } from '../messages/messages.service';
 import { UsersService } from '../users/users.service';
@@ -191,7 +191,7 @@ privateChatRoutes.get('/messages/:conversationId', privateChatAuthMiddleware, as
   const beforeTs = beforeTsRaw ? Number.parseInt(beforeTsRaw, 10) : undefined;
   const limit = limitRaw ? Number.parseInt(limitRaw, 10) : undefined;
 
-  const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+  const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
   const result = await service.listMessages(
     conversationId,
     auth.userId,
@@ -220,7 +220,7 @@ privateChatRoutes.post(
       replyToMessageId?: string | null;
     }>();
 
-    const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+    const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
     const msg = await service.sendMessage(
       auth.userId,
       {
@@ -245,7 +245,7 @@ privateChatRoutes.post('/messages/receipts', privateChatAuthMiddleware, async (c
     type?: 'delivered' | 'read';
   }>();
 
-  const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+  const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
   await service.markReceipts(
     auth.userId,
     {
@@ -261,7 +261,7 @@ privateChatRoutes.post('/messages/receipts', privateChatAuthMiddleware, async (c
 privateChatRoutes.post('/messages/:messageId/delete-for-me', privateChatAuthMiddleware, async (c) => {
   const auth = c.get('auth');
   const messageId = c.req.param('messageId') ?? '';
-  const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+  const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
   await service.deleteMessageForMe(auth.userId, messageId, true);
   return c.json({ ok: true, scope: 'me' });
 });
@@ -270,7 +270,7 @@ privateChatRoutes.delete('/messages/:messageId', privateChatAuthMiddleware, asyn
   const auth = c.get('auth');
   const messageId = c.req.param('messageId') ?? '';
   const scope = c.req.query('scope');
-  const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+  const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
   if (scope === 'me') {
     await service.deleteMessageForMe(auth.userId, messageId, true);
     return c.json({ ok: true, scope: 'me' });

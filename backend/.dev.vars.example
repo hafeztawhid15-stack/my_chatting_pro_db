@@ -21,3 +21,24 @@ CLOUDFLARE_TURN_API_TOKEN=
 STATIC_TURN_URLS=
 STATIC_TURN_USERNAME=
 STATIC_TURN_CREDENTIAL=
+
+# Optional Backblaze B2 private-bucket storage (10 GB free, no card required).
+# When all three required values are set, NEW uploads go to Backblaze B2 (tagged as `b2:<bucket>`).
+# Existing Supabase Storage files continue working automatically with zero DB migration.
+B2_KEY_ID=
+B2_APPLICATION_KEY=
+B2_BUCKET_NAME=
+# Optional: only needed if your B2 key is not bucket-scoped or cannot list buckets.
+B2_BUCKET_ID=
+
+# GTSACM AI (Gemini API) — keep strictly as a Cloudflare Worker secret, NEVER inside the Android APK.
+# In production run: wrangler secret put GEMINI_API_KEY --env production
+GEMINI_API_KEY=
+# Optional model override (default: gemini-2.5-flash)
+GEMINI_MODEL=gemini-2.5-flash
+
+# Optional Firebase Cloud Messaging (FCM HTTP v1) push notifications.
+# Paste the single-line Firebase Service Account JSON downloaded from Firebase Console.
+# In production run: wrangler secret put FCM_SERVICE_ACCOUNT_JSON --env production
+FCM_SERVICE_ACCOUNT_JSON=
+

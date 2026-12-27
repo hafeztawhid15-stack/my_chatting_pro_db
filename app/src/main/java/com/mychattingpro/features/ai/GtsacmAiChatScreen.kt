@@ -1,0 +1,1139 @@
+package com.mychattingpro.features.ai
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Done
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PermMedia
+import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.R
+import com.mychattingpro.core.localization.AppLanguage
+import com.mychattingpro.core.localization.DateTimeFormatters
+import com.mychattingpro.core.theme.ReadTickCyan
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GtsacmAiChatScreen(
+    viewModel: GtsacmAiViewModel,
+    onBack: () -> Unit,
+    onStartAudioCall: () -> Unit,
+    onStartVideoCall: () -> Unit
+) {
+    val context = LocalContext.current
+    val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    val activeSessionId by viewModel.activeSessionId.collectAsStateWithLifecycle()
+    val activeSessionTitle by viewModel.activeSessionTitle.collectAsStateWithLifecycle()
+    val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val stagedMedia by viewModel.stagedMedia.collectAsStateWithLifecycle()
+    val isSending by viewModel.isSending.collectAsStateWithLifecycle()
+    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+    val selectedAiLanguage by viewModel.selectedAiLanguage.collectAsStateWithLifecycle()
+    val selectedVoiceGender by viewModel.selectedVoiceGender.collectAsStateWithLifecycle()
+    val isPhoneOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val appLanguage = viewModel.appLanguage()
+
+    var inputText by rememberSaveable { mutableStateOf("") }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var showClearCurrentDialog by remember { mutableStateOf(false) }
+    var showClearAllDialog by remember { mutableStateOf(false) }
+    var speakingMessageId by remember { mutableStateOf<String?>(null) }
+
+    val speechHelper = remember(context) {
+        GtsacmAiSpeechHelper(context) { finishedId ->
+            if (speakingMessageId == finishedId) {
+                speakingMessageId = null
+            }
+        }
+    }
+
+    DisposableEffect(speechHelper) {
+        onDispose { speechHelper.release() }
+    }
+
+    BackHandler {
+        speechHelper.stop()
+        onBack()
+    }
+
+    val mediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val mime = context.contentResolver.getType(uri)
+            viewModel.stageMedia(uri, mime)
+        }
+    }
+
+    val voiceInputLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
+            }
+        }
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size, isSending) {
+        val targetIndex = messages.size + if (isSending) 1 else 0
+        if (targetIndex > 0) {
+            listState.animateScrollToItem(targetIndex - 1)
+        }
+    }
+
+    if (showSettingsSheet) {
+        GtsacmAiSettingsSheet(
+            sessions = sessions,
+            activeSessionId = activeSessionId,
+            selectedLanguage = selectedAiLanguage,
+            selectedVoiceGender = selectedVoiceGender,
+            appLanguage = appLanguage,
+            initialTab = 0,
+            onSelectLanguage = { code ->
+                viewModel.setAiLanguage(code)
+            },
+            onSelectVoiceGender = { gender ->
+                viewModel.setAiVoiceGender(gender)
+            },
+            onDismiss = { showSettingsSheet = false },
+            onNewChat = {
+                speechHelper.stop()
+                speakingMessageId = null
+                inputText = ""
+                viewModel.startNewChat()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.gtsacm_ai_new_chat_started),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onOpenSession = { id ->
+                speechHelper.stop()
+                speakingMessageId = null
+                inputText = ""
+                viewModel.openSession(id)
+            },
+            onRenameSession = viewModel::renameSession,
+            onDeleteSession = { id ->
+                speechHelper.stop()
+                speakingMessageId = null
+                viewModel.deleteSession(id)
+            },
+            onRequestClearAll = { showClearAllDialog = true }
+        )
+    }
+
+    if (showHistorySheet) {
+        GtsacmAiHistorySheet(
+            sessions = sessions,
+            activeSessionId = activeSessionId,
+            appLanguage = appLanguage,
+            onDismiss = { showHistorySheet = false },
+            onNewChat = {
+                speechHelper.stop()
+                speakingMessageId = null
+                inputText = ""
+                viewModel.startNewChat()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.gtsacm_ai_new_chat_started),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onOpenSession = { id ->
+                speechHelper.stop()
+                speakingMessageId = null
+                inputText = ""
+                viewModel.openSession(id)
+            },
+            onRenameSession = viewModel::renameSession,
+            onDeleteSession = { id ->
+                speechHelper.stop()
+                speakingMessageId = null
+                viewModel.deleteSession(id)
+            },
+            onRequestClearAll = { showClearAllDialog = true }
+        )
+    }
+
+    if (showClearCurrentDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearCurrentDialog = false },
+            title = { Text(stringResource(R.string.gtsacm_ai_clear_current_title)) },
+            text = { Text(stringResource(R.string.gtsacm_ai_clear_current_desc)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearCurrentDialog = false
+                        speechHelper.stop()
+                        speakingMessageId = null
+                        inputText = ""
+                        viewModel.clearCurrentChat()
+                    },
+                    modifier = Modifier.testTag("gtsacm_ai_confirm_clear_current")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_confirm),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCurrentDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (showClearAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearAllDialog = false },
+            title = { Text(stringResource(R.string.gtsacm_ai_clear_all_title)) },
+            text = { Text(stringResource(R.string.gtsacm_ai_clear_all_desc)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearAllDialog = false
+                        speechHelper.stop()
+                        speakingMessageId = null
+                        inputText = ""
+                        viewModel.clearAllHistory()
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.gtsacm_ai_history_cleared),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    modifier = Modifier.testTag("gtsacm_ai_confirm_clear_all")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_confirm),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                navigationIcon = {
+                    IconButton(
+                        onClick = {
+                            speechHelper.stop()
+                            onBack()
+                        },
+                        modifier = Modifier.testTag("gtsacm_ai_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back)
+                        )
+                    }
+                },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        GtsacmAiOrb(size = 42.dp, pulsing = isSending)
+                        Column {
+                            Text(
+                                text = stringResource(R.string.gtsacm_ai_name),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = when {
+                                    isSending -> stringResource(R.string.gtsacm_ai_thinking)
+                                    activeSessionTitle.isNotBlank() -> activeSessionTitle
+                                    else -> stringResource(R.string.gtsacm_ai_subtitle)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            speechHelper.stop()
+                            speakingMessageId = null
+                            onStartAudioCall()
+                        },
+                        modifier = Modifier.testTag("gtsacm_ai_audio_call_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Call,
+                            contentDescription = stringResource(R.string.gtsacm_ai_audio_call_cd),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            speechHelper.stop()
+                            speakingMessageId = null
+                            onStartVideoCall()
+                        },
+                        modifier = Modifier.testTag("gtsacm_ai_video_call_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = stringResource(R.string.gtsacm_ai_video_call_cd),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.testTag("gtsacm_ai_three_dot_menu")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.gtsacm_ai_menu_cd)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            modifier = Modifier.testTag("gtsacm_ai_dropdown_menu")
+                        ) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddComment,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                text = { Text(stringResource(R.string.gtsacm_ai_new_chat)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    speechHelper.stop()
+                                    speakingMessageId = null
+                                    inputText = ""
+                                    viewModel.startNewChat()
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.gtsacm_ai_new_chat_started),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                modifier = Modifier.testTag("gtsacm_ai_menu_new_chat")
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                text = {
+                                    val label = if (sessions.isNotEmpty()) {
+                                        "${stringResource(R.string.gtsacm_ai_history)} (${sessions.size})"
+                                    } else {
+                                        stringResource(R.string.gtsacm_ai_history)
+                                    }
+                                    Text(label)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    showHistorySheet = true
+                                },
+                                modifier = Modifier.testTag("gtsacm_ai_menu_history")
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                text = {
+                                    val langTag = if (selectedAiLanguage.isAuto) {
+                                        "${selectedAiLanguage.flagEmoji} ${stringResource(R.string.gtsacm_ai_lang_auto_short)}"
+                                    } else {
+                                        "${selectedAiLanguage.flagEmoji} ${selectedAiLanguage.nativeName}"
+                                    }
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.gtsacm_ai_settings_title),
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = langTag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    showSettingsSheet = true
+                                },
+                                modifier = Modifier.testTag("gtsacm_ai_menu_settings")
+                            )
+                            if (messages.isNotEmpty() || sessions.isNotEmpty()) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            }
+                            if (messages.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    text = { Text(stringResource(R.string.gtsacm_ai_clear_current_title)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showClearCurrentDialog = true
+                                    },
+                                    modifier = Modifier.testTag("gtsacm_ai_menu_clear_current")
+                                )
+                            }
+                            if (sessions.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteSweep,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.gtsacm_ai_clear_all_title),
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showClearAllDialog = true
+                                    },
+                                    modifier = Modifier.testTag("gtsacm_ai_menu_clear_all")
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .navigationBarsPadding()
+        ) {
+            AnimatedVisibility(visible = errorMessage != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = viewModel::clearError) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_cancel),
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (messages.isEmpty() && !isSending) {
+                    GtsacmAiEmptyState()
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        itemsIndexed(messages, key = { _, it -> it.id }) { index, msg ->
+                            val showDateHeader = index == 0 ||
+                                DateTimeFormatters.dayBucketKey(messages[index - 1].timestampMs) !=
+                                DateTimeFormatters.dayBucketKey(msg.timestampMs)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (showDateHeader) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = if (index == 0) 2.dp else 8.dp, bottom = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Text(
+                                                text = DateTimeFormatters.formatDateSeparator(
+                                                    context = context,
+                                                    utcMillis = msg.timestampMs,
+                                                    language = appLanguage
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                AiMessageBubble(
+                                    message = msg,
+                                    appLanguage = appLanguage,
+                                    isPhoneOnline = isPhoneOnline,
+                                    isSpeaking = speakingMessageId == msg.id,
+                                    onToggleSpeak = {
+                                        if (speakingMessageId == msg.id) {
+                                            speechHelper.stop()
+                                            speakingMessageId = null
+                                        } else {
+                                            speakingMessageId = msg.id
+                                            speechHelper.speak(
+                                                text = msg.text,
+                                                utteranceId = msg.id,
+                                                preferredLocale = selectedAiLanguage.toLocaleOrNull(),
+                                                gender = selectedVoiceGender
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        if (isSending) {
+                            item(key = "thinking_indicator") {
+                                AiThinkingBubble()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Staged media strip
+            AnimatedVisibility(visible = stagedMedia != null) {
+                stagedMedia?.let { media ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (media.isVideo) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayCircleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                } else {
+                                    AsyncImage(
+                                        model = media.uri,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(
+                                    if (media.isVideo) R.string.gtsacm_ai_video_attached
+                                    else R.string.gtsacm_ai_image_attached
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = viewModel::clearStagedMedia,
+                                modifier = Modifier.testTag("gtsacm_ai_remove_media")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_cancel)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Composer bar
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            mediaPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        modifier = Modifier.testTag("gtsacm_ai_pick_media")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PermMedia,
+                            contentDescription = stringResource(R.string.gtsacm_ai_attach_cd),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.gtsacm_ai_input_hint),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("gtsacm_ai_input_field")
+                    )
+
+                    val canSend = (inputText.isNotBlank() || stagedMedia != null) && !isSending
+                    if (canSend) {
+                        FilledIconButton(
+                            onClick = {
+                                val toSend = inputText
+                                inputText = ""
+                                viewModel.sendChatMessage(toSend)
+                            },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("gtsacm_ai_send_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = stringResource(R.string.action_send)
+                            )
+                        }
+                    } else {
+                        FilledIconButton(
+                            onClick = {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(
+                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                    )
+                                    if (!selectedAiLanguage.isAuto && selectedAiLanguage.speechLocaleTag.isNotBlank()) {
+                                        putExtra(
+                                            RecognizerIntent.EXTRA_LANGUAGE,
+                                            selectedAiLanguage.speechLocaleTag
+                                        )
+                                    }
+                                    putExtra(
+                                        RecognizerIntent.EXTRA_PROMPT,
+                                        context.getString(R.string.gtsacm_ai_voice_prompt)
+                                    )
+                                }
+                                runCatching { voiceInputLauncher.launch(intent) }.onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.gtsacm_ai_voice_unavailable),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            modifier = Modifier.testTag("gtsacm_ai_voice_input_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = stringResource(R.string.gtsacm_ai_voice_prompt)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GtsacmAiEmptyState() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        GtsacmAiOrb(size = 172.dp, pulsing = true)
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+            text = stringResource(R.string.gtsacm_ai_welcome_title),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.gtsacm_ai_welcome_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 360.dp)
+        )
+    }
+}
+
+@Composable
+private fun AiMessageBubble(
+    message: AiChatMessage,
+    appLanguage: AppLanguage,
+    isPhoneOnline: Boolean,
+    isSpeaking: Boolean,
+    onToggleSpeak: () -> Unit
+) {
+    val isUser = message.isUser
+    val localThumbBitmap = remember(message.thumbnailPath) {
+        message.thumbnailPath?.let { path ->
+            val file = File(path)
+            if (file.exists()) runCatching { BitmapFactory.decodeFile(path) }.getOrNull() else null
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        if (!isUser) {
+            GtsacmAiOrb(size = 34.dp, pulsing = isSpeaking)
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+        Surface(
+            color = if (isUser) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            shape = RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = if (isUser) 18.dp else 6.dp,
+                bottomEnd = if (isUser) 6.dp else 18.dp
+            ),
+            tonalElevation = if (isUser) 0.dp else 1.dp,
+            modifier = Modifier.widthIn(max = 300.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                if (localThumbBitmap != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    ) {
+                        Image(
+                            bitmap = localThumbBitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (message.isVideo) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+                                shape = CircleShape,
+                                modifier = Modifier.align(Alignment.Center)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayCircleOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier
+                                        .padding(6.dp)
+                                        .size(28.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (message.text.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+                if (message.text.isNotBlank()) {
+                    SelectionContainer {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isUser) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                }
+                if (!isUser && message.sources.isNotEmpty()) {
+                    val linkContext = LocalContext.current
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        message.sources.take(3).forEach { source ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val viewIntent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            android.net.Uri.parse(source.url)
+                                        )
+                                        runCatching { linkContext.startActivity(viewIntent) }
+                                    }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Public,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = source.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!isUser && message.text.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggleSpeak)
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                            contentDescription = stringResource(
+                                if (isSpeaking) R.string.gtsacm_ai_stop_speaking
+                                else R.string.gtsacm_ai_speak_reply
+                            ),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (isSpeaking) R.string.gtsacm_ai_stop_speaking
+                                else R.string.gtsacm_ai_speak_reply
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.align(Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = DateTimeFormatters.formatExactDateTime(message.timestampMs, appLanguage),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isUser) {
+                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                        }
+                    )
+                    if (isUser) {
+                        val normalizedStatus = message.deliveryStatus.uppercase()
+                        when {
+                            normalizedStatus == "SENDING" ||
+                                (normalizedStatus == "FAILED" && !isPhoneOnline) -> Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = stringResource(R.string.msg_status_sending),
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                            )
+                            normalizedStatus == "SENT" -> Icon(
+                                imageVector = Icons.Rounded.Done,
+                                contentDescription = stringResource(R.string.msg_status_sent),
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                            normalizedStatus == "DELIVERED" -> Icon(
+                                imageVector = Icons.Rounded.DoneAll,
+                                contentDescription = stringResource(R.string.msg_status_delivered),
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                            normalizedStatus == "FAILED" -> Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = stringResource(R.string.msg_status_failed),
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Rounded.DoneAll,
+                                contentDescription = stringResource(R.string.msg_status_read),
+                                modifier = Modifier.size(15.dp),
+                                tint = ReadTickCyan
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiThinkingBubble() {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        GtsacmAiOrb(size = 34.dp, pulsing = true)
+        Spacer(modifier = Modifier.width(8.dp))
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.gtsacm_ai_thinking),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun GtsacmAiOrb(
+    size: Dp,
+    pulsing: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val scale = if (pulsing) {
+        val transition = rememberInfiniteTransition(label = "gtsacm_orb")
+        val animated by transition.animateFloat(
+            initialValue = 0.96f,
+            targetValue = 1.04f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "orb_scale"
+        )
+        animated
+    } else {
+        1f
+    }
+
+    val shape = RoundedCornerShape(size * 0.20f)
+    Box(
+        modifier = modifier
+            .size(size)
+            .scale(scale)
+            .clip(shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.gtsacm_ai_logo),
+            contentDescription = stringResource(R.string.gtsacm_ai_name),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}

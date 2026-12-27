@@ -1,7 +1,10 @@
 import { Hono } from 'hono';
 import { Env } from '../../config/env';
+import type { DatabaseClient } from '../../database/supabase';
 import { AppVariables, authMiddleware } from '../../middleware/auth';
 import { ApiError } from '../../middleware/errorHandler';
+import { createMediaStorage } from '../../storage/backblazeStorage';
+import { resolveStorageBucket, type StorageClient } from '../../storage/supabaseStorage';
 import { CallsService } from '../calls/calls.service';
 
 export const privacyRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -76,4 +79,49 @@ privacyRoutes.delete('/block/:targetUserId', authMiddleware, async (c) => {
   await notifyBlockChanged(c.env, auth.userId, targetUserId, false, blockedBetween);
 
   return c.json({ ok: true, unblockedUserId: targetUserId, blockedBetween });
+});
+
+export async function wipeUserMediaAndChats(
+  env: Pick<Env, 'SUPABASE_STORAGE_BUCKET'>,
+  db: Pick<DatabaseClient, 'listUserNonProfileMediaPaths' | 'wipeAllUserMediaAndChats'>,
+  storage: Pick<StorageClient, 'deleteObjects'>,
+  userId: string,
+  nowMs = Date.now()
+) {
+  const nonProfileMedia = await db.listUserNonProfileMediaPaths(userId);
+
+  const byBucket = new Map<string, string[]>();
+  const defaultBucket = resolveStorageBucket(env);
+  const purgedMediaIds: string[] = [];
+
+  for (const item of nonProfileMedia) {
+    if (item.storage_path) {
+      const bucket = item.storage_bucket || defaultBucket;
+      const list = byBucket.get(bucket) ?? [];
+      list.push(item.storage_path);
+      byBucket.set(bucket, list);
+    }
+    purgedMediaIds.push(item.id);
+  }
+
+  for (const [bucket, paths] of byBucket.entries()) {
+    await storage.deleteObjects(bucket, paths);
+  }
+
+  return db.wipeAllUserMediaAndChats(userId, purgedMediaIds, nowMs);
+}
+
+privacyRoutes.post('/wipe-all-data', authMiddleware, async (c) => {
+  const auth = c.get('auth');
+  const db = c.get('db');
+  const storage = createMediaStorage(c.env);
+  const res = await wipeUserMediaAndChats(c.env, db, storage, auth.userId);
+
+  return c.json({
+    ok: true,
+    wipedAtMs: res.wipedAtMs,
+    deletedMediaObjects: res.deletedMediaObjects,
+    clearedConversations: res.clearedConversations,
+    deletedCalls: res.deletedCalls,
+  });
 });

@@ -4,7 +4,7 @@ export interface JwtPayload {
   sub: string;
   did: string;
   sid: string;
-  typ: 'access' | 'refresh' | 'private_unlock';
+  typ: 'access' | 'refresh' | 'private_unlock' | 'pin_reset';
   pver?: number;
   iat: number;
   exp: number;
@@ -65,7 +65,7 @@ export async function signJwt(
 export async function verifyJwt(
   token: string,
   secret: string,
-  expectedType: 'access' | 'refresh' | 'private_unlock'
+  expectedType: 'access' | 'refresh' | 'private_unlock' | 'pin_reset'
 ): Promise<JwtPayload | null> {
   const parts = token.split('.');
   if (parts.length !== 3) return null;

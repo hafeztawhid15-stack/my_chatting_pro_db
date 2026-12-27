@@ -154,13 +154,14 @@ fun AuthPhoneEntryBlock(
     onPhoneChange: (String) -> Unit,
     onSubmitIme: () -> Unit,
     countryTestTag: String,
-    phoneTestTag: String
+    phoneTestTag: String,
+    enabled: Boolean = true
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         OutlinedCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onOpenCountryPicker)
+                .clickable(enabled = enabled, onClick = onOpenCountryPicker)
                 .testTag(countryTestTag),
             shape = RoundedCornerShape(16.dp)
         ) {
@@ -181,7 +182,9 @@ fun AuthPhoneEntryBlock(
                     Text(
                         text = "${selectedCountry.name} (${selectedCountry.callingCode})",
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        color = if (enabled) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                     )
                 }
                 Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
@@ -191,6 +194,7 @@ fun AuthPhoneEntryBlock(
         OutlinedTextField(
             value = phoneInput,
             onValueChange = onPhoneChange,
+            enabled = enabled,
             label = { Text(stringResource(R.string.label_phone_number)) },
             placeholder = { Text(stringResource(R.string.hint_phone_number)) },
             leadingIcon = {
@@ -210,7 +214,7 @@ fun AuthPhoneEntryBlock(
                 keyboardType = KeyboardType.Phone,
                 imeAction = ImeAction.Next
             ),
-            keyboardActions = KeyboardActions(onNext = { onSubmitIme() }),
+            keyboardActions = KeyboardActions(onNext = { if (enabled) onSubmitIme() }),
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier

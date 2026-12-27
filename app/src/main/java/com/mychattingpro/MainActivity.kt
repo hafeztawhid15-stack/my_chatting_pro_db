@@ -8,6 +8,16 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -15,21 +25,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.mychattingpro.core.network.RealtimeEvent
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.R
 import com.mychattingpro.core.datastore.AppPreferences
+import com.mychattingpro.core.localization.LocaleManager
 import com.mychattingpro.core.localization.ProvideAppLocalization
 import com.mychattingpro.core.navigation.AppRoute
+import com.mychattingpro.core.common.findActivity
 import com.mychattingpro.core.theme.MyChattingProTheme
-import com.mychattingpro.features.ads.findActivity
+import com.mychattingpro.features.ai.GtsacmAiCallScreen
+import com.mychattingpro.features.ai.GtsacmAiChatScreen
+import com.mychattingpro.features.ai.GtsacmAiViewModel
 import com.mychattingpro.features.auth.AuthViewModel
 import com.mychattingpro.features.auth.CreateAccountScreen
 import com.mychattingpro.features.auth.LoginScreen
@@ -46,6 +65,7 @@ import com.mychattingpro.features.messages.ChatDetailViewModel
 import com.mychattingpro.features.messages.MediaViewerScreen
 import com.mychattingpro.features.notifications.AppNotificationManager
 import com.mychattingpro.features.notifications.NotificationsScreen
+import com.mychattingpro.features.notifications.FcmPushHelper
 import com.mychattingpro.features.notifications.RealtimeSyncService
 import com.mychattingpro.features.privatechat.PrivateChatViewModel
 import com.mychattingpro.features.privatechat.PrivateChatsScreen
@@ -57,9 +77,18 @@ import com.mychattingpro.features.settings.BlockedUsersScreen
 import com.mychattingpro.features.settings.ChangeLoginPinScreen
 import com.mychattingpro.features.settings.ForgotLoginPinScreen
 import com.mychattingpro.features.settings.NotificationSettingsScreen
+import com.mychattingpro.features.common.MaintenanceScreen
 import com.mychattingpro.features.settings.OwnerActivityScreen
+import com.mychattingpro.features.settings.OwnerWorldMapScreen
 import com.mychattingpro.features.settings.RecoveryCodeScreen
+import com.mychattingpro.features.settings.ServerRoomScreen
 import com.mychattingpro.features.settings.SettingsViewModel
+import com.mychattingpro.features.share.IncomingShareOverlay
+import com.mychattingpro.features.share.IncomingSharePayload
+import com.mychattingpro.features.share.IncomingShareParser
+import com.mychattingpro.features.share.ShareTargetViewModel
+import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.UUID
 
 private data class PendingCallLaunch(
@@ -75,8 +104,30 @@ private data class PendingCallLaunch(
 class MainActivity : ComponentActivity() {
     private var pendingCallLaunch by mutableStateOf<PendingCallLaunch?>(null)
     private var pendingNavigationTarget by mutableStateOf<String?>(null)
+    private var pendingConversationId by mutableStateOf<String?>(null)
+    private var pendingIncomingShare by mutableStateOf<IncomingSharePayload?>(null)
     private var cachedHasSession = false
     private var cachedBackgroundSyncEnabled = false
+
+    private fun applyCallLockscreenFlags(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(enabled)
+            setTurnScreenOn(enabled)
+        }
+        if (enabled) {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.clearFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,13 +139,23 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val prefs by container.prefsStore.preferencesFlow.collectAsStateWithLifecycle(
-                initialValue = AppPreferences()
+                initialValue = AppPreferences(
+                    language = container.prefsStore.latestLanguage,
+                    themePreference = container.prefsStore.latestThemePreference
+                )
             )
             val session by container.tokenStore.sessionFlow.collectAsStateWithLifecycle(
                 initialValue = null
             )
+            val isSessionLoaded by container.tokenStore.isSessionLoaded.collectAsStateWithLifecycle()
 
-            LaunchedEffect(prefs.backgroundSyncEnabled, session?.userId) {
+            LaunchedEffect(prefs.language) {
+                Locale.setDefault(prefs.language.toLocale())
+                container.notificationManager.createChannels(prefs.language)
+            }
+
+            LaunchedEffect(prefs.backgroundSyncEnabled, session?.userId, isSessionLoaded) {
+                if (!isSessionLoaded) return@LaunchedEffect
                 cachedHasSession = session != null
                 cachedBackgroundSyncEnabled = prefs.backgroundSyncEnabled
                 if (session != null) {
@@ -102,25 +163,47 @@ class MainActivity : ComponentActivity() {
                 } else {
                     container.networkModule.realtimeSocketManager.stop()
                 }
-                if (prefs.backgroundSyncEnabled && session != null) {
+                val useBackgroundFg = prefs.backgroundSyncEnabled &&
+                    session != null &&
+                    !FcmPushHelper.isFcmActive(applicationContext)
+                if (useBackgroundFg) {
                     RealtimeSyncService.start(applicationContext)
-                } else if (!prefs.backgroundSyncEnabled) {
+                } else {
                     RealtimeSyncService.stop(applicationContext)
                 }
             }
 
             ProvideAppLocalization(language = prefs.language) {
                 MyChattingProTheme(themePreference = prefs.themePreference) {
-                    MyChattingProNavRoot(
-                        container = container,
-                        pendingCallLaunch = pendingCallLaunch,
-                        onCallLaunchConsumed = { pendingCallLaunch = null },
-                        pendingNavigationTarget = pendingNavigationTarget,
-                        onNavigationTargetConsumed = { pendingNavigationTarget = null }
-                    )
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        MyChattingProNavRoot(
+                            container = container,
+                            pendingCallLaunch = pendingCallLaunch,
+                            onCallLaunchConsumed = { pendingCallLaunch = null },
+                            pendingNavigationTarget = pendingNavigationTarget,
+                            onNavigationTargetConsumed = { pendingNavigationTarget = null },
+                            pendingConversationId = pendingConversationId,
+                            onConversationIdConsumed = { pendingConversationId = null },
+                            pendingIncomingShare = pendingIncomingShare,
+                            onClearIncomingShare = {
+                                IncomingShareParser.cleanupStagedFiles(pendingIncomingShare)
+                                pendingIncomingShare = null
+                            }
+                        )
+                    }
                 }
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val container = (application as? MyChattingProApp)?.container ?: return
+        LocaleManager.applyLanguageConfiguration(this, container.prefsStore.latestLanguage)
+        LocaleManager.applyLanguageConfiguration(applicationContext, container.prefsStore.latestLanguage)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -132,13 +215,48 @@ class MainActivity : ComponentActivity() {
 
     private fun handleLaunchIntent(intent: Intent?, container: AppContainer) {
         if (intent == null) return
+
+        val rawShare = IncomingShareParser.extractRawShareData(intent)
+        if (rawShare != null) {
+            IncomingShareParser.markIntentConsumed(intent)
+            lifecycleScope.launch {
+                val staged = IncomingShareParser.stageRawShareData(applicationContext, rawShare)
+                if (staged != null) {
+                    IncomingShareParser.cleanupStagedFiles(pendingIncomingShare)
+                    pendingIncomingShare = staged
+                } else {
+                    val msg = LocaleManager.localizedString(
+                        applicationContext,
+                        container.prefsStore,
+                        R.string.share_unreadable_notice
+                    )
+                    Toast.makeText(
+                        this@MainActivity,
+                        msg,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            return
+        }
+
         val navTarget = intent.getStringExtra(AppNotificationManager.EXTRA_NAVIGATE_TO)
         if (!navTarget.isNullOrBlank()) {
             pendingNavigationTarget = navTarget
             intent.removeExtra(AppNotificationManager.EXTRA_NAVIGATE_TO)
         }
         val callId = intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ID).orEmpty()
-        if (callId.isBlank()) return
+        if (callId.isBlank()) {
+            val convId = intent.getStringExtra(AppNotificationManager.EXTRA_CONVERSATION_ID)
+            if (!convId.isNullOrBlank()) {
+                pendingConversationId = convId
+                intent.removeExtra(AppNotificationManager.EXTRA_CONVERSATION_ID)
+            }
+            return
+        }
+
+        // Immediately reveal activity over lockscreen when waking for an incoming call
+        applyCallLockscreenFlags(true)
 
         val actionMode = intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ACTION)
         val autoAccept = actionMode == AppNotificationManager.CALL_ACTION_ANSWER
@@ -156,7 +274,7 @@ class MainActivity : ComponentActivity() {
         val callerName = intent.getStringExtra(AppNotificationManager.EXTRA_CALLER_NAME)
             ?.takeIf { it.isNotBlank() }
             ?: currentPrompt?.callerName
-            ?: getString(R.string.app_name)
+            ?: LocaleManager.localizedString(applicationContext, container.prefsStore.latestLanguage, R.string.app_name)
         val callerAvatar = intent.getStringExtra(AppNotificationManager.EXTRA_CALLER_AVATAR)
             ?: currentPrompt?.callerAvatarMediaId
         val isVideo = intent.getBooleanExtra(
@@ -180,9 +298,14 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         val container = (application as? MyChattingProApp)?.container ?: return
         container.scheduleLocalRetentionPurge()
-        container.interstitialAdManager.preload(resetRetry = true)
+        lifecycleScope.launch {
+            container.checkSystemStatus()
+        }
         if (cachedHasSession) {
             container.networkModule.realtimeSocketManager.sendPresencePing()
+            lifecycleScope.launch {
+                container.refreshSecurityAlertsAndNotify()
+            }
         }
     }
 
@@ -204,13 +327,42 @@ private fun MyChattingProNavRoot(
     pendingCallLaunch: PendingCallLaunch?,
     onCallLaunchConsumed: () -> Unit,
     pendingNavigationTarget: String?,
-    onNavigationTargetConsumed: () -> Unit
+    onNavigationTargetConsumed: () -> Unit,
+    pendingConversationId: String?,
+    onConversationIdConsumed: () -> Unit,
+    pendingIncomingShare: IncomingSharePayload?,
+    onClearIncomingShare: () -> Unit
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
     val incomingCall by container.incomingCall.collectAsStateWithLifecycle()
     val session by container.tokenStore.sessionFlow.collectAsStateWithLifecycle(initialValue = null)
+    val hasSavedOwnerKey by container.tokenStore.hasOwnerKeyFlow.collectAsStateWithLifecycle(initialValue = false)
+    val isOwnerSession by container.isOwnerSession.collectAsStateWithLifecycle()
+    val isMaintenanceMode by container.isMaintenanceMode.collectAsStateWithLifecycle()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route.orEmpty()
     var activeCallScreenId by remember { mutableStateOf<String?>(null) }
+    var activeWarningAlert by remember { mutableStateOf<RealtimeEvent.SecurityAlert?>(null) }
+    var ownerRecoveryBypass by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isMaintenanceMode) {
+        if (!isMaintenanceMode) {
+            ownerRecoveryBypass = false
+        }
+    }
+
+    LaunchedEffect(pendingIncomingShare?.shareId, session?.userId) {
+        if (pendingIncomingShare != null && session == null) {
+            if (container.tokenStore.getSession() == null) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.share_login_required_notice),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
 
     LaunchedEffect(pendingNavigationTarget, session?.userId) {
         val target = pendingNavigationTarget ?: return@LaunchedEffect
@@ -227,12 +379,57 @@ private fun MyChattingProNavRoot(
                     launchSingleTop = true
                 }
             }
+            AppNotificationManager.NAV_CALL_HISTORY -> {
+                navController.navigate(AppRoute.CallHistory) {
+                    launchSingleTop = true
+                }
+            }
+            AppNotificationManager.NAV_OWNER_MONITOR -> {
+                navController.navigate(AppRoute.OwnerActivity(initialTab = 0)) {
+                    launchSingleTop = true
+                }
+            }
+            AppNotificationManager.NAV_OWNER_REPORTS -> {
+                navController.navigate(AppRoute.OwnerActivity(initialTab = 1)) {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingConversationId, session?.userId) {
+        val targetConvId = pendingConversationId ?: return@LaunchedEffect
+        if (session == null) return@LaunchedEffect
+        onConversationIdConsumed()
+        var conv = container.database.conversationDao().getById(targetConvId)
+        if (conv == null) {
+            runCatching { container.chatRepository.refreshConversations() }
+            conv = container.database.conversationDao().getById(targetConvId)
+        }
+        if (conv != null) {
+            if (conv.isPrivate) {
+                navController.navigate(AppRoute.PrivatePin) {
+                    launchSingleTop = true
+                }
+            } else {
+                navController.navigate(
+                    AppRoute.ChatDetail(
+                        conversationId = conv.id,
+                        peerUserId = conv.peerUserId,
+                        peerName = conv.peerDisplayName,
+                        isPrivate = false
+                    )
+                ) {
+                    launchSingleTop = true
+                }
+            }
         }
     }
 
     LaunchedEffect(Unit) {
         container.securityAlerts.collect { alert ->
             if (alert.alertType == "account_deleted" ||
+                alert.alertType == "account_suspended" ||
                 alert.alertType == "session_revoked" ||
                 alert.alertType == "logout_all_devices"
             ) {
@@ -243,6 +440,8 @@ private fun MyChattingProNavRoot(
                 navController.navigate(AppRoute.Welcome) {
                     popUpTo(0) { inclusive = true }
                 }
+            } else if (alert.alertType == "account_warning") {
+                activeWarningAlert = alert
             }
         }
     }
@@ -305,13 +504,15 @@ private fun MyChattingProNavRoot(
         }
     )
 
-    NavHost(
-        navController = navController,
-        startDestination = AppRoute.Splash
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = AppRoute.Splash
+        ) {
         composable<AppRoute.Splash> {
             SplashScreen(
                 tokenStore = container.tokenStore,
+                skipDelay = pendingCallLaunch != null || pendingConversationId != null || pendingNavigationTarget != null,
                 onAuthenticated = {
                     navController.navigate(AppRoute.MainTabs) {
                         popUpTo(AppRoute.Splash) { inclusive = true }
@@ -327,7 +528,10 @@ private fun MyChattingProNavRoot(
 
         composable<AppRoute.Welcome> {
             val prefs by container.prefsStore.preferencesFlow.collectAsStateWithLifecycle(
-                initialValue = AppPreferences()
+                initialValue = AppPreferences(
+                    language = container.prefsStore.latestLanguage,
+                    themePreference = container.prefsStore.latestThemePreference
+                )
             )
             WelcomeScreen(
                 currentLanguage = prefs.language,
@@ -398,7 +602,9 @@ private fun MyChattingProNavRoot(
                         networkMonitor = container.networkModule.networkMonitor,
                         socketManager = container.networkModule.realtimeSocketManager,
                         safetyRepository = container.safetyRepository,
-                        authRepository = container.authRepository
+                        authRepository = container.authRepository,
+                        notificationManager = container.notificationManager,
+                        appContext = container.appContext
                     )
                 }
             )
@@ -412,7 +618,10 @@ private fun MyChattingProNavRoot(
                         safetyRepository = container.safetyRepository,
                         ownerRepository = container.ownerRepository,
                         privateChatRepository = container.privateChatRepository,
-                        appUpdateChecker = container.appUpdateChecker
+                        appUpdateChecker = container.appUpdateChecker,
+                        onServerStatusChanged = { isOnline, updatedAtMs ->
+                            container.setMaintenanceMode(isOffline = !isOnline, updatedAtMs = updatedAtMs)
+                        }
                     )
                 }
             )
@@ -421,7 +630,6 @@ private fun MyChattingProNavRoot(
                 chatsViewModel = chatsVm,
                 settingsViewModel = settingsVm,
                 networkModule = container.networkModule,
-                interstitialAdManager = container.interstitialAdManager,
                 onOpenProfile = { navController.navigate(AppRoute.Profile) },
                 onOpenConversation = { conv ->
                     navController.navigate(
@@ -435,7 +643,9 @@ private fun MyChattingProNavRoot(
                 },
                 onOpenBlockedUsers = { navController.navigate(AppRoute.BlockedUsers) },
                 onOpenActiveDevices = { navController.navigate(AppRoute.ActiveDevices) },
-                onOpenOwnerMonitor = { navController.navigate(AppRoute.OwnerActivity) },
+                onOpenOwnerMonitor = { navController.navigate(AppRoute.OwnerActivity(initialTab = 0)) },
+                onOpenOwnerReports = { navController.navigate(AppRoute.OwnerActivity(initialTab = 1)) },
+                onOpenGtsacmAi = { navController.navigate(AppRoute.GtsacmAiChat) },
                 onOpenPrivateChat = { navController.navigate(AppRoute.PrivatePin) },
                 onOpenNotifications = { navController.navigate(AppRoute.Notifications) },
                 onOpenCallHistory = { navController.navigate(AppRoute.CallHistory) },
@@ -480,7 +690,8 @@ private fun MyChattingProNavRoot(
                         isPrivate = route.isPrivate,
                         privateChatRepository = container.privateChatRepository,
                         callRepository = container.callRepository,
-                        baseUrl = container.networkModule.baseUrl
+                        baseUrl = container.networkModule.baseUrl,
+                        notificationManager = container.notificationManager
                     )
                 }
             )
@@ -549,7 +760,9 @@ private fun MyChattingProNavRoot(
                         prefsStore = container.prefsStore,
                         networkMonitor = container.networkModule.networkMonitor,
                         socketManager = container.networkModule.realtimeSocketManager,
-                        safetyRepository = container.safetyRepository
+                        safetyRepository = container.safetyRepository,
+                        notificationManager = container.notificationManager,
+                        appContext = container.appContext
                     )
                 }
             )
@@ -573,7 +786,9 @@ private fun MyChattingProNavRoot(
                         prefsStore = container.prefsStore,
                         networkMonitor = container.networkModule.networkMonitor,
                         socketManager = container.networkModule.realtimeSocketManager,
-                        safetyRepository = container.safetyRepository
+                        safetyRepository = container.safetyRepository,
+                        notificationManager = container.notificationManager,
+                        appContext = container.appContext
                     )
                 }
             )
@@ -619,7 +834,7 @@ private fun MyChattingProNavRoot(
         composable<AppRoute.CallHistory> {
             val callHistoryVm: CallHistoryViewModel = viewModel(
                 factory = singleVmFactory {
-                    CallHistoryViewModel(container.callRepository, container.chatRepository)
+                    CallHistoryViewModel(container.callRepository, container.chatRepository, container.prefsStore)
                 }
             )
             CallHistoryScreen(
@@ -680,7 +895,11 @@ private fun MyChattingProNavRoot(
             ForgotLoginPinScreen(
                 viewModel = settingsVm,
                 onBack = { navController.popBackStack() },
-                onResetSuccess = { navController.popBackStack() }
+                onResetSuccess = {
+                    navController.navigate(AppRoute.MainTabs) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
             )
         }
 
@@ -706,11 +925,62 @@ private fun MyChattingProNavRoot(
             )
         }
 
-        composable<AppRoute.OwnerActivity> {
+        composable<AppRoute.OwnerActivity> { backStackEntry ->
+            val route = backStackEntry.toRoute<AppRoute.OwnerActivity>()
             val settingsVm = rememberSettingsVm(container)
             OwnerActivityScreen(
                 viewModel = settingsVm,
-                onBack = { navController.popBackStack() }
+                initialTab = route.initialTab,
+                onBack = {
+                    if (backStackEntry.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                        navController.popBackStack()
+                    }
+                },
+                onOpenServerRoom = {
+                    navController.navigate(AppRoute.OwnerServerRoom) {
+                        launchSingleTop = true
+                    }
+                },
+                onOpenWorldMap = {
+                    navController.navigate(AppRoute.OwnerWorldMap) {
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
+
+        composable<AppRoute.OwnerWorldMap> { backStackEntry ->
+            val ownerEntry = remember(backStackEntry) {
+                runCatching { navController.getBackStackEntry<AppRoute.OwnerActivity>() }.getOrNull()
+            }
+            val settingsVm = rememberSettingsVm(container, ownerEntry ?: backStackEntry)
+            OwnerWorldMapScreen(
+                viewModel = settingsVm,
+                onBack = {
+                    if (backStackEntry.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                        navController.popBackStack()
+                    }
+                }
+            )
+        }
+
+        composable<AppRoute.OwnerServerRoom> { backStackEntry ->
+            val ownerEntry = remember(backStackEntry) {
+                runCatching { navController.getBackStackEntry<AppRoute.OwnerActivity>() }.getOrNull()
+            }
+            val settingsVm = rememberSettingsVm(container, ownerEntry ?: backStackEntry)
+            ServerRoomScreen(
+                viewModel = settingsVm,
+                onBack = {
+                    if (backStackEntry.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                        val popped = navController.popBackStack()
+                        if (!popped) {
+                            navController.navigate(AppRoute.OwnerActivity(initialTab = 0)) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                }
             )
         }
 
@@ -754,9 +1024,6 @@ private fun MyChattingProNavRoot(
                     }
                 }
             }
-            LaunchedEffect(Unit) {
-                container.interstitialAdManager.preload(resetRetry = true)
-            }
             val callVm: CallViewModel = viewModel(
                 key = "call_${route.callId}_${route.isIncoming}",
                 factory = singleVmFactory {
@@ -792,9 +1059,7 @@ private fun MyChattingProNavRoot(
                 networkModule = container.networkModule,
                 onExitCall = {
                     container.stopIncomingCallAlert(route.callId)
-                    container.interstitialAdManager.showThen(activity) {
-                        navController.popBackStack()
-                    }
+                    navController.popBackStack()
                 }
             )
         }
@@ -814,12 +1079,154 @@ private fun MyChattingProNavRoot(
                 onBack = { navController.popBackStack() }
             )
         }
+
+        composable<AppRoute.GtsacmAiChat> {
+            val aiVm: GtsacmAiViewModel = viewModel(
+                factory = singleVmFactory {
+                    GtsacmAiViewModel(
+                        appContext = container.appContext,
+                        apiService = container.networkModule.apiService,
+                        currentLanguage = { container.prefsStore.latestLanguage },
+                        networkMonitor = container.networkModule.networkMonitor
+                    )
+                }
+            )
+            GtsacmAiChatScreen(
+                viewModel = aiVm,
+                onBack = { navController.popBackStack() },
+                onStartAudioCall = {
+                    navController.navigate(AppRoute.GtsacmAiCall(isVideo = false))
+                },
+                onStartVideoCall = {
+                    navController.navigate(AppRoute.GtsacmAiCall(isVideo = true))
+                }
+            )
+        }
+
+        composable<AppRoute.GtsacmAiCall> { backStackEntry ->
+            val route = backStackEntry.toRoute<AppRoute.GtsacmAiCall>()
+            val prefs by container.prefsStore.preferencesFlow.collectAsStateWithLifecycle(
+                initialValue = AppPreferences(
+                    language = container.prefsStore.latestLanguage,
+                    themePreference = container.prefsStore.latestThemePreference
+                )
+            )
+            val aiVm: GtsacmAiViewModel = viewModel(
+                factory = singleVmFactory {
+                    GtsacmAiViewModel(
+                        appContext = container.appContext,
+                        apiService = container.networkModule.apiService,
+                        currentLanguage = { container.prefsStore.latestLanguage },
+                        networkMonitor = container.networkModule.networkMonitor
+                    )
+                }
+            )
+            GtsacmAiCallScreen(
+                viewModel = aiVm,
+                initialVideo = route.isVideo,
+                appLanguage = prefs.language,
+                onExitCall = { navController.popBackStack() }
+            )
+        }
+    }
+
+        val activeShare = pendingIncomingShare
+        if (activeShare != null && session != null) {
+            val shareVm: ShareTargetViewModel = viewModel(
+                factory = singleVmFactory {
+                    ShareTargetViewModel(
+                        chatRepository = container.chatRepository,
+                        messageRepository = container.messageRepository
+                    )
+                }
+            )
+            IncomingShareOverlay(
+                payload = activeShare,
+                viewModel = shareVm,
+                networkModule = container.networkModule,
+                onCancel = onClearIncomingShare,
+                onShareCompleted = { firstConv ->
+                    onClearIncomingShare()
+                    navController.navigate(
+                        AppRoute.ChatDetail(
+                            conversationId = firstConv.id,
+                            peerUserId = firstConv.peerUserId,
+                            peerName = firstConv.peerDisplayName,
+                            isPrivate = firstConv.isPrivate
+                        )
+                    ) {
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
+
+        activeWarningAlert?.let { warning ->
+            AlertDialog(
+                onDismissRequest = { activeWarningAlert = null },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                },
+                title = {
+                    Text(warning.title.ifBlank { stringResource(R.string.security_account_warning_title) })
+                },
+                text = {
+                    Text(warning.body.ifBlank { stringResource(R.string.security_account_warning_body) })
+                },
+                confirmButton = {
+                    Button(onClick = { activeWarningAlert = null }) {
+                        Text(stringResource(R.string.security_warning_acknowledge))
+                    }
+                }
+            )
+        }
+
+        val isCurrentUserOwner = session != null && (isOwnerSession || hasSavedOwnerKey)
+        val onOwnerAllowedRoute = isCurrentUserOwner && (
+            currentRoute.contains("OwnerActivity") ||
+                currentRoute.contains("OwnerServerRoom") ||
+                currentRoute.contains("OwnerWorldMap") ||
+                (ownerRecoveryBypass && currentRoute.contains("Login"))
+            )
+        if (isMaintenanceMode && !onOwnerAllowedRoute) {
+            MaintenanceScreen(
+                isOwner = isCurrentUserOwner,
+                onCheckStatus = { container.checkSystemStatus() },
+                onOpenOwnerMonitor = {
+                    ownerRecoveryBypass = true
+                    navController.navigate(AppRoute.OwnerActivity(initialTab = 0)) {
+                        launchSingleTop = true
+                    }
+                },
+                onOpenServerRoom = {
+                    ownerRecoveryBypass = true
+                    navController.navigate(AppRoute.OwnerServerRoom) {
+                        launchSingleTop = true
+                    }
+                },
+                onExitApp = {
+                    val activity = context.findActivity()
+                    if (activity != null) {
+                        runCatching { activity.finishAndRemoveTask() }
+                            .onFailure { activity.finishAffinity() }
+                    }
+                }
+            )
+        }
     }
 }
 
 @Composable
-private fun rememberSettingsVm(container: AppContainer): SettingsViewModel {
+private fun rememberSettingsVm(
+    container: AppContainer,
+    owner: androidx.lifecycle.ViewModelStoreOwner = androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner.current!!
+): SettingsViewModel {
     return viewModel(
+        viewModelStoreOwner = owner,
         factory = singleVmFactory {
             SettingsViewModel(
                 appContext = container.appContext,
@@ -829,7 +1236,10 @@ private fun rememberSettingsVm(container: AppContainer): SettingsViewModel {
                 safetyRepository = container.safetyRepository,
                 ownerRepository = container.ownerRepository,
                 privateChatRepository = container.privateChatRepository,
-                appUpdateChecker = container.appUpdateChecker
+                appUpdateChecker = container.appUpdateChecker,
+                onServerStatusChanged = { isOnline, updatedAtMs ->
+                    container.setMaintenanceMode(isOffline = !isOnline, updatedAtMs = updatedAtMs)
+                }
             )
         }
     )

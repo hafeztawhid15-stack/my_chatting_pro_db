@@ -42,7 +42,13 @@ sealed interface AppRoute {
     data object ActiveDevices : AppRoute
 
     @Serializable
-    data object OwnerActivity : AppRoute
+    data class OwnerActivity(val initialTab: Int = 0) : AppRoute
+
+    @Serializable
+    data object OwnerServerRoom : AppRoute
+
+    @Serializable
+    data object OwnerWorldMap : AppRoute
 
     @Serializable
     data class Call(
@@ -84,4 +90,11 @@ sealed interface AppRoute {
 
     @Serializable
     data object ForgotLoginPin : AppRoute
+
+    @Serializable
+    data object GtsacmAiChat : AppRoute
+
+    @Serializable
+    data class GtsacmAiCall(val isVideo: Boolean = false) : AppRoute
 }
+

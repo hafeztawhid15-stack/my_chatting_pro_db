@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -421,11 +422,22 @@ fun ConversationActionModals(
                         putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, context.getString(R.string.chat_menu_custom_sound))
                         putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
                         putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-                        target.customSoundUri?.let {
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(it))
+                        target.customSoundUri?.let { raw ->
+                            runCatching { Uri.parse(raw) }.getOrNull()?.let { parsed ->
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, parsed)
+                            }
                         }
                     }
-                    ringtoneLauncher.launch(intent)
+                    runCatching {
+                        ringtoneLauncher.launch(intent)
+                    }.onFailure {
+                        soundTargetPendingPicker = null
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.custom_sound_picker_unavailable),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }) {
                     Text(stringResource(R.string.custom_sound_choose))
                 }
@@ -563,44 +575,34 @@ fun ConversationActionModals(
     }
 
     controller.activeReportTarget?.let { target ->
-        val reasons = listOf("Spam", "Abuse", "Harassment", "Other")
-        var selectedReason by remember(target.id) { mutableStateOf("Spam") }
-        var details by remember(target.id) { mutableStateOf("") }
+        var reportText by remember(target.id) { mutableStateOf("") }
+        val trimmedReport = reportText.trim()
         AlertDialog(
             onDismissRequest = { controller.activeReportTarget = null },
             title = { Text(stringResource(R.string.action_report_user)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.report_reason_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        reasons.forEach { reason ->
-                            FilterChip(
-                                selected = selectedReason == reason,
-                                onClick = { selectedReason = reason },
-                                label = { Text(reason) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = details,
-                        onValueChange = { details = it },
-                        label = { Text(stringResource(R.string.report_details_hint)) },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                OutlinedTextField(
+                    value = reportText,
+                    onValueChange = { if (it.length <= 500) reportText = it },
+                    label = { Text(stringResource(R.string.report_write_hint)) },
+                    placeholder = { Text(stringResource(R.string.report_write_placeholder)) },
+                    supportingText = { Text("${reportText.length}/500") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("report_details_input")
+                )
             },
             confirmButton = {
                 TextButton(
+                    enabled = trimmedReport.isNotEmpty(),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         controller.activeReportTarget = null
-                        callbacks.onReportUser(target, selectedReason, details.trim().takeIf { it.isNotEmpty() })
-                    }
+                        callbacks.onReportUser(target, "Other", trimmedReport)
+                    },
+                    modifier = Modifier.testTag("report_submit_button")
                 ) {
                     Text(stringResource(R.string.report_submit))
                 }

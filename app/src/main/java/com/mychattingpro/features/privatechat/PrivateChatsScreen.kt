@@ -28,7 +28,10 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Image
@@ -84,7 +87,9 @@ import com.example.R
 import com.mychattingpro.core.localization.AppLanguage
 import com.mychattingpro.core.localization.DateTimeFormatters
 import com.mychattingpro.core.network.NetworkModule
+import com.mychattingpro.core.theme.ReadTickCyan
 import com.mychattingpro.domain.models.Conversation
+import com.mychattingpro.domain.models.MessageStatus
 import com.mychattingpro.domain.models.MessageType
 import com.mychattingpro.features.auth.CountryPickerSheet
 import com.mychattingpro.features.common.ConversationActionModals
@@ -106,6 +111,7 @@ fun PrivateChatsScreen(
 ) {
     val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
     val conversations by viewModel.privateConversations.collectAsStateWithLifecycle()
+    val lastMessageStatuses by viewModel.lastMessageStatuses.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
@@ -145,6 +151,12 @@ fun PrivateChatsScreen(
         actionNotice?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
             viewModel.clearActionFeedback()
+        }
+    }
+
+    LaunchedEffect(chatsError) {
+        chatsError?.let {
+            Toast.makeText(context, it.toLocalizedMessage(context), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -335,6 +347,8 @@ fun PrivateChatsScreen(
                             items(archivedConversations, key = { "priv_arch_${it.id}" }) { conv ->
                                 PrivateConversationRow(
                                     conversation = conv,
+                                    lastMessageStatus = lastMessageStatuses[conv.id],
+                                    isPhoneOnline = isOnline,
                                     myUserId = session?.userId,
                                     language = language,
                                     networkModule = networkModule,
@@ -356,6 +370,8 @@ fun PrivateChatsScreen(
                     items(activeConversations, key = { it.id }) { conv ->
                         PrivateConversationRow(
                             conversation = conv,
+                            lastMessageStatus = lastMessageStatuses[conv.id],
+                            isPhoneOnline = isOnline,
                             myUserId = session?.userId,
                             language = language,
                             networkModule = networkModule,
@@ -380,6 +396,8 @@ fun PrivateChatsScreen(
 @Composable
 private fun PrivateConversationRow(
     conversation: Conversation,
+    lastMessageStatus: MessageStatus?,
+    isPhoneOnline: Boolean,
     myUserId: String?,
     language: AppLanguage,
     networkModule: NetworkModule,
@@ -468,36 +486,84 @@ private fun PrivateConversationRow(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (conversation.lastMessageSenderId != null && conversation.lastMessageSenderId == myUserId) {
-                    Icon(
-                        imageVector = Icons.Rounded.DoneAll,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                val isOwnLastMessage = conversation.lastMessageSenderId != null && conversation.lastMessageSenderId == myUserId
+                val hasUnsentOwnMessage = lastMessageStatus == MessageStatus.SENDING ||
+                    (lastMessageStatus == MessageStatus.FAILED && !isPhoneOnline)
+                if (isOwnLastMessage || hasUnsentOwnMessage) {
+                    val effectiveStatus = lastMessageStatus ?: MessageStatus.SENT
+                    when {
+                        effectiveStatus == MessageStatus.SENDING ||
+                            (effectiveStatus == MessageStatus.FAILED && !isPhoneOnline) -> Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = stringResource(R.string.msg_status_sending),
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        effectiveStatus == MessageStatus.READ -> Icon(
+                            imageVector = Icons.Rounded.DoneAll,
+                            contentDescription = stringResource(R.string.msg_status_read),
+                            modifier = Modifier.size(16.dp),
+                            tint = ReadTickCyan
+                        )
+                        effectiveStatus == MessageStatus.DELIVERED -> Icon(
+                            imageVector = Icons.Rounded.DoneAll,
+                            contentDescription = stringResource(R.string.msg_status_delivered),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        effectiveStatus == MessageStatus.FAILED -> Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = stringResource(R.string.msg_status_failed),
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Rounded.Done,
+                            contentDescription = stringResource(R.string.msg_status_sent),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Spacer(modifier = Modifier.width(4.dp))
                 }
-                when (conversation.lastMessageType) {
-                    MessageType.IMAGE -> {
-                        Icon(Icons.Rounded.Image, null, Modifier.size(15.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.width(4.dp))
+                val isDeletedPreview = conversation.lastMessagePreview == "Message deleted"
+                if (!isDeletedPreview) {
+                    when (conversation.lastMessageType) {
+                        MessageType.IMAGE -> {
+                            Icon(Icons.Rounded.Image, null, Modifier.size(15.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        MessageType.VIDEO -> {
+                            Icon(Icons.Rounded.Videocam, null, Modifier.size(15.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        MessageType.VOICE, MessageType.AUDIO -> {
+                            Icon(Icons.Rounded.Mic, null, Modifier.size(15.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        MessageType.FILE -> {
+                            Icon(Icons.Rounded.InsertDriveFile, null, Modifier.size(15.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        else -> Unit
                     }
-                    MessageType.VIDEO -> {
-                        Icon(Icons.Rounded.Videocam, null, Modifier.size(15.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    MessageType.VOICE, MessageType.AUDIO -> {
-                        Icon(Icons.Rounded.Mic, null, Modifier.size(15.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    MessageType.FILE -> {
-                        Icon(Icons.Rounded.InsertDriveFile, null, Modifier.size(15.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    else -> Unit
+                }
+                val previewText = when {
+                    isDeletedPreview -> stringResource(R.string.msg_deleted_placeholder)
+                    conversation.lastMessagePreview == "Photo" && conversation.lastMessageType == MessageType.IMAGE ->
+                        stringResource(R.string.reply_quoted_photo)
+                    conversation.lastMessagePreview == "Video" && conversation.lastMessageType == MessageType.VIDEO ->
+                        stringResource(R.string.reply_quoted_video)
+                    conversation.lastMessagePreview == "Voice message" && conversation.lastMessageType == MessageType.VOICE ->
+                        stringResource(R.string.reply_quoted_voice)
+                    conversation.lastMessagePreview == "Audio file" && conversation.lastMessageType == MessageType.AUDIO ->
+                        stringResource(R.string.reply_quoted_audio)
+                    conversation.lastMessagePreview == "Document / File" && conversation.lastMessageType == MessageType.FILE ->
+                        stringResource(R.string.reply_quoted_file)
+                    else -> conversation.lastMessagePreview ?: conversation.peerAbout
                 }
                 Text(
-                    text = conversation.lastMessagePreview ?: conversation.peerAbout,
+                    text = previewText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -539,7 +605,7 @@ private fun PrivateConversationRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Private Chat Options",
+                    contentDescription = stringResource(R.string.chat_options_desc),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

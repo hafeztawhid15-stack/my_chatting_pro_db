@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -54,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,15 +65,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.mychattingpro.core.common.CountryCatalog
 import com.mychattingpro.core.security.SimCheckResult
 import com.mychattingpro.features.common.FiveDigitPinField
 
@@ -98,6 +106,17 @@ fun CreateAccountScreen(
         viewModel.refreshSimVerification(autoFillIfBlank = true)
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshSimVerification(autoFillIfBlank = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     BackHandler {
         if (!viewModel.previousCreateStep()) {
             onBack()
@@ -119,7 +138,11 @@ fun CreateAccountScreen(
                 Brush.verticalGradient(
                     listOf(
                         MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        lerp(
+                            MaterialTheme.colorScheme.background,
+                            MaterialTheme.colorScheme.surfaceVariant,
+                            0.45f
+                        )
                     )
                 )
             )
@@ -188,8 +211,15 @@ fun CreateAccountScreen(
                                         icon = Icons.Rounded.PhoneAndroid
                                     )
 
+                                    val enteredE164 = remember(state.selectedCountry, state.phoneInput) {
+                                        CountryCatalog.normalizeToE164(state.selectedCountry, state.phoneInput)
+                                    }
+                                    val phoneInputEnabled = state.simStatus !is SimCheckResult.NoSim &&
+                                        state.simStatus !is SimCheckResult.PermissionRequired
+
                                     SimVerificationStatusCard(
                                         simStatus = state.simStatus,
+                                        enteredE164 = enteredE164,
                                         onRequestPermission = {
                                             simPermissionLauncher.launch(viewModel.simRequiredPermissions())
                                         },
@@ -205,14 +235,16 @@ fun CreateAccountScreen(
                                         onOpenCountryPicker = { showCountryPicker = true },
                                         onPhoneChange = viewModel::updatePhone,
                                         onSubmitIme = {
-                                            if (state.simStatus is SimCheckResult.PermissionRequired) {
-                                                simPermissionLauncher.launch(viewModel.simRequiredPermissions())
-                                            } else {
-                                                viewModel.advanceCreateStep()
+                                            when (state.simStatus) {
+                                                is SimCheckResult.PermissionRequired ->
+                                                    simPermissionLauncher.launch(viewModel.simRequiredPermissions())
+                                                is SimCheckResult.NoSim -> Unit
+                                                else -> viewModel.advanceCreateStep()
                                             }
                                         },
                                         countryTestTag = "create_country_selector",
-                                        phoneTestTag = "create_phone_input"
+                                        phoneTestTag = "create_phone_input",
+                                        enabled = phoneInputEnabled
                                     )
 
                                     AuthErrorBanner(state.error?.toLocalizedMessage(context))
@@ -291,6 +323,33 @@ fun CreateAccountScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("create_display_name_input")
+                                    )
+
+                                    OutlinedTextField(
+                                        value = state.emailInput,
+                                        onValueChange = viewModel::updateEmail,
+                                        label = { Text(stringResource(R.string.label_email_optional)) },
+                                        placeholder = { Text(stringResource(R.string.hint_email_address)) },
+                                        supportingText = { Text(stringResource(R.string.email_pin_reset_helper)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Email,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Email,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        keyboardActions = KeyboardActions(
+                                            onDone = { viewModel.advanceCreateStep() }
+                                        ),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("create_email_input")
                                     )
 
                                     AuthErrorBanner(state.error?.toLocalizedMessage(context))
@@ -445,6 +504,7 @@ fun CreateAccountScreen(
 @Composable
 private fun SimVerificationStatusCard(
     simStatus: SimCheckResult,
+    enteredE164: String?,
     onRequestPermission: () -> Unit,
     onRefreshSim: () -> Unit,
     onSelectVerifiedNumber: (String) -> Unit
@@ -529,6 +589,14 @@ private fun SimVerificationStatusCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = contentColor
                     )
+                    if (enteredE164 != null && enteredE164 !in simStatus.numbersE164) {
+                        Text(
+                            text = stringResource(R.string.err_sim_number_mismatch),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         simStatus.numbersE164.forEach { num ->
                             AssistChip(

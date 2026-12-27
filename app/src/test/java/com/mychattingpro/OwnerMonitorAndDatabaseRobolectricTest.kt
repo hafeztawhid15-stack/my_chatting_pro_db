@@ -1,5 +1,8 @@
 package com.mychattingpro
 
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -8,20 +11,31 @@ import com.mychattingpro.core.common.Country
 import com.mychattingpro.core.database.ConversationEntity
 import com.mychattingpro.core.database.MessageEntity
 import com.mychattingpro.core.database.MyChattingProDatabase
+import com.mychattingpro.core.datastore.AppPreferences
 import com.mychattingpro.core.datastore.AppPreferencesDataStore
+import com.mychattingpro.core.localization.AppLanguage
 import com.mychattingpro.core.network.OwnerActivityResponseDto
+import com.mychattingpro.core.network.OwnerBannedPhonesResponseDto
+import com.mychattingpro.core.network.OwnerReportsResponseDto
 import com.mychattingpro.core.security.EncryptedTokenStore
 import com.mychattingpro.data.repository.AppException
 import com.mychattingpro.domain.models.ActiveDeviceSession
 import com.mychattingpro.domain.models.BlockedUser
 import com.mychattingpro.domain.models.OwnerActivitySnapshot
 import com.mychattingpro.domain.models.OwnerActivitySummary
+import com.mychattingpro.domain.models.OwnerBannedPhoneItem
+import com.mychattingpro.domain.models.OwnerBannedPhonesSnapshot
+import com.mychattingpro.domain.models.OwnerReportItem
+import com.mychattingpro.domain.models.OwnerReportsSnapshot
 import com.mychattingpro.domain.models.OwnerTrackedUser
 import com.mychattingpro.domain.models.UserProfile
 import com.mychattingpro.domain.repository.AuthRepository
 import com.mychattingpro.domain.repository.OwnerRepository
 import com.mychattingpro.domain.repository.SafetyRepository
+import com.mychattingpro.features.notifications.AppNotificationManager
+import com.mychattingpro.features.notifications.SecurityAlertFormatter
 import com.mychattingpro.features.settings.SettingsViewModel
+import org.robolectric.Shadows
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
@@ -190,6 +204,262 @@ class OwnerMonitorAndDatabaseRobolectricTest {
         assertTrue(vm.uiState.value.ownerError is AppError.OwnerAccessDenied)
         assertFalse(vm.uiState.value.hasSavedOwnerKey)
         assertNull(tokenStore.getOwnerKey())
+    }
+
+    @Test
+    fun `owner moderation formats warning and suspension alerts and parses reports dto`() = runTest {
+        val warnFormatted = SecurityAlertFormatter.formatRaw(
+            context = context,
+            alertType = "account_warning",
+            deviceName = "Repeated spam",
+            atMs = 1000L,
+            language = AppLanguage.BENGALI
+        )
+        assertTrue(warnFormatted.isModerationAlert)
+        assertFalse(warnFormatted.isUrgentLoginAlert)
+        assertTrue(warnFormatted.body.contains("Repeated spam"))
+
+        val suspendFormatted = SecurityAlertFormatter.formatRaw(
+            context = context,
+            alertType = "account_suspended",
+            deviceName = "Abuse confirmed",
+            atMs = 1000L,
+            language = AppLanguage.ENGLISH
+        )
+        assertTrue(suspendFormatted.isModerationAlert)
+        assertTrue(suspendFormatted.body.contains("Abuse confirmed"))
+
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+        val reportsAdapter = moshi.adapter(OwnerReportsResponseDto::class.java)
+        val reportsJson = """
+            {
+              "openCount": 1,
+              "reports": [
+                {
+                  "reportId": "rep-1",
+                  "reporterUserId": "u-2",
+                  "reporterName": "Hasan",
+                  "reporterMaskedPhone": "+880••••1111",
+                  "targetUserId": "u-1",
+                  "targetName": "Karim",
+                  "targetMaskedPhone": "+880••••2222",
+                  "targetAccountStatus": "active",
+                  "targetApproxCity": "Dhaka",
+                  "targetApproxCountry": "BD",
+                  "reason": "harassment",
+                  "details": "Repeated abuse",
+                  "status": "open",
+                  "createdAtMs": 1730000000000
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedReports = reportsAdapter.fromJson(reportsJson)
+        assertEquals(1, parsedReports?.openCount)
+        assertEquals("Dhaka", parsedReports?.reports?.firstOrNull()?.targetApproxCity)
+
+        val prefsStore = AppPreferencesDataStore(context)
+        val tokenStore = object : EncryptedTokenStore(context) {
+            private var storedOwnerKey: String? = "secret-owner-key"
+            override val sessionFlow: kotlinx.coroutines.flow.Flow<com.mychattingpro.core.security.StoredSession?> =
+                kotlinx.coroutines.flow.MutableStateFlow(null)
+            override suspend fun saveOwnerKey(ownerKey: String?) { storedOwnerKey = ownerKey }
+            override suspend fun getOwnerKey(): String? = storedOwnerKey
+        }
+        var suspendedCalled = false
+        val moderationRepo = object : OwnerRepository {
+            override suspend fun fetchOwnerActivity(ownerKey: String, query: String, page: Int, limit: Int) =
+                Result.success(
+                    OwnerActivitySnapshot(
+                        summary = OwnerActivitySummary(1, 1, 1, 1, 1000L, suspendedUsersCount = 0, openReportsCount = 1),
+                        users = listOf(sampleTrackedUser("u-1", "Karim"))
+                    )
+                )
+
+            override suspend fun fetchOwnerReports(ownerKey: String, status: String, page: Int, limit: Int) =
+                Result.success(
+                    OwnerReportsSnapshot(
+                        openCount = 1,
+                        reports = listOf(
+                            OwnerReportItem(
+                                reportId = "rep-1",
+                                reporterUserId = "u-2",
+                                reporterName = "Hasan",
+                                reporterMaskedPhone = "+880••••1111",
+                                targetUserId = "u-1",
+                                targetName = "Karim",
+                                targetMaskedPhone = "+880••••2222",
+                                reason = "harassment",
+                                createdAtMs = 1000L
+                            )
+                        )
+                    )
+                )
+
+            override suspend fun suspendUser(ownerKey: String, targetUserId: String, reason: String, reportId: String?): Result<Unit> {
+                suspendedCalled = targetUserId == "u-1" && reportId == "rep-1"
+                return Result.success(Unit)
+            }
+        }
+        val vm = SettingsViewModel(
+            appContext = context,
+            prefsStore = prefsStore,
+            tokenStore = tokenStore,
+            authRepository = FakeAuthRepository(),
+            safetyRepository = FakeSafetyRepository(),
+            ownerRepository = moderationRepo
+        )
+        vm.initOwnerMonitor()
+        vm.selectOwnerTab(1)
+        vm.suspendOwnerUser("u-1", "Karim", "Confirmed abuse", "rep-1")
+        advanceUntilIdle()
+        assertTrue(suspendedCalled)
+        assertNotNull(vm.uiState.value.ownerNotice)
+    }
+
+    @Test
+    fun `owner banned phones dto parses and viewmodel supports suspended filter and restore`() = runTest {
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+        val bannedAdapter = moshi.adapter(OwnerBannedPhonesResponseDto::class.java)
+        val bannedJson = """
+            {
+              "pagination": {
+                "page": 1,
+                "limit": 25,
+                "totalCount": 1,
+                "hasMore": false
+              },
+              "bannedPhones": [
+                {
+                  "banId": "hash-abc",
+                  "maskedPhone": "+880••••9999",
+                  "reason": "Harassment",
+                  "bannedAtMs": 1730000000000,
+                  "userId": "u-9",
+                  "displayName": "BadUser",
+                  "countryIso2": "BD",
+                  "accountStatus": "suspended"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedBanned = bannedAdapter.fromJson(bannedJson)
+        assertNotNull(parsedBanned)
+        assertEquals(1, parsedBanned?.pagination?.totalCount)
+        assertEquals("hash-abc", parsedBanned?.bannedPhones?.firstOrNull()?.banId)
+        assertEquals("Harassment", parsedBanned?.bannedPhones?.firstOrNull()?.reason)
+
+        val prefsStore = AppPreferencesDataStore(context)
+        val tokenStore = object : EncryptedTokenStore(context) {
+            private var storedOwnerKey: String? = "secret-owner-key"
+            override val sessionFlow: kotlinx.coroutines.flow.Flow<com.mychattingpro.core.security.StoredSession?> =
+                kotlinx.coroutines.flow.MutableStateFlow(null)
+            override suspend fun saveOwnerKey(ownerKey: String?) { storedOwnerKey = ownerKey }
+            override suspend fun getOwnerKey(): String? = storedOwnerKey
+        }
+
+        var unbanCalled = false
+        var lastStatusFilter = "all"
+        val repo = object : OwnerRepository {
+            override suspend fun fetchOwnerActivity(ownerKey: String, query: String, page: Int, limit: Int) =
+                fetchOwnerActivityFiltered(ownerKey, query, "all", page, limit)
+
+            override suspend fun fetchOwnerActivityFiltered(
+                ownerKey: String,
+                query: String,
+                status: String,
+                page: Int,
+                limit: Int
+            ): Result<OwnerActivitySnapshot> {
+                lastStatusFilter = status
+                return Result.success(
+                    OwnerActivitySnapshot(
+                        summary = OwnerActivitySummary(2, 0, 1, 0, 1000L, suspendedUsersCount = if (unbanCalled) 0 else 1),
+                        users = if (status == "suspended" && !unbanCalled) {
+                            listOf(sampleTrackedUser("u-9", "BadUser").copy(accountStatus = "suspended", banReason = "Harassment"))
+                        } else {
+                            emptyList()
+                        }
+                    )
+                )
+            }
+
+            override suspend fun fetchBannedPhones(
+                ownerKey: String,
+                query: String,
+                page: Int,
+                limit: Int
+            ): Result<OwnerBannedPhonesSnapshot> {
+                return Result.success(
+                    OwnerBannedPhonesSnapshot(
+                        bannedPhones = if (unbanCalled) {
+                            emptyList()
+                        } else {
+                            listOf(
+                                OwnerBannedPhoneItem(
+                                    banId = "hash-abc",
+                                    maskedPhone = "+880••••9999",
+                                    reason = "Harassment",
+                                    bannedAtMs = 1730000000000L,
+                                    userId = "u-9",
+                                    displayName = "BadUser",
+                                    countryIso2 = "BD",
+                                    accountStatus = "suspended"
+                                )
+                            )
+                        },
+                        page = 1,
+                        totalCount = if (unbanCalled) 0 else 1,
+                        hasMore = false
+                    )
+                )
+            }
+
+            override suspend fun unbanPhone(ownerKey: String, banId: String?, userId: String?): Result<Unit> {
+                unbanCalled = banId == "hash-abc" && userId == "u-9"
+                return Result.success(Unit)
+            }
+        }
+
+        val vm = SettingsViewModel(
+            appContext = context,
+            prefsStore = prefsStore,
+            tokenStore = tokenStore,
+            authRepository = FakeAuthRepository(),
+            safetyRepository = FakeSafetyRepository(),
+            ownerRepository = repo
+        )
+        vm.openSuspendedMonitor()
+        advanceUntilIdle()
+        assertEquals("suspended", lastStatusFilter)
+        assertEquals("suspended", vm.uiState.value.ownerUsersFilter)
+        assertEquals(1, vm.uiState.value.ownerBannedPhonesSnapshot?.bannedPhones?.size)
+
+        vm.unbanOwnerPhone("hash-abc", "u-9", "BadUser")
+        advanceUntilIdle()
+        assertTrue(unbanCalled)
+        assertEquals(0, vm.uiState.value.ownerBannedPhonesSnapshot?.bannedPhones?.size)
+        assertNotNull(vm.uiState.value.ownerNotice)
+    }
+
+    @Test
+    fun `account warning posts notification to moderation channel on notification bar`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notifManager = AppNotificationManager(context)
+        notifManager.createChannels(AppLanguage.BENGALI)
+        notifManager.showSecurityAlertNotification(
+            title = "Account Warning",
+            body = "Please respect community rules",
+            alertType = "account_warning",
+            prefs = AppPreferences(language = AppLanguage.BENGALI),
+            eventId = "warn-notif-test-1",
+            isAppForeground = false
+        )
+
+        val sysNm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val posted = Shadows.shadowOf(sysNm).allNotifications
+        assertTrue(posted.any { it.channelId == AppNotificationManager.CHANNEL_MODERATION })
     }
 
     @Test

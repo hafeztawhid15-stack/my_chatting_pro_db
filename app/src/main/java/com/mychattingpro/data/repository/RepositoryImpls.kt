@@ -5,12 +5,13 @@ import android.net.Uri
 import android.os.Build
 import com.example.BuildConfig
 import com.mychattingpro.core.common.AppError
+import com.mychattingpro.core.common.CacheManager
 import com.mychattingpro.core.common.Country
-import com.mychattingpro.core.common.RetentionPolicy
 import com.mychattingpro.core.database.CallHistoryDao
 import com.mychattingpro.core.database.CallHistoryEntity
 import com.mychattingpro.core.database.ConversationDao
 import com.mychattingpro.core.database.ConversationEntity
+import com.mychattingpro.core.database.ConversationLastMessageStatus
 import com.mychattingpro.core.database.HiddenCallEntity
 import com.mychattingpro.core.database.HiddenMessageEntity
 import com.mychattingpro.core.database.MessageDao
@@ -22,11 +23,14 @@ import com.mychattingpro.core.network.BlockUserRequestDto
 import com.mychattingpro.core.network.CallHistoryItemDto
 import com.mychattingpro.core.network.ChangeLoginPinRequestDto
 import com.mychattingpro.core.network.CloudflareApiService
+import com.mychattingpro.core.network.ConfirmPinResetOtpDto
 import com.mychattingpro.core.network.ConversationDto
 import com.mychattingpro.core.network.CreateCallRequestDto
 import com.mychattingpro.core.network.DeleteAccountRequestDto
 import com.mychattingpro.core.network.DeleteCallHistoryBatchRequestDto
 import com.mychattingpro.core.network.DirectConversationRequestDto
+import com.mychattingpro.core.network.DirectUploadCompleteRequestDto
+import com.mychattingpro.core.network.DirectUploadInitRequestDto
 import com.mychattingpro.core.network.GenerateRecoveryCodeRequestDto
 import com.mychattingpro.core.network.LoginRequestDto
 import com.mychattingpro.core.network.LogoutAllRequestDto
@@ -42,10 +46,12 @@ import com.mychattingpro.core.network.RealtimeSocketManager
 import com.mychattingpro.core.network.ReceiptsRequestDto
 import com.mychattingpro.core.network.RegisterRequestDto
 import com.mychattingpro.core.network.ReportRequestDto
+import com.mychattingpro.core.network.RequestPinResetOtpDto
 import com.mychattingpro.core.network.ResetLoginPinRequestDto
 import com.mychattingpro.core.network.SendMessageRequestDto
 import com.mychattingpro.core.network.UpdateCallStateRequestDto
 import com.mychattingpro.core.network.UpdateProfileRequestDto
+import com.mychattingpro.core.network.VerifyPinResetOtpDto
 import com.mychattingpro.core.security.EncryptedTokenStore
 import com.mychattingpro.core.security.PrivateChatLockManager
 import com.mychattingpro.core.security.StoredSession
@@ -60,12 +66,25 @@ import com.mychattingpro.domain.models.MediaAttachment
 import com.mychattingpro.domain.models.Message
 import com.mychattingpro.domain.models.MessageStatus
 import com.mychattingpro.domain.models.MessageType
+import com.mychattingpro.core.network.SetServerStatusRequestDto
+import com.mychattingpro.core.network.SuspendUserRequestDto
+import com.mychattingpro.core.network.UnbanPhoneRequestDto
+import com.mychattingpro.core.network.UpdateReportStatusRequestDto
+import com.mychattingpro.core.network.WarnUserRequestDto
 import com.mychattingpro.domain.models.OwnerActivitySnapshot
 import com.mychattingpro.domain.models.OwnerActivitySummary
+import com.mychattingpro.domain.models.OwnerBannedPhoneItem
+import com.mychattingpro.domain.models.OwnerBannedPhonesSnapshot
+import com.mychattingpro.domain.models.OwnerReportItem
+import com.mychattingpro.domain.models.OwnerReportsSnapshot
 import com.mychattingpro.domain.models.OwnerTrackedUser
+import com.mychattingpro.features.notifications.FcmPushHelper
+import com.mychattingpro.features.notifications.RealtimeSyncService
+import com.mychattingpro.domain.models.PinResetOtpChallenge
 import com.mychattingpro.domain.models.PrivatePinStatus
 import com.mychattingpro.domain.models.PublicUser
 import com.mychattingpro.domain.models.SecurityAlertItem
+import com.mychattingpro.domain.models.SystemServerStatus
 import com.mychattingpro.domain.models.UserProfile
 import com.mychattingpro.domain.repository.AuthRepository
 import com.mychattingpro.domain.repository.CallRepository
@@ -87,11 +106,16 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.HttpException
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 class AuthRepositoryImpl(
     private val context: Context,
@@ -144,7 +168,24 @@ class AuthRepositoryImpl(
         pin: String,
         confirmPin: String,
         displayName: String
+    ): Result<UserProfile> = registerWithEmail(
+        phoneE164 = phoneE164,
+        country = country,
+        pin = pin,
+        confirmPin = confirmPin,
+        displayName = displayName,
+        email = null
+    )
+
+    override suspend fun registerWithEmail(
+        phoneE164: String,
+        country: Country,
+        pin: String,
+        confirmPin: String,
+        displayName: String,
+        email: String?
     ): Result<UserProfile> = runCatching {
+        val cleanEmail = email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
         val response = api.register(
             RegisterRequestDto(
                 phone = phoneE164,
@@ -154,7 +195,8 @@ class AuthRepositoryImpl(
                 confirmPin = confirmPin,
                 displayName = displayName,
                 deviceName = formatDeviceName(Build.MANUFACTURER, Build.MODEL),
-                appVersion = BuildConfig.VERSION_NAME
+                appVersion = BuildConfig.VERSION_NAME,
+                email = cleanEmail
             )
         )
         tokenStore.saveSession(
@@ -175,7 +217,8 @@ class AuthRepositoryImpl(
             phoneE164 = response.user.phoneE164,
             displayName = response.user.displayName,
             about = response.user.about,
-            avatarMediaId = response.user.avatarMediaId
+            avatarMediaId = response.user.avatarMediaId,
+            email = cleanEmail
         )
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
@@ -213,6 +256,7 @@ class AuthRepositoryImpl(
     override suspend fun logout(): Result<Unit> = runCatching {
         privateChatLockManager?.lock()
         runCatching { api.unregisterNotificationEndpoint() }
+        FcmPushHelper.clearCachedToken(context)
         runCatching { api.logout() }
         socketManager.stop()
         tokenStore.clearSession()
@@ -228,6 +272,7 @@ class AuthRepositoryImpl(
     override suspend fun logoutAllDevices(keepCurrent: Boolean): Result<Unit> = runCatching {
         if (!keepCurrent) {
             runCatching { api.unregisterNotificationEndpoint() }
+            FcmPushHelper.clearCachedToken(context)
         }
         api.logoutAllDevices(LogoutAllRequestDto(keepCurrent = keepCurrent))
         securityAlertDao?.clearAll()
@@ -327,11 +372,72 @@ class AuthRepositoryImpl(
         )
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
+    override suspend fun requestPinResetOtp(phoneE164: String): Result<PinResetOtpChallenge> = runCatching {
+        val response = api.requestPinResetOtp(RequestPinResetOtpDto(phone = phoneE164))
+        PinResetOtpChallenge(
+            maskedEmail = response.maskedEmail,
+            expiresInSeconds = response.expiresInSeconds.coerceIn(1, 60),
+            expiresAtMs = response.expiresAtMs
+        )
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun verifyPinResetOtp(phoneE164: String, otp: String): Result<String> = runCatching {
+        val cleanOtp = otp.trim()
+        if (cleanOtp.length != 6 || !cleanOtp.all { it.isDigit() }) {
+            throw AppException(AppError.InvalidOtp)
+        }
+        val response = api.verifyPinResetOtp(VerifyPinResetOtpDto(phone = phoneE164, otp = cleanOtp))
+        response.resetToken
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun confirmPinResetWithOtp(
+        resetToken: String,
+        newPin: String,
+        confirmNewPin: String
+    ): Result<UserProfile> = runCatching {
+        if (newPin.length != 5 || !newPin.all { it.isDigit() }) {
+            throw AppException(AppError.InvalidPin)
+        }
+        if (newPin != confirmNewPin) {
+            throw AppException(AppError.PinMismatch)
+        }
+        val response = api.confirmPinResetWithOtp(
+            ConfirmPinResetOtpDto(
+                resetToken = resetToken,
+                newPin = newPin,
+                confirmNewPin = confirmNewPin,
+                deviceName = formatDeviceName(Build.MANUFACTURER, Build.MODEL),
+                appVersion = BuildConfig.VERSION_NAME
+            )
+        )
+        tokenStore.saveSession(
+            StoredSession(
+                userId = response.user.id,
+                phoneE164 = response.user.phoneE164,
+                displayName = response.user.displayName,
+                about = response.user.about,
+                avatarMediaId = response.user.avatarMediaId,
+                accessToken = response.accessToken,
+                refreshToken = response.refreshToken
+            )
+        )
+        socketManager.start()
+        runCatching { syncNotificationEndpoint() }
+        UserProfile(
+            id = response.user.id,
+            phoneE164 = response.user.phoneE164,
+            displayName = response.user.displayName,
+            about = response.user.about,
+            avatarMediaId = response.user.avatarMediaId
+        )
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
     override suspend fun deleteAccount(pin: String, confirmText: String): Result<String> = runCatching {
         if (confirmText.trim().uppercase() != "DELETE") {
             throw AppException(AppError.InvalidDeleteConfirmation)
         }
         runCatching { api.unregisterNotificationEndpoint() }
+        FcmPushHelper.clearCachedToken(context)
         val response = api.deleteAccount(
             DeleteAccountRequestDto(
                 pin = pin,
@@ -339,7 +445,7 @@ class AuthRepositoryImpl(
             )
         )
         if (!response.deleted) {
-            throw AppException(AppError.ServerError("Account deletion was not confirmed by server."))
+            throw AppException(AppError.ServerError())
         }
         privateChatLockManager?.lock()
         socketManager.stop()
@@ -353,6 +459,20 @@ class AuthRepositoryImpl(
         AppNotificationManager(context).cancelAllSecurityNotifications()
         prefsStore.setRecoveryCodeConfigured(false)
         response.retentionNotice
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun wipeAllMediaAndChats(): Result<Unit> = runCatching {
+        val res = api.wipeAllUserMediaAndChats()
+        if (!res.ok) {
+            throw AppException(AppError.ServerError())
+        }
+        conversationDao.clearAll()
+        messageDao.clearAll()
+        messageDao.clearHiddenMessages()
+        callHistoryDao.clearAll()
+        callHistoryDao.clearHiddenCalls()
+        CacheManager.clearAllUserMediaCache(context)
+        Unit
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
     override suspend fun getActiveSessions(): Result<List<ActiveDeviceSession>> = runCatching {
@@ -385,13 +505,37 @@ class AuthRepositoryImpl(
         val prefs = prefsStore.current()
         if (!prefs.notificationsEnabled) {
             api.unregisterNotificationEndpoint()
+            FcmPushHelper.markRegisteredOnServer(context, false)
             return@runCatching
         }
         val useUnifiedPush = prefs.unifiedPushEnabled && prefs.unifiedPushEndpointUrl.startsWith("https://")
+        if (useUnifiedPush) {
+            api.registerNotificationEndpoint(
+                NotificationEndpointRequestDto(
+                    transport = "unified_push",
+                    endpointUrl = prefs.unifiedPushEndpointUrl
+                )
+            )
+            FcmPushHelper.markRegisteredOnServer(context, false)
+            return@runCatching
+        }
+        val fcmToken = FcmPushHelper.fetchTokenOrNull(context)
+        if (!fcmToken.isNullOrBlank()) {
+            api.registerNotificationEndpoint(
+                NotificationEndpointRequestDto(
+                    transport = "fcm",
+                    endpointUrl = fcmToken
+                )
+            )
+            FcmPushHelper.markRegisteredOnServer(context, true)
+            RealtimeSyncService.stop(context)
+            return@runCatching
+        }
+        FcmPushHelper.markRegisteredOnServer(context, false)
         api.registerNotificationEndpoint(
             NotificationEndpointRequestDto(
-                transport = if (useUnifiedPush) "unified_push" else "websocket_foreground",
-                endpointUrl = if (useUnifiedPush) prefs.unifiedPushEndpointUrl else null
+                transport = "websocket_foreground",
+                endpointUrl = null
             )
         )
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
@@ -474,7 +618,8 @@ class ProfileRepositoryImpl(
             about = dto.about,
             avatarMediaId = dto.avatarMediaId,
             isOnline = dto.isOnline,
-            lastSeenMs = dto.lastSeenMs
+            lastSeenMs = dto.lastSeenMs,
+            email = dto.email
         )
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
@@ -487,7 +632,8 @@ class ProfileRepositoryImpl(
             UpdateProfileRequestDto(
                 displayName = displayName,
                 about = about,
-                avatarMediaId = avatarMediaId
+                avatarMediaId = avatarMediaId,
+                email = null
             )
         )
         tokenStore.updateUserProfile(dto.displayName, dto.about, dto.avatarMediaId)
@@ -496,7 +642,33 @@ class ProfileRepositoryImpl(
             phoneE164 = dto.phoneE164,
             displayName = dto.displayName,
             about = dto.about,
-            avatarMediaId = dto.avatarMediaId
+            avatarMediaId = dto.avatarMediaId,
+            email = dto.email
+        )
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun updateProfileWithEmail(
+        displayName: String,
+        about: String,
+        avatarMediaId: String?,
+        email: String?
+    ): Result<UserProfile> = runCatching {
+        val dto = api.updateMyProfile(
+            UpdateProfileRequestDto(
+                displayName = displayName,
+                about = about,
+                avatarMediaId = avatarMediaId,
+                email = email?.trim()?.lowercase().orEmpty()
+            )
+        )
+        tokenStore.updateUserProfile(dto.displayName, dto.about, dto.avatarMediaId)
+        UserProfile(
+            id = dto.id,
+            phoneE164 = dto.phoneE164,
+            displayName = dto.displayName,
+            about = dto.about,
+            avatarMediaId = dto.avatarMediaId,
+            email = dto.email
         )
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
@@ -546,7 +718,7 @@ class ChatRepositoryImpl(
                         val effectivePrivate = msg.isPrivate || (localConv?.isPrivate == true)
                         if (effectivePrivate) {
                             if (privateChatLockManager?.currentTokenOrNull() != null) {
-                                messageDao.upsert(msg.toEntity(myId, forcePrivate = true))
+                                messageDao.upsert(preserveLocalUri(messageDao, msg.toEntity(myId, forcePrivate = true)))
                                 if (myId != null && msg.senderId != myId) {
                                     runCatching {
                                         api.markPrivateReceipts(
@@ -574,7 +746,7 @@ class ChatRepositoryImpl(
                                 }
                             }
                         } else {
-                            messageDao.upsert(msg.toEntity(myId, forcePrivate = false))
+                            messageDao.upsert(preserveLocalUri(messageDao, msg.toEntity(myId, forcePrivate = false)))
                             if (myId != null && msg.senderId != myId) {
                                 runCatching {
                                     api.markReceipts(
@@ -664,6 +836,11 @@ class ChatRepositoryImpl(
     override fun observeConversation(conversationId: String): Flow<Conversation?> =
         conversationDao.observeConversation(conversationId).map { it?.toDomain() }
 
+    override fun observeLastMessageStatuses(): Flow<Map<String, MessageStatus>> =
+        messageDao.observeConversationStatusHints(isPrivate = false).map { rows ->
+            mapConversationStatusHints(rows, tokenStore.currentSessionOrNull()?.userId)
+        }
+
     override suspend fun refreshConversations(): Result<Unit> = runCatching {
         val resp = api.listConversations()
         val entities = resp.conversations.map { it.toEntity(forcePrivate = false) }
@@ -732,7 +909,11 @@ class ChatRepositoryImpl(
 
     override suspend fun setMarkedUnread(conversationId: String, unread: Boolean): Result<Unit> = runCatching {
         api.updateConversationPreferences(conversationId, mapOf("markedUnread" to unread))
-        conversationDao.updateMarkedUnread(conversationId, unread)
+        if (unread) {
+            conversationDao.updateMarkedUnread(conversationId, true)
+        } else {
+            conversationDao.clearUnreadCount(conversationId)
+        }
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
     override suspend fun clearConversation(conversationId: String): Result<Unit> = runCatching {
@@ -772,15 +953,7 @@ class ChatRepositoryImpl(
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
     override suspend fun purgeExpiredLocalData(nowMs: Long) {
-        val cutoff = RetentionPolicy.cutoffMs(nowMs)
-        val affectedConvIds = conversationDao.findConversationsWithExpiredPreview(cutoff)
-        messageDao.purgeExpiredMessages(cutoff)
-        messageDao.purgeExpiredHiddenMessages(cutoff)
-        for (convId in affectedConvIds) {
-            val isPrivate = conversationDao.getById(convId)?.isPrivate ?: false
-            syncConversationPreviewAfterLocalDelete(conversationDao, messageDao, convId, isPrivate)
-        }
-        conversationDao.clearExpiredLastMessageSummaries(cutoff)
+        // Automatic 20-day deletion is removed.
     }
 }
 
@@ -800,9 +973,8 @@ class MessageRepositoryImpl(
     override suspend fun loadLatestMessages(conversationId: String): Result<Boolean> = runCatching {
         val page = api.listMessages(conversationId, limit = 40)
         val myId = tokenStore.getSession()?.userId
-        val activeMessages = page.messages.filter { !RetentionPolicy.isExpired(it.createdAtMs) }
-        if (activeMessages.isNotEmpty()) {
-            messageDao.upsertAll(activeMessages.map { it.toEntity(myId) })
+        if (page.messages.isNotEmpty()) {
+            messageDao.upsertAll(page.messages.map { preserveLocalUri(messageDao, it.toEntity(myId)) })
         }
         page.hasMore
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
@@ -814,9 +986,8 @@ class MessageRepositoryImpl(
     ): Result<Boolean> = runCatching {
         val page = api.listMessages(conversationId, beforeTs = beforeTs, beforeId = beforeId, limit = 40)
         val myId = tokenStore.getSession()?.userId
-        val activeMessages = page.messages.filter { !RetentionPolicy.isExpired(it.createdAtMs) }
-        if (activeMessages.isNotEmpty()) {
-            messageDao.upsertAll(activeMessages.map { it.toEntity(myId) })
+        if (page.messages.isNotEmpty()) {
+            messageDao.upsertAll(page.messages.map { preserveLocalUri(messageDao, it.toEntity(myId)) })
         }
         page.hasMore
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
@@ -875,8 +1046,10 @@ class MessageRepositoryImpl(
             messageDao.upsert(canonical)
             canonical.toDomain()
         }.recoverCatching { err ->
-            messageDao.upsert(pendingEntity.copy(localStatus = "FAILED"))
-            throw AppException(errorMapper.map(err))
+            val mapped = errorMapper.map(err)
+            val nextStatus = if (mapped is AppError.NetworkUnavailable) "SENDING" else "FAILED"
+            messageDao.upsert(pendingEntity.copy(localStatus = nextStatus))
+            throw AppException(mapped)
         }
     }
 
@@ -935,6 +1108,7 @@ class MessageRepositoryImpl(
             val maxAllowedBytes = when (category) {
                 "image", "profile" -> 10L * 1024L * 1024L
                 "audio" -> 15L * 1024L * 1024L
+                "file" -> MediaUploadHelper.MAX_DIRECT_UPLOAD_BYTES
                 else -> MediaUploadHelper.MAX_UPLOAD_BYTES
             }
             if (prepared.sizeBytes <= 0L) {
@@ -954,20 +1128,14 @@ class MessageRepositoryImpl(
                 )
             )
 
-            val part = MultipartBody.Part.createFormData(
-                "file",
-                prepared.filename,
-                ProgressRequestBody(prepared.file, prepared.mimeType.toMediaTypeOrNull()) { p ->
-                    onProgress(p)
-                }
+            val uploadResp = uploadPreparedMedia(
+                api = api,
+                prepared = prepared,
+                category = category,
+                conversationId = conversationId,
+                durationMs = durationMs,
+                onProgress = onProgress
             )
-            val catBody = category.toRequestBody("text/plain".toMediaTypeOrNull())
-            val convBody = conversationId.toRequestBody("text/plain".toMediaTypeOrNull())
-            val durBody = durationMs?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
-            val widthBody = prepared.width?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
-            val heightBody = prepared.height?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
-
-            val uploadResp = api.uploadMedia(part, catBody, convBody, durBody, widthBody, heightBody)
             val msgResp = api.sendMessage(
                 SendMessageRequestDto(
                     conversationId = conversationId,
@@ -981,16 +1149,27 @@ class MessageRepositoryImpl(
             if (tempId != msgResp.message.id) {
                 messageDao.deleteById(tempId)
             }
-            val canonical = msgResp.message.toEntity(myId)
+            val offlineSavedFile = persistUploadedMediaLocally(
+                context = context,
+                mediaId = uploadResp.media.id,
+                messageType = messageType,
+                sourceFile = prepared.file,
+                filename = prepared.filename
+            )
+            val canonical = msgResp.message.toEntity(myId).copy(
+                localUri = offlineSavedFile?.let { Uri.fromFile(it).toString() }
+            )
             messageDao.upsert(canonical)
             succeeded = true
             canonical.toDomain()
         }.recoverCatching { err ->
-            messageDao.upsert(pendingEntity.copy(localStatus = "FAILED", uploadProgress = null))
-            throw AppException(errorMapper.map(err))
+            val mapped = errorMapper.map(err)
+            val nextStatus = if (mapped is AppError.NetworkUnavailable) "SENDING" else "FAILED"
+            messageDao.upsert(pendingEntity.copy(localStatus = nextStatus, uploadProgress = null))
+            throw AppException(mapped)
         }.also {
             if (tempFileToDelete?.parentFile?.name == "temp_media") {
-                tempFileToDelete?.delete()
+                tempFileToDelete.delete()
             }
             if (succeeded && uri.scheme == "file") {
                 val orig = uri.path?.let { File(it) }
@@ -1175,9 +1354,7 @@ class CallRepositoryImpl(
 
     override suspend fun refreshCallHistory(filter: CallHistoryFilter): Result<List<CallHistoryItem>> = runCatching {
         val res = api.getCallHistory(filter = filter.apiValue, limit = 80)
-        val entities = res.calls
-            .filter { !RetentionPolicy.isExpired(it.startedAtMs) }
-            .map { it.toEntity() }
+        val entities = res.calls.map { it.toEntity() }
         if (filter == CallHistoryFilter.ALL) {
             callHistoryDao.replaceAll(entities)
         }
@@ -1207,9 +1384,7 @@ class CallRepositoryImpl(
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
     override suspend fun purgeExpiredLocalCalls(nowMs: Long) {
-        val cutoff = RetentionPolicy.cutoffMs(nowMs)
-        callHistoryDao.purgeExpiredCalls(cutoff)
-        callHistoryDao.purgeExpiredHiddenCalls(cutoff)
+        // Automatic 20-day deletion is removed.
     }
 
     override suspend fun fetchIceServers(): Result<Pair<List<IceServerConfig>, Boolean>> = runCatching {
@@ -1278,39 +1453,246 @@ class OwnerRepositoryImpl(
         query: String,
         page: Int,
         limit: Int
+    ): Result<OwnerActivitySnapshot> = fetchOwnerActivityFiltered(
+        ownerKey = ownerKey,
+        query = query,
+        status = "all",
+        page = page,
+        limit = limit
+    )
+
+    override suspend fun fetchOwnerActivityFiltered(
+        ownerKey: String,
+        query: String,
+        status: String,
+        page: Int,
+        limit: Int
     ): Result<OwnerActivitySnapshot> = runCatching {
+        val cleanStatus = when (status.trim().lowercase()) {
+            "online", "suspended" -> status.trim().lowercase()
+            else -> "all"
+        }
         val resp = api.getOwnerActivity(
+            ownerKey = ownerKey,
+            query = query.trim().takeIf { it.isNotEmpty() },
+            status = cleanStatus,
+            page = page.coerceAtLeast(1),
+            limit = limit.coerceIn(1, 50)
+        )
+        val summary = resp.summary
+        val usersList = resp.users.orEmpty()
+        OwnerActivitySnapshot(
+            summary = OwnerActivitySummary(
+                totalRegisteredUsers = summary?.totalRegisteredUsers ?: 0,
+                currentlyOnlineUsers = summary?.currentlyOnlineUsers ?: 0,
+                activeLast24hUsers = summary?.activeLast24hUsers ?: 0,
+                activeSessionsCount = summary?.activeSessionsCount ?: 0,
+                generatedAtMs = summary?.generatedAtMs ?: System.currentTimeMillis(),
+                suspendedUsersCount = summary?.suspendedUsersCount ?: 0,
+                openReportsCount = summary?.openReportsCount ?: 0
+            ),
+            users = usersList.map { u ->
+                OwnerTrackedUser(
+                    userId = u.userId,
+                    displayName = u.displayName.orEmpty(),
+                    countryIso2 = u.countryIso2.orEmpty(),
+                    maskedPhone = u.maskedPhone.orEmpty(),
+                    isOnline = u.isOnline ?: false,
+                    lastSeenMs = u.lastSeenMs,
+                    createdAtMs = u.createdAtMs ?: 0L,
+                    latestDeviceName = u.latestDeviceName ?: "Android Device",
+                    latestPlatform = u.latestPlatform ?: "android",
+                    latestAppVersion = u.latestAppVersion ?: "1.0.0",
+                    activeSessionCount = u.activeSessionCount ?: 0,
+                    accountStatus = u.accountStatus ?: "active",
+                    userRole = u.userRole ?: "user",
+                    approxCity = u.approxCity,
+                    approxCountry = u.approxCountry,
+                    approxLocationUpdatedAtMs = u.approxLocationUpdatedAtMs,
+                    openReportsCount = u.openReportsCount ?: 0,
+                    banReason = u.banReason,
+                    bannedAtMs = u.bannedAtMs,
+                    isSelf = u.isSelf ?: false
+                )
+            },
+            page = resp.pagination?.page ?: page,
+            totalCount = resp.pagination?.totalCount ?: usersList.size,
+            hasMore = resp.pagination?.hasMore ?: false
+        )
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun fetchOwnerReports(
+        ownerKey: String,
+        status: String,
+        page: Int,
+        limit: Int
+    ): Result<OwnerReportsSnapshot> = runCatching {
+        val resp = api.getOwnerReports(
+            ownerKey = ownerKey,
+            status = status,
+            page = page.coerceAtLeast(1),
+            limit = limit.coerceIn(1, 50)
+        )
+        val reportsList = resp.reports.orEmpty()
+        OwnerReportsSnapshot(
+            openCount = resp.openCount ?: 0,
+            reports = reportsList.map { r ->
+                OwnerReportItem(
+                    reportId = r.reportId,
+                    reporterUserId = r.reporterUserId.orEmpty(),
+                    reporterName = r.reporterName.orEmpty(),
+                    reporterMaskedPhone = r.reporterMaskedPhone.orEmpty(),
+                    targetUserId = r.targetUserId,
+                    targetName = r.targetName.orEmpty(),
+                    targetMaskedPhone = r.targetMaskedPhone.orEmpty(),
+                    targetAccountStatus = r.targetAccountStatus ?: "active",
+                    targetCountryIso2 = r.targetCountryIso2,
+                    targetApproxCity = r.targetApproxCity,
+                    targetApproxCountry = r.targetApproxCountry,
+                    messageId = r.messageId,
+                    reason = r.reason ?: "other",
+                    details = r.details,
+                    status = r.status ?: "open",
+                    createdAtMs = r.createdAtMs ?: 0L,
+                    resolvedAtMs = r.resolvedAtMs,
+                    resolutionNote = r.resolutionNote,
+                    targetIsOwner = r.targetIsOwner ?: false,
+                    targetIsSelf = r.targetIsSelf ?: false
+                )
+            },
+            page = resp.pagination?.page ?: page,
+            totalCount = resp.pagination?.totalCount ?: reportsList.size,
+            hasMore = resp.pagination?.hasMore ?: false
+        )
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun updateOwnerReportStatus(
+        ownerKey: String,
+        reportId: String,
+        status: String,
+        note: String?
+    ): Result<Unit> = runCatching {
+        api.updateOwnerReportStatus(
+            ownerKey = ownerKey,
+            reportId = reportId,
+            body = UpdateReportStatusRequestDto(status = status, note = note?.trim()?.takeIf { it.isNotEmpty() })
+        )
+        Unit
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun warnUser(
+        ownerKey: String,
+        targetUserId: String,
+        message: String,
+        reportId: String?
+    ): Result<Unit> = runCatching {
+        api.warnOwnerUser(
+            ownerKey = ownerKey,
+            userId = targetUserId,
+            body = WarnUserRequestDto(
+                message = message.trim().takeIf { it.isNotEmpty() },
+                reportId = reportId?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        )
+        Unit
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun suspendUser(
+        ownerKey: String,
+        targetUserId: String,
+        reason: String,
+        reportId: String?
+    ): Result<Unit> = runCatching {
+        api.suspendOwnerUser(
+            ownerKey = ownerKey,
+            userId = targetUserId,
+            body = SuspendUserRequestDto(
+                reason = reason.trim().takeIf { it.isNotEmpty() },
+                reportId = reportId?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        )
+        Unit
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun unsuspendUser(
+        ownerKey: String,
+        targetUserId: String
+    ): Result<Unit> = runCatching {
+        api.unsuspendOwnerUser(
+            ownerKey = ownerKey,
+            userId = targetUserId
+        )
+        Unit
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun fetchBannedPhones(
+        ownerKey: String,
+        query: String,
+        page: Int,
+        limit: Int
+    ): Result<OwnerBannedPhonesSnapshot> = runCatching {
+        val resp = api.getOwnerBannedPhones(
             ownerKey = ownerKey,
             query = query.trim().takeIf { it.isNotEmpty() },
             page = page.coerceAtLeast(1),
             limit = limit.coerceIn(1, 50)
         )
-        OwnerActivitySnapshot(
-            summary = OwnerActivitySummary(
-                totalRegisteredUsers = resp.summary.totalRegisteredUsers,
-                currentlyOnlineUsers = resp.summary.currentlyOnlineUsers,
-                activeLast24hUsers = resp.summary.activeLast24hUsers,
-                activeSessionsCount = resp.summary.activeSessionsCount,
-                generatedAtMs = resp.summary.generatedAtMs
-            ),
-            users = resp.users.map { u ->
-                OwnerTrackedUser(
-                    userId = u.userId,
-                    displayName = u.displayName,
-                    countryIso2 = u.countryIso2,
-                    maskedPhone = u.maskedPhone,
-                    isOnline = u.isOnline,
-                    lastSeenMs = u.lastSeenMs,
-                    createdAtMs = u.createdAtMs,
-                    latestDeviceName = u.latestDeviceName,
-                    latestPlatform = u.latestPlatform,
-                    latestAppVersion = u.latestAppVersion,
-                    activeSessionCount = u.activeSessionCount
+        val list = resp.bannedPhones.orEmpty()
+        OwnerBannedPhonesSnapshot(
+            bannedPhones = list.map { b ->
+                OwnerBannedPhoneItem(
+                    banId = b.banId,
+                    userId = b.userId,
+                    displayName = b.displayName?.takeIf { it.isNotBlank() } ?: "Blocked Number",
+                    countryIso2 = b.countryIso2.orEmpty(),
+                    maskedPhone = b.maskedPhone.orEmpty(),
+                    accountStatus = b.accountStatus ?: "suspended",
+                    reason = b.reason,
+                    bannedAtMs = b.bannedAtMs ?: 0L
                 )
             },
             page = resp.pagination?.page ?: page,
-            totalCount = resp.pagination?.totalCount ?: resp.users.size,
+            totalCount = resp.pagination?.totalCount ?: list.size,
             hasMore = resp.pagination?.hasMore ?: false
+        )
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun unbanPhone(
+        ownerKey: String,
+        banId: String?,
+        userId: String?
+    ): Result<Unit> = runCatching {
+        api.unbanOwnerPhone(
+            ownerKey = ownerKey,
+            body = UnbanPhoneRequestDto(
+                banId = banId?.trim()?.takeIf { it.isNotEmpty() },
+                userId = userId?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        )
+        Unit
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun fetchServerStatus(
+        ownerKey: String
+    ): Result<SystemServerStatus> = runCatching {
+        val resp = api.getOwnerServerStatus(ownerKey = ownerKey)
+        SystemServerStatus(
+            isOnline = resp.isOnline,
+            updatedAtMs = resp.updatedAtMs
+        )
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
+    override suspend fun setServerStatus(
+        ownerKey: String,
+        isOnline: Boolean
+    ): Result<SystemServerStatus> = runCatching {
+        val resp = api.setOwnerServerStatus(
+            ownerKey = ownerKey,
+            body = SetServerStatusRequestDto(isOnline = isOnline)
+        )
+        SystemServerStatus(
+            isOnline = resp.isOnline,
+            updatedAtMs = resp.updatedAtMs
         )
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 }
@@ -1422,6 +1804,14 @@ class PrivateChatRepositoryImpl(
             }
         }
 
+    override fun observePrivateLastMessageStatuses(): Flow<Map<String, MessageStatus>> =
+        lockManager.isUnlocked.flatMapLatest { unlocked ->
+            if (!unlocked) flowOf(emptyMap())
+            else messageDao.observeConversationStatusHints(isPrivate = true).map { rows ->
+                mapConversationStatusHints(rows, tokenStore.currentSessionOrNull()?.userId)
+            }
+        }
+
     override suspend fun refreshPrivateConversations(): Result<Unit> = runCatching {
         requireUnlocked()
         lockManager.touchActivity()
@@ -1510,7 +1900,11 @@ class PrivateChatRepositoryImpl(
         requireUnlocked()
         lockManager.touchActivity()
         api.updatePrivateConversationPreferences(conversationId, mapOf("markedUnread" to unread))
-        conversationDao.updateMarkedUnread(conversationId, unread)
+        if (unread) {
+            conversationDao.updateMarkedUnread(conversationId, true)
+        } else {
+            conversationDao.clearUnreadCount(conversationId)
+        }
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
     override suspend fun clearPrivateConversation(conversationId: String): Result<Unit> = runCatching {
@@ -1568,9 +1962,8 @@ class PrivateChatRepositoryImpl(
         lockManager.touchActivity()
         val page = api.listPrivateMessages(conversationId, limit = 40)
         val myId = tokenStore.getSession()?.userId
-        val activeMessages = page.messages.filter { !RetentionPolicy.isExpired(it.createdAtMs) }
-        if (activeMessages.isNotEmpty()) {
-            messageDao.upsertAll(activeMessages.map { it.toEntity(myId, forcePrivate = true) })
+        if (page.messages.isNotEmpty()) {
+            messageDao.upsertAll(page.messages.map { preserveLocalUri(messageDao, it.toEntity(myId, forcePrivate = true)) })
         }
         page.hasMore
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
@@ -1584,9 +1977,8 @@ class PrivateChatRepositoryImpl(
         lockManager.touchActivity()
         val page = api.listPrivateMessages(conversationId, beforeTs = beforeTs, beforeId = beforeId, limit = 40)
         val myId = tokenStore.getSession()?.userId
-        val activeMessages = page.messages.filter { !RetentionPolicy.isExpired(it.createdAtMs) }
-        if (activeMessages.isNotEmpty()) {
-            messageDao.upsertAll(activeMessages.map { it.toEntity(myId, forcePrivate = true) })
+        if (page.messages.isNotEmpty()) {
+            messageDao.upsertAll(page.messages.map { preserveLocalUri(messageDao, it.toEntity(myId, forcePrivate = true)) })
         }
         page.hasMore
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
@@ -1650,8 +2042,10 @@ class PrivateChatRepositoryImpl(
             messageDao.upsert(canonical)
             canonical.toDomain()
         }.recoverCatching { err ->
-            messageDao.upsert(pendingEntity.copy(localStatus = "FAILED"))
-            throw AppException(errorMapper.map(err))
+            val mapped = errorMapper.map(err)
+            val nextStatus = if (mapped is AppError.NetworkUnavailable) "SENDING" else "FAILED"
+            messageDao.upsert(pendingEntity.copy(localStatus = nextStatus))
+            throw AppException(mapped)
         }
     }
 
@@ -1715,6 +2109,7 @@ class PrivateChatRepositoryImpl(
             val maxAllowedBytes = when (category) {
                 "image", "profile" -> 10L * 1024L * 1024L
                 "audio" -> 15L * 1024L * 1024L
+                "file" -> MediaUploadHelper.MAX_DIRECT_UPLOAD_BYTES
                 else -> MediaUploadHelper.MAX_UPLOAD_BYTES
             }
             if (prepared.sizeBytes <= 0L) {
@@ -1734,20 +2129,14 @@ class PrivateChatRepositoryImpl(
                 )
             )
 
-            val part = MultipartBody.Part.createFormData(
-                "file",
-                prepared.filename,
-                ProgressRequestBody(prepared.file, prepared.mimeType.toMediaTypeOrNull()) { p ->
-                    onProgress(p)
-                }
+            val uploadResp = uploadPreparedMedia(
+                api = api,
+                prepared = prepared,
+                category = category,
+                conversationId = conversationId,
+                durationMs = durationMs,
+                onProgress = onProgress
             )
-            val catBody = category.toRequestBody("text/plain".toMediaTypeOrNull())
-            val convBody = conversationId.toRequestBody("text/plain".toMediaTypeOrNull())
-            val durBody = durationMs?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
-            val widthBody = prepared.width?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
-            val heightBody = prepared.height?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
-
-            val uploadResp = api.uploadMedia(part, catBody, convBody, durBody, widthBody, heightBody)
             val msgResp = api.sendPrivateMessage(
                 SendMessageRequestDto(
                     conversationId = conversationId,
@@ -1761,16 +2150,27 @@ class PrivateChatRepositoryImpl(
             if (tempId != msgResp.message.id) {
                 messageDao.deleteById(tempId)
             }
-            val canonical = msgResp.message.toEntity(myId, forcePrivate = true)
+            val offlineSavedFile = persistUploadedMediaLocally(
+                context = context,
+                mediaId = uploadResp.media.id,
+                messageType = messageType,
+                sourceFile = prepared.file,
+                filename = prepared.filename
+            )
+            val canonical = msgResp.message.toEntity(myId, forcePrivate = true).copy(
+                localUri = offlineSavedFile?.let { Uri.fromFile(it).toString() }
+            )
             messageDao.upsert(canonical)
             succeeded = true
             canonical.toDomain()
         }.recoverCatching { err ->
-            messageDao.upsert(pendingEntity.copy(localStatus = "FAILED", uploadProgress = null))
-            throw AppException(errorMapper.map(err))
+            val mapped = errorMapper.map(err)
+            val nextStatus = if (mapped is AppError.NetworkUnavailable) "SENDING" else "FAILED"
+            messageDao.upsert(pendingEntity.copy(localStatus = nextStatus, uploadProgress = null))
+            throw AppException(mapped)
         }.also {
             if (tempFileToDelete?.parentFile?.name == "temp_media") {
-                tempFileToDelete?.delete()
+                tempFileToDelete.delete()
             }
             if (succeeded && uri.scheme == "file") {
                 val orig = uri.path?.let { File(it) }
@@ -1882,8 +2282,36 @@ class PrivateChatRepositoryImpl(
     }
 }
 
+private suspend fun preserveLocalUri(messageDao: MessageDao, incoming: MessageEntity): MessageEntity {
+    if (!incoming.localUri.isNullOrBlank()) return incoming
+    val existing = messageDao.getById(incoming.id) ?: messageDao.getByClientId(incoming.clientMessageId)
+    val preserved = existing?.localUri?.takeIf { it.isNotBlank() }
+    return if (preserved != null) incoming.copy(localUri = preserved) else incoming
+}
+
+private fun persistUploadedMediaLocally(
+    context: Context,
+    mediaId: String,
+    messageType: MessageType,
+    sourceFile: File,
+    filename: String
+): File? {
+    if (mediaId.isBlank() || !sourceFile.exists() || sourceFile.length() <= 0L) return null
+    val target = when (messageType) {
+        MessageType.IMAGE -> {
+            val ext = filename.substringAfterLast('.', "jpg").lowercase()
+            com.mychattingpro.core.common.OfflineMediaCache.sentImageFile(context, mediaId, ext)
+        }
+        MessageType.VIDEO -> com.mychattingpro.core.common.OfflineMediaCache.videoFile(context, mediaId)
+        MessageType.VOICE, MessageType.AUDIO -> com.mychattingpro.core.common.OfflineMediaCache.voiceFile(context, mediaId)
+        else -> return null
+    }
+    return com.mychattingpro.core.common.OfflineMediaCache.saveCopyAtomically(sourceFile, target)
+}
+
 private fun cleanupCachedMediaFiles(context: Context, mediaId: String?) {
     if (mediaId.isNullOrBlank()) return
+    com.mychattingpro.core.common.OfflineMediaCache.deleteForMediaId(context, mediaId)
     runCatching { File(context.cacheDir, "video_cache/$mediaId.mp4").delete() }
     runCatching { File(context.cacheDir, "voice_cache/$mediaId.audio").delete() }
 }
@@ -1930,7 +2358,6 @@ private suspend fun syncConversationPreviewAfterLocalDelete(
 }
 
 private fun ConversationDto.toEntity(forcePrivate: Boolean = isPrivate): ConversationEntity {
-    val previewExpired = lastMessageAtMs != null && RetentionPolicy.isExpired(lastMessageAtMs)
     return ConversationEntity(
         id = id,
         type = type,
@@ -1942,11 +2369,11 @@ private fun ConversationDto.toEntity(forcePrivate: Boolean = isPrivate): Convers
         peerLastSeenMs = peerLastSeenMs,
         isBlockedByMe = isBlockedByMe,
         hasBlockedMe = hasBlockedMe,
-        lastMessageId = if (previewExpired) null else lastMessageId,
-        lastMessagePreview = if (previewExpired) null else lastMessagePreview,
-        lastMessageType = if (previewExpired) null else lastMessageType,
-        lastMessageSenderId = if (previewExpired) null else lastMessageSenderId,
-        lastMessageAtMs = if (previewExpired) null else lastMessageAtMs,
+        lastMessageId = lastMessageId,
+        lastMessagePreview = lastMessagePreview,
+        lastMessageType = lastMessageType,
+        lastMessageSenderId = lastMessageSenderId,
+        lastMessageAtMs = lastMessageAtMs,
         unreadCount = unreadCount,
         updatedAtMs = updatedAtMs,
         isPrivate = forcePrivate || isPrivate,
@@ -1990,6 +2417,21 @@ private fun ConversationEntity.toDomain() = Conversation(
     markedUnread = markedUnread,
     clearedAtMs = clearedAtMs
 )
+
+private fun mapConversationStatusHints(
+    rows: List<ConversationLastMessageStatus>,
+    myUserId: String?
+): Map<String, MessageStatus> {
+    if (rows.isEmpty()) return emptyMap()
+    val result = LinkedHashMap<String, MessageStatus>(rows.size)
+    for (row in rows) {
+        if (myUserId != null && row.senderId != myUserId) continue
+        if (!result.containsKey(row.conversationId)) {
+            result[row.conversationId] = MessageStatus.fromApi(row.localStatus)
+        }
+    }
+    return result
+}
 
 private fun MessageDto.toEntity(myUserId: String?, forcePrivate: Boolean = isPrivate): MessageEntity {
     val status = when {
@@ -2097,3 +2539,101 @@ private fun SecurityAlertEntity.toDomain() = SecurityAlertItem(
     isSessionActive = isSessionActive,
     isRead = isRead
 )
+
+private val directB2OkHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.MINUTES)
+        .retryOnConnectionFailure(true)
+        .build()
+}
+
+/**
+ * Streams large files/APKs straight to Backblaze B2 when configured on the server
+ * (up to 500 MB, zero Worker RAM pressure), falling back cleanly to multipart `/v1/media/upload`
+ * (50 MB) if B2 direct upload is unavailable or the Worker has not been redeployed yet.
+ */
+private suspend fun uploadPreparedMedia(
+    api: CloudflareApiService,
+    prepared: com.mychattingpro.features.media.PreparedMediaFile,
+    category: String,
+    conversationId: String,
+    durationMs: Long?,
+    onProgress: (Float) -> Unit
+): com.mychattingpro.core.network.MediaUploadResponseDto {
+    if (category == "file") {
+        val initResp = try {
+            api.initDirectMediaUpload(
+                DirectUploadInitRequestDto(
+                    category = category,
+                    conversationId = conversationId,
+                    filename = prepared.filename,
+                    mimeType = prepared.mimeType,
+                    sizeBytes = prepared.sizeBytes,
+                    durationMs = durationMs,
+                    width = prepared.width,
+                    height = prepared.height
+                )
+            )
+        } catch (err: HttpException) {
+            if (err.code() == 404 || err.code() == 405 || err.code() == 501) null else throw err
+        }
+
+        if (initResp != null &&
+            initResp.supported &&
+            !initResp.mediaId.isNullOrBlank() &&
+            !initResp.uploadUrl.isNullOrBlank() &&
+            !initResp.authorizationToken.isNullOrBlank() &&
+            !initResp.encodedFileName.isNullOrBlank()
+        ) {
+            val sha1Hex = MediaUploadHelper.computeSha1Hex(prepared.file)
+            val contentType = initResp.mimeType?.takeIf { it.isNotBlank() } ?: prepared.mimeType
+            val requestBody = ProgressRequestBody(prepared.file, contentType.toMediaTypeOrNull()) { p ->
+                onProgress(p)
+            }
+            val request = Request.Builder()
+                .url(initResp.uploadUrl)
+                .header("Authorization", initResp.authorizationToken)
+                .header("X-Bz-File-Name", initResp.encodedFileName)
+                .header("Content-Type", contentType)
+                .header("Content-Length", prepared.sizeBytes.toString())
+                .header("X-Bz-Content-Sha1", sha1Hex)
+                .post(requestBody)
+                .build()
+
+            withContext(Dispatchers.IO) {
+                directB2OkHttpClient.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw AppException(AppError.StorageFailure)
+                    }
+                }
+            }
+            return api.completeDirectMediaUpload(DirectUploadCompleteRequestDto(mediaId = initResp.mediaId))
+        }
+    }
+
+    val multipartLimit = when (category) {
+        "image", "profile" -> 10L * 1024L * 1024L
+        "audio" -> 15L * 1024L * 1024L
+        else -> MediaUploadHelper.MAX_UPLOAD_BYTES
+    }
+    if (prepared.sizeBytes > multipartLimit) {
+        throw AppException(AppError.MediaTooLarge((multipartLimit / (1024L * 1024L)).toInt()))
+    }
+
+    val part = MultipartBody.Part.createFormData(
+        "file",
+        prepared.filename,
+        ProgressRequestBody(prepared.file, prepared.mimeType.toMediaTypeOrNull()) { p ->
+            onProgress(p)
+        }
+    )
+    val catBody = category.toRequestBody("text/plain".toMediaTypeOrNull())
+    val convBody = conversationId.toRequestBody("text/plain".toMediaTypeOrNull())
+    val durBody = durationMs?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+    val widthBody = prepared.width?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+    val heightBody = prepared.height?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+    return api.uploadMedia(part, catBody, convBody, durBody, widthBody, heightBody)
+}
+

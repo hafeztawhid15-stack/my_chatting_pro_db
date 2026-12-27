@@ -1,6 +1,7 @@
 package com.mychattingpro.features.chats
 
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
@@ -11,6 +12,7 @@ import com.mychattingpro.core.common.SearchRateLimiter
 import com.mychattingpro.core.common.SearchThrottleResult
 import com.mychattingpro.core.datastore.AppPreferencesDataStore
 import com.mychattingpro.core.localization.AppLanguage
+import com.mychattingpro.core.localization.LocaleManager
 import com.mychattingpro.core.network.NetworkMonitor
 import com.mychattingpro.core.network.RealtimeSocketManager
 import com.mychattingpro.core.network.SocketConnectionState
@@ -18,11 +20,13 @@ import com.mychattingpro.core.security.EncryptedTokenStore
 import com.mychattingpro.core.security.StoredSession
 import com.mychattingpro.data.repository.AppException
 import com.mychattingpro.domain.models.Conversation
+import com.mychattingpro.domain.models.MessageStatus
 import com.mychattingpro.domain.models.PublicUser
 import com.mychattingpro.domain.repository.AuthRepository
 import com.mychattingpro.domain.repository.ChatRepository
 import com.mychattingpro.domain.repository.SafetyRepository
 import com.mychattingpro.features.common.PeerProfileModalState
+import com.mychattingpro.features.notifications.AppNotificationManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,11 +59,16 @@ class ChatsViewModel(
     private val socketManager: RealtimeSocketManager,
     private val searchRateLimiter: SearchRateLimiter = SearchRateLimiter(),
     private val safetyRepository: SafetyRepository? = null,
-    private val authRepository: AuthRepository? = null
+    private val authRepository: AuthRepository? = null,
+    private val notificationManager: AppNotificationManager? = null,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     val conversations: StateFlow<List<Conversation>> = chatRepository.observeConversations()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val lastMessageStatuses: StateFlow<Map<String, MessageStatus>> = chatRepository.observeLastMessageStatuses()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val unreadSecurityAlertsCount: StateFlow<Int> =
         (authRepository?.observeUnreadSecurityAlertsCount() ?: flowOf(0))
@@ -70,11 +79,25 @@ class ChatsViewModel(
 
     val language: StateFlow<AppLanguage> = prefsStore.preferencesFlow
         .map { it.language }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppLanguage.ENGLISH)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), prefsStore.latestLanguage)
 
     val recentCountryIsos: StateFlow<List<String>> = prefsStore.preferencesFlow
         .map { it.recentCountryIsoCodes }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("BD", "US", "GB"))
+
+    val bgAlertBannerDismissed: StateFlow<Boolean?> = prefsStore.preferencesFlow
+        .map<com.mychattingpro.core.datastore.AppPreferences, Boolean?> { it.bgAlertBannerDismissed }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val notificationsEnabled: StateFlow<Boolean> = prefsStore.preferencesFlow
+        .map { it.notificationsEnabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    fun dismissBgAlertBanner() {
+        viewModelScope.launch {
+            prefsStore.setBgAlertBannerDismissed(true)
+        }
+    }
 
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
     val socketState: StateFlow<SocketConnectionState> = socketManager.connectionState
@@ -138,19 +161,30 @@ class ChatsViewModel(
                 }
                 .onFailure { err ->
                     val appErr = (err as? AppException)?.appError ?: AppError.ServerError()
+                    val localizedCtx = lCtx(context) ?: context
                     _peerProfileModal.value = PeerProfileModalState(
                         isLoading = false,
-                        errorMessage = appErr.toLocalizedMessage(context)
+                        errorMessage = appErr.toLocalizedMessage(localizedCtx)
                     )
                 }
         }
     }
 
+    private suspend fun lCtx(fallback: Context? = null): Context? =
+        (appContext ?: fallback)?.let { LocaleManager.localizedContext(it, prefsStore) }
+
+    private suspend fun str(@StringRes resId: Int, fallback: String): String =
+        lCtx()?.getString(resId) ?: fallback
+
     fun setMutedUntil(conversation: Conversation, mutedUntilMs: Long?) {
         viewModelScope.launch {
             chatRepository.setMutedUntil(conversation.id, mutedUntilMs)
                 .onSuccess {
-                    _actionNotice.value = if (mutedUntilMs != null) "Notifications muted" else "Notifications unmuted"
+                    _actionNotice.value = if (mutedUntilMs != null) {
+                        str(R.string.chat_notice_muted, "Notifications muted")
+                    } else {
+                        str(R.string.chat_notice_unmuted, "Notifications unmuted")
+                    }
                 }
                 .onFailure { err ->
                     _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
@@ -162,7 +196,10 @@ class ChatsViewModel(
         viewModelScope.launch {
             chatRepository.setCustomSound(conversation.id, soundUri, soundLabel)
                 .onSuccess {
-                    _actionNotice.value = soundLabel ?: "Default notification sound restored"
+                    _actionNotice.value = soundLabel ?: str(
+                        R.string.chat_notice_sound_reset,
+                        "Default notification sound restored"
+                    )
                 }
                 .onFailure { err ->
                     _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
@@ -171,8 +208,16 @@ class ChatsViewModel(
     }
 
     fun togglePin(conversation: Conversation) {
+        val nextPinned = !conversation.isPinned
         viewModelScope.launch {
-            chatRepository.setPinned(conversation.id, !conversation.isPinned)
+            chatRepository.setPinned(conversation.id, nextPinned)
+                .onSuccess {
+                    _actionNotice.value = if (nextPinned) {
+                        str(R.string.chat_notice_pinned, "Chat pinned")
+                    } else {
+                        str(R.string.chat_notice_unpinned, "Chat unpinned")
+                    }
+                }
                 .onFailure { err ->
                     _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
                 }
@@ -181,8 +226,16 @@ class ChatsViewModel(
 
     fun toggleMarkUnread(conversation: Conversation) {
         val currentlyUnread = conversation.unreadCount > 0 || conversation.markedUnread
+        val nextUnread = !currentlyUnread
         viewModelScope.launch {
-            chatRepository.setMarkedUnread(conversation.id, !currentlyUnread)
+            chatRepository.setMarkedUnread(conversation.id, nextUnread)
+                .onSuccess {
+                    _actionNotice.value = if (nextUnread) {
+                        str(R.string.chat_notice_marked_unread, "Marked as unread")
+                    } else {
+                        str(R.string.chat_notice_marked_read, "Marked as read")
+                    }
+                }
                 .onFailure { err ->
                     _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
                 }
@@ -190,10 +243,15 @@ class ChatsViewModel(
     }
 
     fun toggleArchive(conversation: Conversation) {
+        val nextArchived = !conversation.isArchived
         viewModelScope.launch {
-            chatRepository.setArchived(conversation.id, !conversation.isArchived)
+            chatRepository.setArchived(conversation.id, nextArchived)
                 .onSuccess {
-                    _actionNotice.value = if (!conversation.isArchived) "Chat archived" else "Chat restored"
+                    _actionNotice.value = if (nextArchived) {
+                        str(R.string.chat_notice_archived, "Chat archived")
+                    } else {
+                        str(R.string.chat_notice_unarchived, "Chat restored")
+                    }
                 }
                 .onFailure { err ->
                     _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
@@ -204,7 +262,9 @@ class ChatsViewModel(
     fun clearChat(conversation: Conversation) {
         viewModelScope.launch {
             chatRepository.clearConversation(conversation.id)
-                .onSuccess { _actionNotice.value = "Chat cleared" }
+                .onSuccess {
+                    _actionNotice.value = str(R.string.chat_notice_cleared, "Chat cleared")
+                }
                 .onFailure { err ->
                     _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
                 }
@@ -214,7 +274,9 @@ class ChatsViewModel(
     fun deleteChat(conversation: Conversation) {
         viewModelScope.launch {
             chatRepository.deleteConversation(conversation.id)
-                .onSuccess { _actionNotice.value = "Chat deleted" }
+                .onSuccess {
+                    _actionNotice.value = str(R.string.chat_notice_deleted, "Chat deleted")
+                }
                 .onFailure { err ->
                     _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
                 }
@@ -225,7 +287,8 @@ class ChatsViewModel(
         viewModelScope.launch {
             chatRepository.moveToPrivateChat(conversation.id)
                 .onSuccess {
-                    _actionNotice.value = context.getString(R.string.chat_moved_to_private_notice)
+                    val localizedCtx = lCtx(context) ?: context
+                    _actionNotice.value = localizedCtx.getString(R.string.chat_moved_to_private_notice)
                 }
                 .onFailure { err ->
                     _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
@@ -235,15 +298,20 @@ class ChatsViewModel(
 
     fun toggleBlockPeer(conversation: Conversation) {
         val safety = safetyRepository ?: return
+        val wasBlocked = conversation.isBlockedByMe
         viewModelScope.launch {
-            val res = if (conversation.isBlockedByMe) {
+            val res = if (wasBlocked) {
                 safety.unblockUser(conversation.peerUserId)
             } else {
                 safety.blockUser(conversation.peerUserId)
             }
             res.onSuccess {
                 chatRepository.refreshConversations()
-                _actionNotice.value = if (conversation.isBlockedByMe) "User unblocked" else "User blocked"
+                _actionNotice.value = if (wasBlocked) {
+                    str(R.string.chat_notice_unblocked, "User unblocked")
+                } else {
+                    str(R.string.chat_notice_blocked, "User blocked")
+                }
             }.onFailure { err ->
                 _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
             }
@@ -254,7 +322,21 @@ class ChatsViewModel(
         val safety = safetyRepository ?: return
         viewModelScope.launch {
             safety.report(conversation.peerUserId, null, reason, details)
-                .onSuccess { _actionNotice.value = "Report submitted." }
+                .onSuccess {
+                    val prefs = runCatching { prefsStore.current() }
+                        .getOrDefault(com.mychattingpro.core.datastore.AppPreferences())
+                    notificationManager?.showReportSubmittedNotification(
+                        peerName = conversation.peerDisplayName,
+                        reason = reason,
+                        details = details,
+                        prefs = prefs,
+                        eventId = "report_${conversation.peerUserId}_${System.currentTimeMillis()}"
+                    )
+                    _actionNotice.value = str(
+                        R.string.chat_notice_report_submitted,
+                        "Report submitted successfully"
+                    )
+                }
                 .onFailure { err ->
                     _actionError.value = (err as? AppException)?.appError ?: AppError.ServerError()
                 }

@@ -42,6 +42,15 @@ interface CloudflareApiService {
     @POST("v1/auth/pin/reset")
     suspend fun resetLoginPinWithRecoveryCode(@Body body: ResetLoginPinRequestDto): AuthResponseDto
 
+    @POST("v1/auth/pin/reset/request-otp")
+    suspend fun requestPinResetOtp(@Body body: RequestPinResetOtpDto): RequestPinResetOtpResponseDto
+
+    @POST("v1/auth/pin/reset/verify-otp")
+    suspend fun verifyPinResetOtp(@Body body: VerifyPinResetOtpDto): VerifyPinResetOtpResponseDto
+
+    @POST("v1/auth/pin/reset/confirm")
+    suspend fun confirmPinResetWithOtp(@Body body: ConfirmPinResetOtpDto): AuthResponseDto
+
     @GET("v1/profiles/me")
     suspend fun getMyProfile(): ProfileDto
 
@@ -112,6 +121,12 @@ interface CloudflareApiService {
         @Part("height") height: RequestBody? = null
     ): MediaUploadResponseDto
 
+    @POST("v1/media/direct-upload/init")
+    suspend fun initDirectMediaUpload(@Body body: DirectUploadInitRequestDto): DirectUploadInitResponseDto
+
+    @POST("v1/media/direct-upload/complete")
+    suspend fun completeDirectMediaUpload(@Body body: DirectUploadCompleteRequestDto): MediaUploadResponseDto
+
     @GET("v1/media/{mediaId}/signed-url")
     suspend fun getSignedMediaUrl(@Path("mediaId") mediaId: String): SignedMediaUrlResponseDto
 
@@ -172,6 +187,9 @@ interface CloudflareApiService {
     @DELETE("v1/privacy/block/{targetUserId}")
     suspend fun unblockUser(@Path("targetUserId") targetUserId: String)
 
+    @POST("v1/privacy/wipe-all-data")
+    suspend fun wipeAllUserMediaAndChats(): WipeAllDataResponseDto
+
     @POST("v1/reports")
     suspend fun submitReport(@Body body: ReportRequestDto)
 
@@ -188,9 +206,74 @@ interface CloudflareApiService {
     suspend fun getOwnerActivity(
         @Header("X-Owner-Key") ownerKey: String,
         @Query("q") query: String? = null,
+        @Query("status") status: String = "all",
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 20
     ): OwnerActivityResponseDto
+
+    @GET("v1/owner/reports")
+    suspend fun getOwnerReports(
+        @Header("X-Owner-Key") ownerKey: String,
+        @Query("status") status: String = "open",
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 25
+    ): OwnerReportsResponseDto
+
+    @POST("v1/owner/reports/{reportId}/status")
+    suspend fun updateOwnerReportStatus(
+        @Header("X-Owner-Key") ownerKey: String,
+        @Path("reportId") reportId: String,
+        @Body body: UpdateReportStatusRequestDto
+    ): OwnerActionResponseDto
+
+    @POST("v1/owner/users/{userId}/warn")
+    suspend fun warnOwnerUser(
+        @Header("X-Owner-Key") ownerKey: String,
+        @Path("userId") userId: String,
+        @Body body: WarnUserRequestDto
+    ): OwnerActionResponseDto
+
+    @POST("v1/owner/users/{userId}/suspend")
+    suspend fun suspendOwnerUser(
+        @Header("X-Owner-Key") ownerKey: String,
+        @Path("userId") userId: String,
+        @Body body: SuspendUserRequestDto
+    ): OwnerActionResponseDto
+
+    @POST("v1/owner/users/{userId}/unsuspend")
+    suspend fun unsuspendOwnerUser(
+        @Header("X-Owner-Key") ownerKey: String,
+        @Path("userId") userId: String
+    ): OwnerActionResponseDto
+
+    @GET("v1/owner/banned-phones")
+    suspend fun getOwnerBannedPhones(
+        @Header("X-Owner-Key") ownerKey: String,
+        @Query("q") query: String? = null,
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 25
+    ): OwnerBannedPhonesResponseDto
+
+    @POST("v1/owner/banned-phones/unban")
+    suspend fun unbanOwnerPhone(
+        @Header("X-Owner-Key") ownerKey: String,
+        @Body body: UnbanPhoneRequestDto
+    ): OwnerActionResponseDto
+
+    @GET("v1/system/status")
+    suspend fun getSystemStatus(): SystemStatusResponseDto
+
+    @GET("v1/owner/server-status")
+    suspend fun getOwnerServerStatus(
+        @Header("X-Owner-Key") ownerKey: String
+    ): SystemStatusResponseDto
+
+    @POST("v1/owner/server-status")
+    suspend fun setOwnerServerStatus(
+        @Header("X-Owner-Key") ownerKey: String,
+        @Body body: SetServerStatusRequestDto
+    ): ServerStatusResultDto
+
 
     @GET("v1/private-chat/pin/status")
     suspend fun getPrivatePinStatus(): PrivatePinStatusResponseDto
@@ -256,4 +339,9 @@ interface CloudflareApiService {
 
     @POST("v1/private-chat/messages/{messageId}/delete-for-me")
     suspend fun deletePrivateMessageForMe(@Path("messageId") messageId: String)
+
+    // --- GTSACM AI ---
+    @POST("v1/ai/chat")
+    suspend fun chatWithGtsacmAi(@Body body: AiChatRequestDto): AiChatResponseDto
 }
+

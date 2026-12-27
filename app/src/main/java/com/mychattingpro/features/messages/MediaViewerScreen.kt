@@ -1,7 +1,12 @@
 package com.mychattingpro.features.messages
 
+import android.Manifest
 import android.net.Uri
+import android.view.LayoutInflater
+import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -63,13 +68,17 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.mychattingpro.core.common.AppError
+import com.mychattingpro.core.common.OfflineMediaCache
+import com.mychattingpro.core.common.findActivity
 import com.mychattingpro.core.network.NetworkModule
 import com.mychattingpro.data.repository.AppException
 import com.mychattingpro.domain.repository.MessageRepository
@@ -81,6 +90,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 
 private enum class ViewerDeleteStep {
     NONE,
@@ -109,9 +119,123 @@ fun MediaViewerScreen(
     var isResolvingVideo by remember(mediaId) { mutableStateOf(isVideo) }
     var errorMessage by remember(mediaId) { mutableStateOf<String?>(null) }
     var retryTrigger by remember(mediaId) { mutableIntStateOf(0) }
-    var isSavingImage by remember { mutableStateOf(false) }
+    var isSavingMedia by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
     var deleteStep by remember { mutableStateOf(ViewerDeleteStep.NONE) }
+
+    fun streamDownloadToFile(url: String, target: File): Boolean {
+        val temp = File(target.parentFile, "${target.name}.dl.tmp")
+        return runCatching {
+            networkModule.okHttpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                if (!response.isSuccessful) return false
+                val body = response.body ?: return false
+                body.byteStream().use { input ->
+                    FileOutputStream(temp).use { output ->
+                        val buffer = ByteArray(32 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            output.write(buffer, 0, read)
+                        }
+                        output.flush()
+                    }
+                }
+            }
+            if (temp.exists() && temp.length() > 0L) {
+                if (target.exists()) target.delete()
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                    temp.delete()
+                }
+                true
+            } else {
+                temp.delete()
+                false
+            }
+        }.getOrElse {
+            temp.delete()
+            false
+        }
+    }
+
+    fun startSaveToGallery() {
+        if (isSavingMedia || isDeleting) return
+        isSavingMedia = true
+        scope.launch {
+            val savedResult = runCatching {
+                val (sourceFile, deleteAfter) = withContext(Dispatchers.IO) {
+                    val tempDir = File(context.cacheDir, "temp_media").apply { mkdirs() }
+                    val targetFile: File
+                    val shouldDelete: Boolean
+                    if (isVideo) {
+                        OfflineMediaCache.findVideoFile(context, mediaId)?.let { existing ->
+                            return@withContext (existing to false)
+                        }
+                        targetFile = OfflineMediaCache.videoFile(context, mediaId)
+                        shouldDelete = false
+                    } else {
+                        OfflineMediaCache.findImageFile(context, mediaId)?.let { existing ->
+                            return@withContext (existing to false)
+                        }
+                        targetFile = File(tempDir, "viewer_img_${UUID.randomUUID()}.tmp")
+                        shouldDelete = true
+                    }
+
+                    val directUrl = networkModule.mediaContentUrl(mediaId)
+                    if (streamDownloadToFile(directUrl, targetFile)) {
+                        return@withContext (targetFile to shouldDelete)
+                    }
+                    val signedUrl = messageRepository.getSignedMediaUrl(mediaId).getOrThrow()
+                    if (streamDownloadToFile(signedUrl, targetFile)) {
+                        return@withContext (targetFile to shouldDelete)
+                    }
+                    targetFile.delete()
+                    error("Failed to download media")
+                }
+
+                try {
+                    val defaultExt = if (isVideo) "mp4" else "jpg"
+                    val resolvedName = filename.ifBlank { "MCP_${System.currentTimeMillis()}.$defaultExt" }
+                    MediaUploadHelper.saveMediaFileToGallery(
+                        context = context,
+                        sourceFile = sourceFile,
+                        isVideo = isVideo,
+                        preferredFilename = resolvedName
+                    )
+                } finally {
+                    if (deleteAfter) {
+                        sourceFile.delete()
+                    }
+                }
+            }
+            isSavingMedia = false
+            savedResult.onSuccess {
+                Toast.makeText(
+                    context,
+                    context.getString(
+                        if (isVideo) R.string.media_video_saved_to_gallery
+                        else R.string.media_saved_to_gallery
+                    ),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }.onFailure {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.media_save_failed),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    val galleryPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startSaveToGallery()
+        } else {
+            Toast.makeText(context, context.getString(R.string.perm_denied), Toast.LENGTH_LONG).show()
+        }
+    }
 
     fun executeDelete(forEveryone: Boolean) {
         val targetMsgId = messageId?.takeIf { it.isNotBlank() } ?: return
@@ -224,39 +348,50 @@ fun MediaViewerScreen(
         isResolvingVideo = true
         errorMessage = null
 
-        val cachedVideoFile = File(File(context.cacheDir, "video_cache").apply { mkdirs() }, "$mediaId.mp4")
-        if (cachedVideoFile.exists() && cachedVideoFile.length() > 0L && retryTrigger == 0) {
+        val cachedVideoFile = withContext(Dispatchers.IO) {
+            OfflineMediaCache.findVideoFile(context, mediaId)
+        }
+        if (cachedVideoFile != null && retryTrigger == 0) {
             videoPlaybackUri = Uri.fromFile(cachedVideoFile)
             isResolvingVideo = false
             return@LaunchedEffect
         }
 
+        val targetCacheFile = OfflineMediaCache.videoFile(context, mediaId)
         val signedRes = messageRepository.getSignedMediaUrl(mediaId)
         val signed = signedRes.getOrNull()
         if (!signed.isNullOrBlank() && retryTrigger == 0) {
             videoPlaybackUri = Uri.parse(signed)
             isResolvingVideo = false
+            // Cache the video in the background so future offline opens play immediately
+            launch(Dispatchers.IO) {
+                if (!targetCacheFile.exists() || targetCacheFile.length() <= 0L) {
+                    val saved = streamDownloadToFile(signed, targetCacheFile) ||
+                        streamDownloadToFile(networkModule.mediaContentUrl(mediaId), targetCacheFile)
+                    if (saved) {
+                        runCatching {
+                            MediaUploadHelper.getOrExtractVideoThumbnailForMessage(
+                                context = context,
+                                mediaId = mediaId,
+                                localUri = Uri.fromFile(targetCacheFile).toString(),
+                                okHttpClient = null,
+                                authenticatedMediaUrl = null
+                            )
+                        }
+                    }
+                }
+            }
             return@LaunchedEffect
         }
 
         // Fallback: stream/download via authenticated OkHttp client (carries JWT & Private unlock token)
         val downloadedUri = withContext(Dispatchers.IO) {
-            runCatching {
-                val url = signed ?: networkModule.mediaContentUrl(mediaId)
-                val temp = File(cachedVideoFile.parentFile, "$mediaId.tmp")
-                networkModule.okHttpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                    resp.body?.byteStream()?.use { input ->
-                        FileOutputStream(temp).use { output -> input.copyTo(output) }
-                    } ?: error("Empty body")
-                }
-                if (cachedVideoFile.exists()) cachedVideoFile.delete()
-                if (!temp.renameTo(cachedVideoFile)) {
-                    temp.copyTo(cachedVideoFile, overwrite = true)
-                    temp.delete()
-                }
-                Uri.fromFile(cachedVideoFile)
-            }.getOrNull()
+            val url = signed ?: networkModule.mediaContentUrl(mediaId)
+            if (streamDownloadToFile(url, targetCacheFile)) {
+                Uri.fromFile(targetCacheFile)
+            } else {
+                null
+            }
         }
 
         isResolvingVideo = false
@@ -319,61 +454,31 @@ fun MediaViewerScreen(
                             }
                         }
                     }
-                    if (!isVideo) {
-                        IconButton(
-                            enabled = !isSavingImage && !isDeleting,
-                            onClick = {
-                                isSavingImage = true
-                                scope.launch {
-                                    val savedResult = runCatching {
-                                        val bytes = withContext(Dispatchers.IO) {
-                                            val directUrl = networkModule.mediaContentUrl(mediaId)
-                                            val request = Request.Builder().url(directUrl).build()
-                                            networkModule.okHttpClient.newCall(request).execute().use { response ->
-                                                if (response.isSuccessful) {
-                                                    return@use response.body?.bytes()
-                                                        ?: error("Empty image body")
-                                                }
-                                                error("HTTP ${response.code}")
-                                            }
-                                        }
-                                        MediaUploadHelper.saveImageToGallery(
-                                            context = context,
-                                            imageBytes = bytes,
-                                            preferredFilename = filename.ifBlank { "MCP_${System.currentTimeMillis()}.jpg" },
-                                            mimeType = if (filename.lowercase().endsWith(".png")) "image/png" else "image/jpeg"
-                                        )
-                                    }
-                                    isSavingImage = false
-                                    savedResult.onSuccess {
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.media_saved_to_gallery),
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }.onFailure {
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.media_save_failed),
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
-                                }
-                            },
-                            modifier = Modifier.testTag("media_viewer_save_button")
-                        ) {
-                            if (isSavingImage) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                    IconButton(
+                        enabled = !isSavingMedia && !isDeleting,
+                        onClick = {
+                            if (MediaUploadHelper.hasGalleryWritePermission(context)) {
+                                startSaveToGallery()
                             } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = stringResource(R.string.action_save_image)
-                                )
+                                galleryPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                             }
+                        },
+                        modifier = Modifier.testTag("media_viewer_save_button")
+                    ) {
+                        if (isSavingMedia) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = stringResource(
+                                    if (isVideo) R.string.action_save_video
+                                    else R.string.action_save_image
+                                )
+                            )
                         }
                     }
                 }
@@ -414,6 +519,7 @@ fun MediaViewerScreen(
                 }
             } else {
                 ZoomablePrivateImage(
+                    mediaId = mediaId,
                     mediaUrl = networkModule.mediaContentUrl(mediaId),
                     networkModule = networkModule,
                     contentDescription = filename
@@ -459,6 +565,7 @@ private fun MediaErrorRetryView(
 
 @Composable
 private fun ZoomablePrivateImage(
+    mediaId: String,
     mediaUrl: String,
     networkModule: NetworkModule,
     contentDescription: String
@@ -467,11 +574,27 @@ private fun ZoomablePrivateImage(
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var retryCount by remember(mediaUrl) { mutableIntStateOf(0) }
+    val localImageFile = remember(mediaId) {
+        OfflineMediaCache.findImageFile(context, mediaId)
+    }
+    val stableKey = "media_$mediaId"
 
     SubcomposeAsyncImage(
         model = ImageRequest.Builder(context)
-            .data(mediaUrl)
-            .setParameter("retry", retryCount, memoryCacheKey = null)
+            .data(localImageFile ?: mediaUrl)
+            .apply {
+                if (localImageFile == null) {
+                    diskCacheKey(stableKey)
+                    memoryCacheKey(stableKey)
+                }
+                if (retryCount > 0) {
+                    setParameter("retry", retryCount, memoryCacheKey = null)
+                    diskCachePolicy(coil.request.CachePolicy.WRITE_ONLY)
+                } else {
+                    diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                }
+            }
+            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
             .crossfade(true)
             .build(),
         imageLoader = networkModule.imageLoader,
@@ -537,13 +660,33 @@ private fun ExoVideoPlayer(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val activity = remember(context) { context.findActivity() }
     var isBuffering by remember(uri) { mutableStateOf(true) }
+    var isActivelyPlaying by remember(uri) { mutableStateOf(true) }
 
     val player = remember(uri) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(uri))
-            prepare()
-            playWhenReady = true
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+            .apply {
+                setMediaItem(MediaItem.fromUri(uri))
+                prepare()
+                playWhenReady = true
+            }
+    }
+
+    DisposableEffect(isActivelyPlaying, activity) {
+        val window = activity?.window
+        if (isActivelyPlaying) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -551,10 +694,22 @@ private fun ExoVideoPlayer(
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
+                isActivelyPlaying = player.isPlaying ||
+                    (playbackState == Player.STATE_BUFFERING && player.playWhenReady)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                isActivelyPlaying = isPlaying ||
+                    (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady)
+            }
+
+            override fun onRenderedFirstFrame() {
+                isBuffering = false
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
+                isActivelyPlaying = false
                 onFallbackRequired()
             }
         }
@@ -563,6 +718,7 @@ private fun ExoVideoPlayer(
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 player.pause()
+                isActivelyPlaying = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
@@ -577,14 +733,14 @@ private fun ExoVideoPlayer(
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.view_exo_player_texture, null, false) as PlayerView).apply {
                     this.player = player
-                    useController = true
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    this.keepScreenOn = isActivelyPlaying
                 }
             },
             update = { view ->
                 view.player = player
+                view.keepScreenOn = isActivelyPlaying
             },
             modifier = Modifier.fillMaxSize()
         )

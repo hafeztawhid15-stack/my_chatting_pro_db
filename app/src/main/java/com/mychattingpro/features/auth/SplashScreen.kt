@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -36,17 +37,27 @@ import kotlinx.coroutines.delay
 @Composable
 fun SplashScreen(
     tokenStore: EncryptedTokenStore,
+    skipDelay: Boolean = false,
     onAuthenticated: () -> Unit,
     onUnauthenticated: () -> Unit
 ) {
-    val scale = remember { Animatable(0.85f) }
-    val alpha = remember { Animatable(0f) }
+    val scale = remember { Animatable(if (skipDelay) 1f else 0.85f) }
+    val alpha = remember { Animatable(if (skipDelay) 1f else 0f) }
 
-    LaunchedEffect(Unit) {
-        scale.animateTo(1f, animationSpec = tween(450))
-        alpha.animateTo(1f, animationSpec = tween(400))
-        delay(550)
-        val session = tokenStore.getSession()
+    LaunchedEffect(skipDelay) {
+        if (!skipDelay) {
+            scale.animateTo(1f, animationSpec = tween(450))
+            alpha.animateTo(1f, animationSpec = tween(400))
+            delay(550)
+        }
+        var session = tokenStore.getSession()
+        if (session == null && tokenStore.hasStoredSessionBlob()) {
+            repeat(3) {
+                delay(350)
+                session = tokenStore.getSession()
+                if (session != null && session.accessToken.isNotBlank()) return@repeat
+            }
+        }
         if (session != null && session.accessToken.isNotBlank()) {
             onAuthenticated()
         } else {
@@ -61,7 +72,11 @@ fun SplashScreen(
                 Brush.verticalGradient(
                     listOf(
                         MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                        lerp(
+                            MaterialTheme.colorScheme.background,
+                            MaterialTheme.colorScheme.primaryContainer,
+                            0.22f
+                        )
                     )
                 )
             ),

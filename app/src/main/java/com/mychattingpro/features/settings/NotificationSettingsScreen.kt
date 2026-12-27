@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -24,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,10 +35,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,8 +54,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.mychattingpro.features.notifications.AppNotificationManager
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,6 +73,20 @@ fun NotificationSettingsScreen(
 
     var unifiedPushEnabled by remember(prefs.unifiedPushEnabled) { mutableStateOf(prefs.unifiedPushEnabled) }
     var unifiedPushUrl by remember(prefs.unifiedPushEndpointUrl) { mutableStateOf(prefs.unifiedPushEndpointUrl) }
+    var canUseFullScreenCalls by remember { mutableStateOf(AppNotificationManager.canUseFullScreenIntent(context)) }
+    var ignoringBattery by remember { mutableStateOf(AppNotificationManager.isIgnoringBatteryOptimizations(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canUseFullScreenCalls = AppNotificationManager.canUseFullScreenIntent(context)
+                ignoringBattery = AppNotificationManager.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     BackHandler(onBack = onBack)
 
@@ -119,6 +140,114 @@ fun NotificationSettingsScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             item { Spacer(modifier = Modifier.height(4.dp)) }
+
+            item {
+                NotificationSectionCard(title = stringResource(R.string.notif_readiness_title)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val syncActive = prefs.notificationsEnabled && prefs.backgroundSyncEnabled
+                                val unifiedActive = prefs.unifiedPushEnabled &&
+                                    prefs.unifiedPushEndpointUrl.startsWith("https://")
+                                ReadinessStatusRow(
+                                    label = stringResource(
+                                        if (syncActive) R.string.notif_sync_status_active
+                                        else R.string.notif_sync_status_off
+                                    ),
+                                    ok = syncActive
+                                )
+                                if (unifiedActive) {
+                                    ReadinessStatusRow(
+                                        label = stringResource(R.string.notif_unified_push_active),
+                                        ok = true
+                                    )
+                                }
+                                ReadinessStatusRow(
+                                    label = stringResource(
+                                        if (canUseFullScreenCalls) R.string.notif_fullscreen_granted
+                                        else R.string.notif_fullscreen_needed
+                                    ),
+                                    ok = canUseFullScreenCalls
+                                )
+                                ReadinessStatusRow(
+                                    label = stringResource(
+                                        if (ignoringBattery) R.string.notif_battery_granted
+                                        else R.string.notif_battery_restricted
+                                    ),
+                                    ok = ignoringBattery
+                                )
+                            }
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !canUseFullScreenCalls) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (!AppNotificationManager.openFullScreenIntentSettings(context)) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.notif_settings_open_failed),
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("notif_fullscreen_intent_btn")
+                            ) {
+                                Text(stringResource(R.string.notif_fullscreen_intent_btn))
+                            }
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !ignoringBattery) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (!AppNotificationManager.openBatteryOptimizationSettings(context)) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.notif_settings_open_failed),
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("notif_battery_optimization_btn")
+                            ) {
+                                Text(stringResource(R.string.notif_battery_optimization_btn))
+                            }
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (!AppNotificationManager.openAppNotificationSettings(context)) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.notif_settings_open_failed),
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(R.string.notif_open_system_settings))
+                            }
+                        }
+                    }
+                }
+            }
 
             item {
                 NotificationSectionCard(title = stringResource(R.string.notif_section_general)) {
@@ -301,40 +430,6 @@ fun NotificationSettingsScreen(
                         ) {
                             Text(stringResource(R.string.notif_sync_push_btn))
                         }
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            OutlinedButton(
-                                onClick = {
-                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    runCatching { context.startActivity(intent) }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(stringResource(R.string.notif_open_system_settings))
-                            }
-                        }
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            val pm = context.getSystemService(PowerManager::class.java)
-                            val ignoringBattery = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-                            if (!ignoringBattery) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                            data = Uri.parse("package:${context.packageName}")
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        runCatching { context.startActivity(intent) }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(stringResource(R.string.notif_battery_optimization_btn))
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -403,6 +498,26 @@ private fun NotificationToggleRow(
             enabled = enabled,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun ReadinessStatusRow(label: String, ok: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+            contentDescription = null,
+            tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

@@ -5,7 +5,8 @@ import { AppVariables, authMiddleware } from '../../middleware/auth';
 import { ApiError } from '../../middleware/errorHandler';
 import { rateLimitMiddleware } from '../../middleware/rateLimit';
 import { verifyJwt } from '../../security/jwt';
-import { createSupabaseStorage, MediaCategory } from '../../storage/supabaseStorage';
+import { createMediaStorage } from '../../storage/backblazeStorage';
+import { MediaCategory } from '../../storage/supabaseStorage';
 import { MediaService } from './media.service';
 
 export const mediaRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -40,10 +41,21 @@ function resolveEffectiveMimeType(fileType: string | undefined, filename: string
     amr: 'audio/amr',
     '3gp': category === 'audio' ? 'audio/3gpp' : 'video/3gpp',
     pdf: 'application/pdf',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     txt: 'text/plain',
     csv: 'text/csv',
     json: 'application/json',
     zip: 'application/zip',
+    rar: 'application/octet-stream',
+    apk: 'application/vnd.android.package-archive',
+    xapk: 'application/octet-stream',
+    apks: 'application/octet-stream',
+    apkm: 'application/octet-stream',
   };
   return byExt[ext] ?? (cleaned || 'application/octet-stream');
 }
@@ -87,7 +99,7 @@ mediaRoutes.post(
     const filename = file.name || (category === 'audio' ? 'voice.m4a' : category === 'image' || category === 'profile' ? 'photo.jpg' : 'upload.bin');
     const mimeType = resolveEffectiveMimeType(file.type, filename, category);
     const bytes = await file.arrayBuffer();
-    const service = new MediaService(c.env, c.get('db'), createSupabaseStorage(c.env));
+    const service = new MediaService(c.env, c.get('db'), createMediaStorage(c.env));
     const uploaded = await service.uploadMedia({
       userId: auth.userId,
       sessionId: auth.sessionId,
@@ -106,10 +118,71 @@ mediaRoutes.post(
   }
 );
 
+mediaRoutes.post(
+  '/direct-upload/init',
+  authMiddleware,
+  rateLimitMiddleware({ prefix: 'media_upload', maxRequests: 30, windowMs: 60_000, keyScope: 'ip_and_user' }),
+  async (c) => {
+    const auth = c.get('auth');
+    const body = await c.req.json<{
+      category?: string;
+      conversationId?: string | null;
+      filename?: string;
+      mimeType?: string;
+      sizeBytes?: number;
+      durationMs?: number | null;
+      width?: number | null;
+      height?: number | null;
+    }>();
+
+    const validCategories: MediaCategory[] = ['profile', 'image', 'video', 'audio', 'file'];
+    const category = validCategories.includes((body.category ?? 'file') as MediaCategory)
+      ? ((body.category ?? 'file') as MediaCategory)
+      : 'file';
+    const filename = (body.filename ?? 'upload.bin').trim() || 'upload.bin';
+    const mimeType = resolveEffectiveMimeType(body.mimeType, filename, category);
+    const sizeBytes = Number(body.sizeBytes ?? 0);
+
+    const service = new MediaService(c.env, c.get('db'), createMediaStorage(c.env));
+    const result = await service.initDirectUpload({
+      userId: auth.userId,
+      sessionId: auth.sessionId,
+      privateUnlockToken: c.req.header('X-Private-Unlock-Token'),
+      category,
+      conversationId: body.conversationId ?? null,
+      filename,
+      mimeType,
+      sizeBytes,
+      durationMs: body.durationMs ?? null,
+      width: body.width ?? null,
+      height: body.height ?? null,
+    });
+
+    return c.json(result, 200);
+  }
+);
+
+mediaRoutes.post(
+  '/direct-upload/complete',
+  authMiddleware,
+  rateLimitMiddleware({ prefix: 'media_upload', maxRequests: 30, windowMs: 60_000, keyScope: 'ip_and_user' }),
+  async (c) => {
+    const auth = c.get('auth');
+    const body = await c.req.json<{ mediaId?: string }>();
+    const mediaId = (body.mediaId ?? '').trim();
+    if (!mediaId) {
+      throw new ApiError(400, 'missing_media_id', 'mediaId is required.');
+    }
+    const service = new MediaService(c.env, c.get('db'), createMediaStorage(c.env));
+    const media = await service.completeDirectUpload(mediaId, auth.userId);
+    return c.json({ media }, 201);
+  }
+);
+
 mediaRoutes.get('/:mediaId/signed-url', authMiddleware, async (c) => {
   const auth = c.get('auth');
   const mediaId = c.req.param('mediaId') ?? '';
-  const service = new MediaService(c.env, c.get('db'), createSupabaseStorage(c.env));
+  const service = new MediaService(c.env, c.get('db'), createMediaStorage(c.env));
   const result = await service.issueSignedDownloadUrl(mediaId, auth.userId, {
     sessionId: auth.sessionId,
     privateUnlockToken: c.req.header('X-Private-Unlock-Token'),
@@ -122,7 +195,7 @@ mediaRoutes.get('/:mediaId/content', async (c) => {
   const token = c.req.query('token');
   const uidQuery = c.req.query('uid');
   const db = createSupabaseDb(c.env);
-  const service = new MediaService(c.env, db, createSupabaseStorage(c.env));
+  const service = new MediaService(c.env, db, createMediaStorage(c.env));
 
   // Supports either active Bearer token OR short-lived HMAC signed token
   const authHeader = c.req.header('Authorization');

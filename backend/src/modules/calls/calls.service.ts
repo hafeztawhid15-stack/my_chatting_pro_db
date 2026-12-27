@@ -175,11 +175,16 @@ export class CallsService {
 
     await dispatchUserEventAndPush(this.env, this.db, input.calleeId, inviteEnvelope, {
       category: 'call',
+      eventType: 'call.invite',
       title: input.callType === 'video' ? 'Incoming Video Call' : 'Incoming Audio Call',
       body: `${callerProfile?.display_name ?? 'Someone'} is calling you`,
       eventId: inviteEnvelope.eventId,
       conversationId: input.conversationId,
       callId,
+      callerId,
+      callerName: callerProfile?.display_name ?? 'MY CHATTING PRO User',
+      callerAvatarMediaId: callerProfile?.avatar_media_id ?? null,
+      callType: input.callType,
     });
 
     return {
@@ -220,7 +225,17 @@ export class CallsService {
         payload: { callId, status: 'accepted', byUserId: userId },
       };
       await Promise.allSettled(
-        otherParticipants.map((pid) => dispatchUserEventAndPush(this.env, this.db, pid, envelope))
+        otherParticipants.map((pid) =>
+          dispatchUserEventAndPush(this.env, this.db, pid, envelope, {
+            category: 'call',
+            eventType: 'call.state',
+            title: 'Call Accepted',
+            body: 'Call answered',
+            eventId: envelope.eventId,
+            callId,
+            callStatus: 'accepted',
+          })
+        )
       );
       return { callId, status: 'accepted', answeredAtMs: call.answered_at_ms ?? now };
     }
@@ -257,12 +272,23 @@ export class CallsService {
           action === 'missed'
             ? {
                 category: 'call',
+                eventType: 'call.missed',
                 title: 'Missed Call',
                 body: `Missed call from ${callerProfile?.display_name ?? 'a contact'}`,
                 eventId: envelope.eventId,
                 callId,
+                callerName: callerProfile?.display_name ?? 'MY CHATTING PRO User',
+                callStatus: 'missed',
               }
-            : undefined
+            : {
+                category: 'call',
+                eventType: 'call.state',
+                title: 'Call Ended',
+                body: 'Call ended',
+                eventId: envelope.eventId,
+                callId,
+                callStatus: nextStatus,
+              }
         )
       )
     );

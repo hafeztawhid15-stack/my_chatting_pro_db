@@ -1,7 +1,16 @@
 package com.mychattingpro.features.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,32 +20,45 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -45,45 +67,161 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
-import com.mychattingpro.core.common.CountryCatalog
-import com.mychattingpro.core.localization.DateTimeFormatters
-import com.mychattingpro.core.theme.OnlineGreen
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OwnerActivityScreen(
     viewModel: SettingsViewModel,
-    onBack: () -> Unit
+    initialTab: Int = 0,
+    onBack: () -> Unit,
+    onOpenServerRoom: () -> Unit = {},
+    onOpenWorldMap: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val session by viewModel.session.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val myUserId = session?.userId
+
     var ownerKeyInput by remember { mutableStateOf("") }
+    var showOwnerKey by remember { mutableStateOf(false) }
+    var warnTarget by remember { mutableStateOf<WarnTarget?>(null) }
+    var suspendTarget by remember { mutableStateOf<SuspendTarget?>(null) }
+    var unsuspendTarget by remember { mutableStateOf<UnsuspendTarget?>(null) }
+    var unbanPhoneTarget by remember { mutableStateOf<UnbanPhoneTarget?>(null) }
 
-    BackHandler(onBack = onBack)
+    var hasInitialized by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        viewModel.initOwnerMonitor()
+    val handleBack: () -> Unit = {
+        if (uiState.ownerActiveTab != 0) {
+            viewModel.selectOwnerTab(0)
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler(onBack = handleBack)
+
+    LaunchedEffect(initialTab) {
+        if (!hasInitialized) {
+            hasInitialized = true
+            viewModel.initOwnerMonitor(initialTab)
+        }
+    }
+
+    val knownUsersById = remember(uiState.ownerActivity?.users) {
+        uiState.ownerActivity?.users.orEmpty().associateBy { it.userId }
+    }
+    val knownOwnerUserIds = remember(uiState.ownerActivity?.users, myUserId) {
+        buildSet {
+            if (!myUserId.isNullOrBlank()) add(myUserId)
+            uiState.ownerActivity?.users?.forEach { u ->
+                if (u.userRole == "owner" || u.isSelf) add(u.userId)
+            }
+        }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.settings_owner_monitor)) },
+                title = {
+                    if (uiState.ownerActivity != null) {
+                        val glowPulse = rememberInfiniteTransition(label = "earth_btn_glow")
+                        val glowAlpha by glowPulse.animateFloat(
+                            initialValue = 0.45f,
+                            targetValue = 0.92f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "earth_btn_glow_alpha"
+                        )
+                        val previewPainter = if (LocalInspectionMode.current) {
+                            painterResource(R.drawable.img_real_earth_space)
+                        } else {
+                            null
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    onClick = onOpenWorldMap,
+                                    onClickLabel = stringResource(R.string.world_usage_earth_btn_cd)
+                                )
+                                .testTag("owner_world_earth_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(modifier = Modifier.size(42.dp)) {
+                                AsyncImage(
+                                    model = R.drawable.img_real_earth_space,
+                                    contentDescription = stringResource(R.string.world_usage_earth_btn_cd),
+                                    placeholder = previewPainter,
+                                    error = previewPainter,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .align(Alignment.Center)
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = 1.2.dp,
+                                            color = Color(0xFF38BDF8).copy(alpha = glowAlpha),
+                                            shape = CircleShape
+                                        )
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF07192B))
+                                        .border(
+                                            width = 1.1.dp,
+                                            color = Color(0xFF2DD4BF),
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Home,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.settings_owner_monitor),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("owner_back_button")) {
+                    IconButton(onClick = handleBack, modifier = Modifier.testTag("owner_back_button")) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.action_back)
@@ -93,8 +231,27 @@ fun OwnerActivityScreen(
                 actions = {
                     if (uiState.ownerActivity != null) {
                         IconButton(
-                            onClick = { viewModel.refreshOwnerActivity() },
-                            enabled = !uiState.isLoadingOwnerActivity,
+                            onClick = onOpenServerRoom,
+                            modifier = Modifier.testTag("owner_server_room_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Dns,
+                                contentDescription = stringResource(R.string.server_room_open_cd),
+                                tint = if (uiState.serverIsOnline) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                viewModel.refreshOwnerActivity()
+                                if (uiState.ownerActiveTab == 1 || uiState.ownerReportsSnapshot != null) {
+                                    viewModel.refreshOwnerReports()
+                                }
+                            },
+                            enabled = !uiState.isLoadingOwnerActivity && !uiState.isLoadingOwnerReports,
                             modifier = Modifier.testTag("owner_refresh_button")
                         ) {
                             Icon(
@@ -136,14 +293,14 @@ fun OwnerActivityScreen(
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(68.dp)
+                        modifier = Modifier.size(72.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Shield,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(36.dp)
                             )
                         }
                     }
@@ -166,7 +323,31 @@ fun OwnerActivityScreen(
                         label = { Text(stringResource(R.string.owner_key_label)) },
                         placeholder = { Text(stringResource(R.string.owner_key_hint)) },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                        visualTransformation = if (showOwnerKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showOwnerKey = !showOwnerKey },
+                                modifier = Modifier.testTag("owner_key_visibility_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showOwnerKey) {
+                                        Icons.Rounded.VisibilityOff
+                                    } else {
+                                        Icons.Rounded.Visibility
+                                    },
+                                    contentDescription = stringResource(R.string.owner_key_label)
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = { viewModel.unlockAndLoadOwnerActivity(ownerKeyInput) }
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("owner_key_input")
@@ -180,7 +361,7 @@ fun OwnerActivityScreen(
                     }
                     Button(
                         onClick = { viewModel.unlockAndLoadOwnerActivity(ownerKeyInput) },
-                        enabled = !uiState.isLoadingOwnerActivity && ownerKeyInput.isNotBlank(),
+                        enabled = !uiState.isLoadingOwnerActivity,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -200,208 +381,494 @@ fun OwnerActivityScreen(
             } else if (uiState.isLoadingOwnerActivity && snapshot == null) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             } else if (snapshot != null) {
+                val reportsSnapshot = uiState.ownerReportsSnapshot
+                val openReportsCount = reportsSnapshot?.openCount ?: snapshot.summary.openReportsCount
+
                 LazyColumn(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OwnerStatCard(
-                                label = stringResource(R.string.owner_stat_total_users),
-                                value = snapshot.summary.totalRegisteredUsers.toString(),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OwnerStatCard(
-                                label = stringResource(R.string.owner_stat_online_now),
-                                value = snapshot.summary.currentlyOnlineUsers.toString(),
-                                highlight = true,
-                                modifier = Modifier.weight(1f)
-                            )
+                    val notice = uiState.ownerNotice
+                    val error = uiState.ownerError
+                    if (!notice.isNullOrBlank() || error != null) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (error != null) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = error?.toLocalizedMessage(context) ?: notice.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (error != null) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { viewModel.clearOwnerNotice() }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.action_cancel),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
+
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OwnerStatCard(
-                                label = stringResource(R.string.owner_stat_active_24h),
-                                value = snapshot.summary.activeLast24hUsers.toString(),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OwnerStatCard(
-                                label = stringResource(R.string.owner_stat_sessions),
-                                value = snapshot.summary.activeSessionsCount.toString(),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        OwnerDashboardSummaryGrid(
+                            summary = snapshot.summary,
+                            openReportsCount = openReportsCount,
+                            language = language,
+                            onSuspendedClick = { viewModel.openSuspendedMonitor() },
+                            onOpenReportsClick = { viewModel.selectOwnerTab(1) }
+                        )
                     }
+
                     item {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = uiState.ownerSearchQuery,
-                                onValueChange = { viewModel.updateOwnerSearchQuery(it) },
-                                placeholder = { Text(stringResource(R.string.owner_search_hint)) },
-                                singleLine = true,
-                                leadingIcon = {
+                        PrimaryTabRow(selectedTabIndex = uiState.ownerActiveTab) {
+                            Tab(
+                                selected = uiState.ownerActiveTab == 0,
+                                onClick = { viewModel.selectOwnerTab(0) },
+                                text = { Text(stringResource(R.string.owner_tab_users)) },
+                                icon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null
+                                        imageVector = Icons.Outlined.Group,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 },
-                                trailingIcon = {
-                                    Row {
-                                        if (uiState.ownerSearchQuery.isNotEmpty()) {
+                                modifier = Modifier.testTag("owner_tab_users")
+                            )
+                            Tab(
+                                selected = uiState.ownerActiveTab == 1,
+                                onClick = { viewModel.selectOwnerTab(1) },
+                                text = { Text(stringResource(R.string.owner_tab_reports, openReportsCount)) },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Report,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("owner_tab_reports")
+                            )
+                        }
+                    }
+
+                    if (uiState.ownerActiveTab == 0) {
+                        item {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = uiState.ownerSearchQuery,
+                                    onValueChange = { viewModel.updateOwnerSearchQuery(it) },
+                                    placeholder = { Text(stringResource(R.string.owner_search_hint)) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = { viewModel.searchOwnerUsers() }
+                                    ),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (uiState.ownerSearchQuery.isNotEmpty()) {
+                                                IconButton(
+                                                    onClick = {
+                                                        viewModel.updateOwnerSearchQuery("")
+                                                        viewModel.searchOwnerUsers()
+                                                    },
+                                                    modifier = Modifier.testTag("owner_search_clear_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = stringResource(R.string.action_cancel)
+                                                    )
+                                                }
+                                            }
                                             IconButton(
-                                                onClick = {
-                                                    viewModel.updateOwnerSearchQuery("")
-                                                    viewModel.searchOwnerUsers()
-                                                },
-                                                modifier = Modifier.testTag("owner_search_clear_button")
+                                                onClick = { viewModel.searchOwnerUsers() },
+                                                modifier = Modifier.testTag("owner_search_button")
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = stringResource(R.string.action_cancel)
+                                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                                    contentDescription = stringResource(R.string.owner_search_action)
                                                 )
                                             }
                                         }
-                                        IconButton(
-                                            onClick = { viewModel.searchOwnerUsers() },
-                                            modifier = Modifier.testTag("owner_search_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Search,
-                                                contentDescription = stringResource(R.string.owner_search_hint)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("owner_search_input")
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = uiState.ownerUsersFilter == "all",
+                                        onClick = { viewModel.updateOwnerUsersFilter("all") },
+                                        label = { Text(stringResource(R.string.owner_users_filter_all)) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("owner_users_filter_all")
+                                    )
+                                    FilterChip(
+                                        selected = uiState.ownerUsersFilter == "online",
+                                        onClick = { viewModel.updateOwnerUsersFilter("online") },
+                                        label = { Text(stringResource(R.string.owner_users_filter_online)) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("owner_users_filter_online")
+                                    )
+                                    FilterChip(
+                                        selected = uiState.ownerUsersFilter == "suspended",
+                                        onClick = { viewModel.updateOwnerUsersFilter("suspended") },
+                                        label = { Text(stringResource(R.string.owner_users_filter_suspended)) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("owner_users_filter_suspended")
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.owner_recent_users),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.owner_showing_count,
+                                            snapshot.users.size,
+                                            snapshot.totalCount
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        if (snapshot.users.isEmpty()) {
+                            item {
+                                OwnerEmptyStateCard(
+                                    icon = Icons.Outlined.Group,
+                                    message = stringResource(R.string.owner_users_empty)
+                                )
+                            }
+                        } else {
+                            items(snapshot.users, key = { it.userId }) { user ->
+                                val isProtected = user.userRole == "owner" ||
+                                    user.isSelf ||
+                                    (!myUserId.isNullOrBlank() && user.userId == myUserId)
+                                OwnerUserCard(
+                                    user = user,
+                                    myUserId = myUserId,
+                                    language = language,
+                                    isModerating = uiState.isModeratingUserId != null || uiState.isUnbanningKey != null,
+                                    onWarnClick = {
+                                        if (!isProtected) {
+                                            warnTarget = WarnTarget(
+                                                userId = user.userId,
+                                                displayName = user.displayName
+                                            )
+                                        }
+                                    },
+                                    onSuspendClick = {
+                                        if (!isProtected) {
+                                            suspendTarget = SuspendTarget(
+                                                userId = user.userId,
+                                                displayName = user.displayName,
+                                                maskedPhone = user.maskedPhone
+                                            )
+                                        }
+                                    },
+                                    onUnsuspendClick = {
+                                        if (!isProtected) {
+                                            unsuspendTarget = UnsuspendTarget(
+                                                userId = user.userId,
+                                                displayName = user.displayName,
+                                                maskedPhone = user.maskedPhone
                                             )
                                         }
                                     }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("owner_search_input")
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.owner_recent_users),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = stringResource(
-                                        R.string.owner_showing_count,
-                                        snapshot.users.size,
-                                        snapshot.totalCount
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                    }
-                    items(snapshot.users, key = { it.userId }) { user ->
-                        val country = CountryCatalog.findByIso(user.countryIso2)
-                        ElevatedCard(
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("owner_user_card_${user.userId}")
-                        ) {
+
+                        if (snapshot.hasMore) {
+                            item {
+                                OutlinedButton(
+                                    onClick = { viewModel.loadMoreOwnerUsers() },
+                                    enabled = !uiState.isLoadingMoreOwnerUsers,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("owner_load_more_button")
+                                ) {
+                                    if (uiState.isLoadingMoreOwnerUsers) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Text(stringResource(R.string.owner_load_more))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (uiState.ownerUsersFilter == "suspended") {
+                            val bannedSnapshot = uiState.ownerBannedPhonesSnapshot
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.owner_banned_phones_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.owner_banned_phones_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (uiState.isLoadingBannedPhones && (bannedSnapshot == null || bannedSnapshot.bannedPhones.isEmpty())) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(20.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator()
+                                    }
+                                }
+                            } else if (bannedSnapshot == null || bannedSnapshot.bannedPhones.isEmpty()) {
+                                item {
+                                    OwnerEmptyStateCard(
+                                        icon = Icons.Outlined.Block,
+                                        message = stringResource(R.string.owner_banned_phones_empty)
+                                    )
+                                }
+                            } else {
+                                items(bannedSnapshot.bannedPhones, key = { "ban_${it.banId}" }) { item ->
+                                    OwnerBannedPhoneCard(
+                                        item = item,
+                                        language = language,
+                                        isBusy = uiState.isModeratingUserId != null || uiState.isUnbanningKey != null,
+                                        onUnbanClick = {
+                                            unbanPhoneTarget = UnbanPhoneTarget(
+                                                banId = item.banId,
+                                                userId = item.userId,
+                                                label = item.displayName.ifBlank { item.maskedPhone },
+                                                maskedPhone = item.maskedPhone
+                                            )
+                                        }
+                                    )
+                                }
+                                if (bannedSnapshot.hasMore) {
+                                    item {
+                                        OutlinedButton(
+                                            onClick = { viewModel.loadMoreBannedPhones() },
+                                            enabled = !uiState.isLoadingMoreBannedPhones,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("owner_banned_phones_load_more")
+                                        ) {
+                                            if (uiState.isLoadingMoreBannedPhones) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                            } else {
+                                                Text(stringResource(R.string.owner_load_more))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        item {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                FilterChip(
+                                    selected = uiState.ownerReportsFilter == "open",
+                                    onClick = { viewModel.updateOwnerReportsFilter("open") },
+                                    label = { Text(stringResource(R.string.owner_reports_filter_open)) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("owner_filter_open")
+                                )
+                                FilterChip(
+                                    selected = uiState.ownerReportsFilter == "reviewed",
+                                    onClick = { viewModel.updateOwnerReportsFilter("reviewed") },
+                                    label = { Text(stringResource(R.string.owner_reports_filter_reviewed)) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("owner_filter_reviewed")
+                                )
+                                FilterChip(
+                                    selected = uiState.ownerReportsFilter == "resolved",
+                                    onClick = { viewModel.updateOwnerReportsFilter("resolved") },
+                                    label = { Text(stringResource(R.string.owner_reports_filter_resolved)) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("owner_filter_resolved")
+                                )
+                                FilterChip(
+                                    selected = uiState.ownerReportsFilter == "dismissed",
+                                    onClick = { viewModel.updateOwnerReportsFilter("dismissed") },
+                                    label = { Text(stringResource(R.string.owner_reports_filter_dismissed)) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("owner_filter_dismissed")
+                                )
+                                FilterChip(
+                                    selected = uiState.ownerReportsFilter == "all",
+                                    onClick = { viewModel.updateOwnerReportsFilter("all") },
+                                    label = { Text(stringResource(R.string.owner_reports_filter_all)) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("owner_filter_all")
+                                )
+                            }
+                        }
+
+                        if (uiState.isLoadingOwnerReports && (reportsSnapshot == null || reportsSnapshot.reports.isEmpty())) {
+                            item {
                                 Box(
                                     modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (user.isOnline) OnlineGreen
-                                            else MaterialTheme.colorScheme.outlineVariant
-                                        )
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        } else if (reportsSnapshot == null || reportsSnapshot.reports.isEmpty()) {
+                            item {
+                                OwnerEmptyStateCard(
+                                    icon = Icons.Outlined.Report,
+                                    message = stringResource(R.string.owner_reports_empty)
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${country.flagEmoji} ${user.displayName}",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "${user.maskedPhone} • ${
-                                            if (user.isOnline) {
-                                                stringResource(R.string.status_online)
-                                            } else {
-                                                val ts = user.lastSeenMs ?: user.createdAtMs
-                                                stringResource(
-                                                    R.string.status_last_seen,
-                                                    DateTimeFormatters.formatChatListTime(context, ts, language)
-                                                )
-                                            }
-                                        }",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (user.isOnline) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.PhoneAndroid,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "${user.latestDeviceName} (v${user.latestAppVersion}) • ${
-                                                stringResource(
-                                                    R.string.owner_joined_label,
-                                                    DateTimeFormatters.formatChatListTime(
-                                                        context,
-                                                        user.createdAtMs,
-                                                        language
-                                                    )
-                                                )
-                                            }",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                            }
+                        } else {
+                            items(reportsSnapshot.reports, key = { it.reportId }) { report ->
+                                val isTargetProtected = report.targetIsOwner ||
+                                    report.targetIsSelf ||
+                                    knownOwnerUserIds.contains(report.targetUserId)
+                                OwnerReportCard(
+                                    report = report,
+                                    myUserId = myUserId,
+                                    knownOwnerUserIds = knownOwnerUserIds,
+                                    fallbackTargetUser = knownUsersById[report.targetUserId],
+                                    language = language,
+                                    isModerating = uiState.isModeratingUserId != null || uiState.isUnbanningKey != null,
+                                    onWarnTarget = {
+                                        if (!isTargetProtected) {
+                                            warnTarget = WarnTarget(
+                                                userId = report.targetUserId,
+                                                displayName = report.targetName,
+                                                reportId = report.reportId
+                                            )
+                                        }
+                                    },
+                                    onSuspendTarget = {
+                                        if (!isTargetProtected) {
+                                            suspendTarget = SuspendTarget(
+                                                userId = report.targetUserId,
+                                                displayName = report.targetName,
+                                                maskedPhone = report.targetMaskedPhone,
+                                                reportId = report.reportId
+                                            )
+                                        }
+                                    },
+                                    onUnsuspendTarget = {
+                                        if (!isTargetProtected) {
+                                            unsuspendTarget = UnsuspendTarget(
+                                                userId = report.targetUserId,
+                                                displayName = report.targetName,
+                                                maskedPhone = report.targetMaskedPhone
+                                            )
+                                        }
+                                    },
+                                    onResolveReport = {
+                                        viewModel.updateOwnerReportStatus(report.reportId, "resolved")
+                                    },
+                                    onDismissReport = {
+                                        viewModel.updateOwnerReportStatus(report.reportId, "dismissed")
+                                    }
+                                )
+                            }
+
+                            if (reportsSnapshot.hasMore) {
+                                item {
+                                    OutlinedButton(
+                                        onClick = { viewModel.loadMoreOwnerReports() },
+                                        enabled = !uiState.isLoadingMoreOwnerReports,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("owner_reports_load_more")
+                                    ) {
+                                        if (uiState.isLoadingMoreOwnerReports) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Text(stringResource(R.string.owner_load_more))
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                    if (snapshot.hasMore) {
-                        item {
-                            OutlinedButton(
-                                onClick = { viewModel.loadMoreOwnerUsers() },
-                                enabled = !uiState.isLoadingMoreOwnerUsers,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("owner_load_more_button")
-                            ) {
-                                if (uiState.isLoadingMoreOwnerUsers) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text(stringResource(R.string.owner_load_more))
-                                }
-                            }
-                        }
+
+                    item {
+                        Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
             } else {
@@ -431,36 +898,34 @@ fun OwnerActivityScreen(
             }
         }
     }
-}
 
-@Composable
-private fun OwnerStatCard(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    highlight: Boolean = false
-) {
-    ElevatedCard(
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = if (highlight) OnlineGreen else MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    OwnerModerationDialogs(
+        warnTarget = warnTarget,
+        suspendTarget = suspendTarget,
+        unsuspendTarget = unsuspendTarget,
+        unbanPhoneTarget = unbanPhoneTarget,
+        isBusy = uiState.isModeratingUserId != null || uiState.isUnbanningKey != null,
+        onDismissAll = {
+            warnTarget = null
+            suspendTarget = null
+            unsuspendTarget = null
+            unbanPhoneTarget = null
+        },
+        onConfirmWarn = { target, msg ->
+            viewModel.warnOwnerUser(target.userId, target.displayName, msg, target.reportId)
+            warnTarget = null
+        },
+        onConfirmSuspend = { target, reason ->
+            viewModel.suspendOwnerUser(target.userId, target.displayName, reason, target.reportId)
+            suspendTarget = null
+        },
+        onConfirmUnsuspend = { target ->
+            viewModel.unsuspendOwnerUser(target.userId, target.displayName)
+            unsuspendTarget = null
+        },
+        onConfirmUnbanPhone = { target ->
+            viewModel.unbanOwnerPhone(target.banId, target.userId, target.label)
+            unbanPhoneTarget = null
         }
-    }
+    )
 }

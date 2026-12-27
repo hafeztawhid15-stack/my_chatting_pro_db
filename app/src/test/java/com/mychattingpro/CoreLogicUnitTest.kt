@@ -11,9 +11,15 @@ import com.mychattingpro.domain.models.IceServerConfig
 import com.mychattingpro.domain.models.Message
 import com.mychattingpro.domain.models.MessageStatus
 import com.mychattingpro.domain.models.MessageType
-import com.mychattingpro.features.ads.InterstitialAdManager
+import com.mychattingpro.core.network.SessionRefreshCoordinator
+import com.mychattingpro.core.security.AndroidSimVerificationProvider
 import com.mychattingpro.features.calls.IceServerSanitizer
+import com.mychattingpro.features.calls.VideoEffectPreset
+import com.mychattingpro.features.calls.VideoEffectYuvEngine
 import com.mychattingpro.features.messages.ChatTimelineItem
+import com.mychattingpro.features.notifications.ParsedPushEvent
+import com.mychattingpro.features.notifications.PushNotificationPayloadParser
+import com.mychattingpro.features.share.IncomingShareParser
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import okhttp3.MediaType.Companion.toMediaType
@@ -113,38 +119,6 @@ class CoreLogicUnitTest {
     }
 
     @Test
-    fun `interstitial ad manager separates debug test id from release production id and enforces cooldown`() {
-        assertEquals(
-            "ca-app-pub-3940256099942544/1033173712",
-            InterstitialAdManager.resolveAdUnitId(isDebug = true)
-        )
-        assertEquals(
-            "ca-app-pub-9716395280477689/4017609898",
-            InterstitialAdManager.resolveAdUnitId(isDebug = false)
-        )
-
-        assertFalse(InterstitialAdManager.isCooldownActive(nowMs = 10_000L, lastShownAtMs = 0L))
-        assertTrue(InterstitialAdManager.isCooldownActive(nowMs = 25_000L, lastShownAtMs = 10_000L))
-        assertFalse(InterstitialAdManager.isCooldownActive(nowMs = 35_000L, lastShownAtMs = 10_000L))
-
-        assertEquals(5_000L, InterstitialAdManager.retryDelayMs(0))
-        assertEquals(15_000L, InterstitialAdManager.retryDelayMs(1))
-        assertEquals(30_000L, InterstitialAdManager.retryDelayMs(2))
-        assertEquals(60_000L, InterstitialAdManager.retryDelayMs(3))
-        assertEquals(120_000L, InterstitialAdManager.retryDelayMs(4))
-        assertEquals(120_000L, InterstitialAdManager.retryDelayMs(10))
-
-        assertFalse(InterstitialAdManager.isLoadedAdExpired(nowMs = 100_000L, loadedAtMs = 0L))
-        assertFalse(InterstitialAdManager.isLoadedAdExpired(nowMs = 1_000_000L, loadedAtMs = 500_000L))
-        assertTrue(
-            InterstitialAdManager.isLoadedAdExpired(
-                nowMs = 500_000L + InterstitialAdManager.MAX_AD_AGE_MS,
-                loadedAtMs = 500_000L
-            )
-        )
-    }
-
-    @Test
     fun `ice server sanitizer repairs bare turn hosts rejects https and preserves default stun servers`() {
         assertEquals("turn:relay.metered.ca:80", IceServerSanitizer.normalizeIceUrl("relay.metered.ca:80"))
         assertEquals("turns:global.relay.metered.ca:443?transport=tcp", IceServerSanitizer.normalizeIceUrl("global.relay.metered.ca:443?transport=tcp"))
@@ -240,5 +214,333 @@ class CoreLogicUnitTest {
         assertEquals("call_call1", timeline[1].timelineId)
         assertTrue(timeline[2] is ChatTimelineItem.MessageEntry)
         assertEquals("msg_m2", timeline[2].timelineId)
+    }
+
+    @Test
+    fun `session refresh error parsing keeps user logged in unless server explicitly revokes`() {
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+
+        val revokedError = SessionRefreshCoordinator.extractErrorCode(
+            moshi,
+            """{"error":"session_revoked","message":"Session revoked"}"""
+        )
+        assertEquals("session_revoked", revokedError)
+        assertTrue(SessionRefreshCoordinator.shouldClearSessionOnRefreshError(401, revokedError))
+        assertTrue(SessionRefreshCoordinator.shouldClearSessionOnRefreshError(403, "account_not_found"))
+
+        val legacyCodeError = SessionRefreshCoordinator.extractErrorCode(
+            moshi,
+            """{"code":"session_revoked"}"""
+        )
+        assertEquals("session_revoked", legacyCodeError)
+
+        val staleTokenError = SessionRefreshCoordinator.extractErrorCode(
+            moshi,
+            """{"error":"refresh_token_stale","message":"Try again"}"""
+        )
+        assertFalse(SessionRefreshCoordinator.shouldClearSessionOnRefreshError(401, staleTokenError))
+        assertFalse(SessionRefreshCoordinator.shouldClearSessionOnRefreshError(409, "session_revoked"))
+        assertFalse(SessionRefreshCoordinator.shouldClearSessionOnRefreshError(500, "session_revoked"))
+        assertFalse(SessionRefreshCoordinator.shouldClearSessionOnRefreshError(401, ""))
+    }
+
+    @Test
+    fun `video call effect yuv engine lifts face glow and handles all presets and rotations`() {
+        val width = 32
+        val height = 32
+        val uvCount = (width / 2) * (height / 2)
+
+        // Check FACE_GLOW boosts luminance around center
+        val yGlow = ByteArray(width * height) { 100.toByte() }
+        val yScratch = ByteArray(width * height)
+        val uGlow = ByteArray(uvCount) { 110.toByte() }
+        val vGlow = ByteArray(uvCount) { 150.toByte() }
+
+        VideoEffectYuvEngine.processFrameInPlace(
+            y = yGlow,
+            yScratch = yScratch,
+            u = uGlow,
+            v = vGlow,
+            width = width,
+            height = height,
+            rotationDegrees = 90,
+            preset = VideoEffectPreset.FACE_GLOW,
+            glowIntensity = 0.8f,
+            timestampNs = 1_000_000_000L
+        )
+
+        val centerY = yGlow[(height / 2) * width + (width / 2)].toInt() and 0xFF
+        val cornerY = yGlow[0].toInt() and 0xFF
+        assertTrue("Expected center glow ($centerY) > 100", centerY > 100)
+        assertTrue("Expected center ($centerY) >= corner ($cornerY)", centerY >= cornerY)
+
+        // Check GOLDEN_HOUR warms V channel and lowers U channel
+        val yWarm = ByteArray(width * height) { 110.toByte() }
+        val uWarm = ByteArray(uvCount) { 128.toByte() }
+        val vWarm = ByteArray(uvCount) { 128.toByte() }
+        VideoEffectYuvEngine.processFrameInPlace(
+            y = yWarm,
+            yScratch = yScratch,
+            u = uWarm,
+            v = vWarm,
+            width = width,
+            height = height,
+            rotationDegrees = 0,
+            preset = VideoEffectPreset.GOLDEN_HOUR,
+            glowIntensity = 0.6f,
+            timestampNs = 2_000_000_000L
+        )
+        assertTrue((vWarm[0].toInt() and 0xFF) > 128)
+        assertTrue((uWarm[0].toInt() and 0xFF) < 128)
+
+        // Smoke-test every preset across all 4 rotations without crashes
+        val rotations = intArrayOf(0, 90, 180, 270)
+        for (preset in VideoEffectPreset.entries) {
+            for (rot in rotations) {
+                val yBuf = ByteArray(width * height) { 120.toByte() }
+                val uBuf = ByteArray(uvCount) { 128.toByte() }
+                val vBuf = ByteArray(uvCount) { 128.toByte() }
+                VideoEffectYuvEngine.processFrameInPlace(
+                    y = yBuf,
+                    yScratch = yScratch,
+                    u = uBuf,
+                    v = vBuf,
+                    width = width,
+                    height = height,
+                    rotationDegrees = rot,
+                    preset = preset,
+                    glowIntensity = 0.7f,
+                    timestampNs = 3_000_000_000L
+                )
+                assertEquals(width * height, yBuf.size)
+            }
+        }
+
+        // Low-light boost lifts dark/midtone pixels smoothly and stays no-op when disabled
+        val yLowLight = ByteArray(width * height) { 60.toByte() }
+        val uLowLight = ByteArray(uvCount) { 128.toByte() }
+        val vLowLight = ByteArray(uvCount) { 128.toByte() }
+        VideoEffectYuvEngine.processFrameInPlace(
+            y = yLowLight,
+            yScratch = yScratch,
+            u = uLowLight,
+            v = vLowLight,
+            width = width,
+            height = height,
+            rotationDegrees = 0,
+            preset = VideoEffectPreset.NONE,
+            glowIntensity = 0f,
+            timestampNs = 4_000_000_000L,
+            lowLightBoost = true
+        )
+        assertTrue((yLowLight[0].toInt() and 0xFF) > 75)
+
+        val yNoBoost = ByteArray(width * height) { 60.toByte() }
+        VideoEffectYuvEngine.processFrameInPlace(
+            y = yNoBoost,
+            yScratch = yScratch,
+            u = uLowLight,
+            v = vLowLight,
+            width = width,
+            height = height,
+            rotationDegrees = 0,
+            preset = VideoEffectPreset.NONE,
+            glowIntensity = 0f,
+            timestampNs = 5_000_000_000L,
+            lowLightBoost = false
+        )
+        assertEquals(60, yNoBoost[0].toInt() and 0xFF)
+    }
+
+    @Test
+    fun `incoming share parser classifies images videos audio and files accurately`() {
+        assertEquals(MessageType.IMAGE to "image", IncomingShareParser.classifyShareMimeType("image/jpeg", "photo.jpg"))
+        assertEquals(MessageType.IMAGE to "image", IncomingShareParser.classifyShareMimeType("application/octet-stream", "IMG_001.heic"))
+        assertEquals(MessageType.VIDEO to "video", IncomingShareParser.classifyShareMimeType("video/mp4", "clip.mp4"))
+        assertEquals(MessageType.VIDEO to "video", IncomingShareParser.classifyShareMimeType(null, "movie.mkv"))
+        assertEquals(MessageType.AUDIO to "audio", IncomingShareParser.classifyShareMimeType("audio/mpeg", "song.mp3"))
+        assertEquals(MessageType.AUDIO to "audio", IncomingShareParser.classifyShareMimeType("", "voice.m4a"))
+        assertEquals(MessageType.FILE to "file", IncomingShareParser.classifyShareMimeType("application/pdf", "doc.pdf"))
+
+        assertEquals("https://example.com", IncomingShareParser.composeSharedText(null, "  https://example.com  "))
+        assertEquals(
+            "Check this\nhttps://example.com",
+            IncomingShareParser.composeSharedText("Check this", "https://example.com")
+        )
+        assertEquals(
+            "Hello world",
+            IncomingShareParser.composeSharedText("Hello", "Hello world")
+        )
+        assertNull(IncomingShareParser.composeSharedText("   ", ""))
+    }
+
+    @Test
+    fun `sim phone candidate normalizes raw carrier formats cleanly`() {
+        assertEquals(
+            "+8801712345678",
+            AndroidSimVerificationProvider.normalizeSimPhoneCandidate("+8801712345678", "bd")
+        )
+        assertEquals(
+            "+8801712345678",
+            AndroidSimVerificationProvider.normalizeSimPhoneCandidate("01712345678", "bd")
+        )
+        assertEquals(
+            "+8801712345678",
+            AndroidSimVerificationProvider.normalizeSimPhoneCandidate("8801712345678", "bd")
+        )
+        assertEquals(
+            "+8801712345678",
+            AndroidSimVerificationProvider.normalizeSimPhoneCandidate("008801712345678", "bd")
+        )
+        assertEquals(
+            "+8801712345678",
+            AndroidSimVerificationProvider.normalizeSimPhoneCandidate("tel:+880-1712-345678", "bd")
+        )
+        assertEquals(
+            "+16505550123",
+            AndroidSimVerificationProvider.normalizeSimPhoneCandidate("16505550123", "us")
+        )
+        assertEquals(
+            "+966501234567",
+            AndroidSimVerificationProvider.normalizeSimPhoneCandidate("+966501234567", "")
+        )
+        assertNull(AndroidSimVerificationProvider.normalizeSimPhoneCandidate("123", "bd"))
+        assertNull(AndroidSimVerificationProvider.normalizeSimPhoneCandidate("", "bd"))
+        assertNull(AndroidSimVerificationProvider.normalizeSimPhoneCandidate(null, "bd"))
+    }
+
+    @Test
+    fun `push notification payload parser handles calls messages private redaction and stale timeout`() {
+        val invite = PushNotificationPayloadParser.parse(
+            mapOf(
+                "eventId" to "call_invite:c1",
+                "eventType" to "call.invite",
+                "category" to "call",
+                "callId" to "c1",
+                "conversationId" to "conv-1",
+                "callerId" to "u1",
+                "callerName" to "Rahim",
+                "callerAvatarMediaId" to "media-9",
+                "callType" to "video",
+                "timestampMs" to "1700000000000"
+            )
+        ) as? ParsedPushEvent.CallInvite
+        assertNotNull(invite)
+        assertEquals("c1", invite!!.callId)
+        assertEquals("conv-1", invite.conversationId)
+        assertEquals("Rahim", invite.callerName)
+        assertEquals("media-9", invite.callerAvatarMediaId)
+        assertTrue(invite.isVideo)
+
+        val stateEnded = PushNotificationPayloadParser.parse(
+            mapOf(
+                "eventType" to "call.state",
+                "category" to "call",
+                "callId" to "c1",
+                "callStatus" to "rejected"
+            )
+        ) as? ParsedPushEvent.CallState
+        assertNotNull(stateEnded)
+        assertEquals("rejected", stateEnded!!.status)
+
+        val missed = PushNotificationPayloadParser.parse(
+            mapOf(
+                "eventType" to "call.missed",
+                "category" to "call",
+                "callId" to "c2",
+                "callerName" to "Karim"
+            )
+        ) as? ParsedPushEvent.CallMissed
+        assertNotNull(missed)
+        assertEquals("c2", missed!!.callId)
+        assertEquals("Karim", missed.callerName)
+
+        val regularMsg = PushNotificationPayloadParser.parse(
+            mapOf(
+                "eventType" to "message.new",
+                "category" to "message",
+                "conversationId" to "conv-5",
+                "messageId" to "msg-5",
+                "senderName" to "Sadia",
+                "body" to "Assalamu alaikum",
+                "isPrivate" to "false"
+            )
+        ) as? ParsedPushEvent.MessageNew
+        assertNotNull(regularMsg)
+        assertFalse(regularMsg!!.isPrivate)
+        assertEquals("conv-5", regularMsg.conversationId)
+        assertEquals("Sadia", regularMsg.senderName)
+        assertEquals("Assalamu alaikum", regularMsg.body)
+
+        val privateMsg = PushNotificationPayloadParser.parse(
+            mapOf(
+                "eventType" to "message.new",
+                "category" to "message",
+                "conversationId" to "conv-secret",
+                "messageId" to "msg-secret",
+                "senderName" to "Hidden",
+                "body" to "Secret",
+                "isPrivate" to "true"
+            )
+        ) as? ParsedPushEvent.MessageNew
+        assertNotNull(privateMsg)
+        assertTrue(privateMsg!!.isPrivate)
+        assertNull(privateMsg.conversationId)
+        assertNull(privateMsg.messageId)
+
+        val secAlert = PushNotificationPayloadParser.parse(
+            mapOf(
+                "eventType" to "security.alert",
+                "category" to "security",
+                "alertType" to "new_login"
+            )
+        ) as? ParsedPushEvent.SecurityAlert
+        assertNotNull(secAlert)
+        assertEquals("new_login", secAlert!!.alertType)
+
+        assertFalse(PushNotificationPayloadParser.isStaleCallInvite(100_000L, 160_000L))
+        assertTrue(PushNotificationPayloadParser.isStaleCallInvite(100_000L, 200_000L))
+    }
+
+    @Test
+    fun `owner moderation errors, approx geo dto, and moderation push payload parse cleanly`() {
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+        val mapper = ErrorMapper(moshi)
+
+        val suspendedEx = HttpException(
+            Response.error<Any>(403, """{"error":"account_suspended"}""".toResponseBody("application/json".toMediaType()))
+        )
+        assertTrue(mapper.map(suspendedEx) is AppError.AccountSuspended)
+
+        val ownerProtectEx = HttpException(
+            Response.error<Any>(403, """{"error":"cannot_suspend_owner"}""".toResponseBody("application/json".toMediaType()))
+        )
+        assertTrue(mapper.map(ownerProtectEx) is AppError.CannotModerateOwner)
+
+        val secSuspended = PushNotificationPayloadParser.parse(
+            mapOf(
+                "eventType" to "security.alert",
+                "category" to "security",
+                "alertType" to "account_suspended",
+                "warningMessage" to "Permanent ban reason"
+            )
+        ) as? ParsedPushEvent.SecurityAlert
+        assertNotNull(secSuspended)
+        assertEquals("account_suspended", secSuspended!!.alertType)
+        assertEquals("Permanent ban reason", secSuspended.deviceName)
+
+        val activityDto = moshi.adapter(com.mychattingpro.core.network.OwnerActivityResponseDto::class.java)
+            .fromJson(
+                """
+                {
+                  "summary":{"totalRegisteredUsers":1,"currentlyOnlineUsers":1,"activeLast24hUsers":1,"activeSessionsCount":1,"suspendedUsersCount":1,"openReportsCount":2,"generatedAtMs":1000},
+                  "users":[{"userId":"u1","displayName":"Karim","countryIso2":"BD","maskedPhone":"+880••••1111","accountStatus":"suspended","userRole":"user","isOnline":false,"lastSeenMs":1000,"createdAtMs":500,"approxCity":"Dhaka","approxCountry":"BD","latestDeviceName":"Pixel","latestPlatform":"android","latestAppVersion":"1.0","activeSessionCount":0,"openReportsCount":2}]
+                }
+                """.trimIndent()
+            )
+        assertEquals(1, activityDto?.summary?.suspendedUsersCount)
+        assertEquals(2, activityDto?.summary?.openReportsCount)
+        assertEquals("Dhaka", activityDto?.users?.firstOrNull()?.approxCity)
+        assertEquals("suspended", activityDto?.users?.firstOrNull()?.accountStatus)
     }
 }

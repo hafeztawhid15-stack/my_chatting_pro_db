@@ -175,10 +175,10 @@ fun MessageDetailsSheet(
                     canReply = canReply,
                     canCopy = canCopy,
                     canShare = canShare,
-                    saveLabel = if (message.type == MessageType.IMAGE) {
-                        stringResource(R.string.action_save_image)
-                    } else {
-                        stringResource(R.string.action_download_open)
+                    saveLabel = when (message.type) {
+                        MessageType.IMAGE -> stringResource(R.string.action_save_image)
+                        MessageType.VIDEO -> stringResource(R.string.action_save_video)
+                        else -> stringResource(R.string.action_download_open)
                     },
                     showSave = onSaveMedia != null && !isDeleted && !isPending,
                     onReply = {
@@ -379,54 +379,37 @@ private fun SheetActionRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReportMessageDialog(
     messageId: String,
     onDismiss: () -> Unit,
     onSubmit: (reason: String, details: String?) -> Unit
 ) {
-    val reasons = listOf("Spam", "Abuse", "Harassment", "Other")
-    var selectedReason by remember(messageId) { mutableStateOf("Spam") }
-    var details by remember(messageId) { mutableStateOf("") }
+    var reportText by remember(messageId) { mutableStateOf("") }
+    val trimmedReport = reportText.trim()
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.action_report_message)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = stringResource(R.string.report_reason_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    reasons.forEach { reason ->
-                        FilterChip(
-                            selected = selectedReason == reason,
-                            onClick = { selectedReason = reason },
-                            label = { Text(reason) },
-                            modifier = Modifier.testTag("report_reason_${reason.lowercase()}")
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = details,
-                    onValueChange = { details = it },
-                    label = { Text(stringResource(R.string.report_details_hint)) },
-                    maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_details_input")
-                )
-            }
+            OutlinedTextField(
+                value = reportText,
+                onValueChange = { if (it.length <= 500) reportText = it },
+                label = { Text(stringResource(R.string.report_write_hint)) },
+                placeholder = { Text(stringResource(R.string.report_write_placeholder)) },
+                supportingText = { Text("${reportText.length}/500") },
+                minLines = 3,
+                maxLines = 5,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("report_details_input")
+            )
         },
         confirmButton = {
             TextButton(
+                enabled = trimmedReport.isNotEmpty(),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                onClick = {
-                    onSubmit(selectedReason, details.trim().takeIf { it.isNotEmpty() })
-                },
+                onClick = { onSubmit("Other", trimmedReport) },
                 modifier = Modifier.testTag("report_submit_button")
             ) {
                 Text(stringResource(R.string.report_submit))

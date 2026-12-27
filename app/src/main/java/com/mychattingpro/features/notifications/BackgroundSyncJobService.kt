@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import com.example.R
 import com.mychattingpro.MyChattingProApp
+import com.mychattingpro.core.localization.LocaleManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,18 +32,31 @@ class BackgroundSyncJobService : JobService() {
                 val session = container.tokenStore.currentSessionOrNull() ?: container.tokenStore.getSession()
                 if (session != null) {
                     val prefs = container.prefsStore.current()
-                    if (prefs.backgroundSyncEnabled && prefs.notificationsEnabled) {
+                    val socketManager = container.networkModule.realtimeSocketManager
+                    if (prefs.backgroundSyncEnabled &&
+                        prefs.notificationsEnabled &&
+                        !socketManager.isConnected() &&
+                        !FcmPushHelper.isFcmActive(applicationContext)
+                    ) {
                         RealtimeSyncService.start(applicationContext)
                     }
                     runCatching { container.messageRepository.retryAllPendingMessages() }
-                    val refreshed = runCatching { container.chatRepository.refreshConversations() }.isSuccess
-                    runCatching { container.callRepository.refreshCallHistory() }
+                    val refreshed = if (!socketManager.isConnected() || container.isAppInForeground) {
+                        runCatching { container.chatRepository.refreshConversations() }.isSuccess
+                    } else {
+                        false
+                    }
+                    val refreshedCalls = if (!socketManager.isConnected()) {
+                        runCatching { container.callRepository.refreshCallHistory() }.getOrNull()
+                    } else {
+                        null
+                    }
                     runCatching { container.refreshSecurityAlertsAndNotify() }
-                    runCatching { container.authRepository.syncNotificationEndpoint() }
 
                     // Notify missed unread messages if background sync caught messages while WebSocket was dormant
                     if (refreshed && prefs.notificationsEnabled && !container.isAppInForeground) {
                         runCatching {
+                            val localizedCtx = LocaleManager.localizedContext(applicationContext, prefs.language)
                             val conversations = container.database.conversationDao().observeConversations().first()
                             val now = System.currentTimeMillis()
                             conversations.forEach { conv ->
@@ -56,17 +70,27 @@ class BackgroundSyncJobService : JobService() {
                                     conv.lastMessageSenderId != session.userId &&
                                     conv.id != container.activeConversationId
                                 ) {
-                                    val preview = conv.lastMessagePreview?.takeIf { it.isNotBlank() }
-                                        ?: when (conv.lastMessageType?.lowercase()) {
-                                            "image" -> applicationContext.getString(R.string.reply_quoted_photo)
-                                            "video" -> applicationContext.getString(R.string.reply_quoted_video)
-                                            "voice" -> applicationContext.getString(R.string.reply_quoted_voice)
-                                            "audio" -> applicationContext.getString(R.string.reply_quoted_audio)
-                                            "file" -> applicationContext.getString(R.string.reply_quoted_file)
-                                            else -> applicationContext.getString(R.string.notif_new_message_body)
+                                    val msgType = conv.lastMessageType?.lowercase()
+                                    val rawPreview = conv.lastMessagePreview?.takeIf { it.isNotBlank() }
+                                    val preview = when {
+                                        rawPreview == "Message deleted" -> localizedCtx.getString(R.string.msg_deleted_placeholder)
+                                        rawPreview == "Photo" && msgType == "image" -> localizedCtx.getString(R.string.reply_quoted_photo)
+                                        rawPreview == "Video" && msgType == "video" -> localizedCtx.getString(R.string.reply_quoted_video)
+                                        rawPreview == "Voice message" && msgType == "voice" -> localizedCtx.getString(R.string.reply_quoted_voice)
+                                        rawPreview == "Audio file" && msgType == "audio" -> localizedCtx.getString(R.string.reply_quoted_audio)
+                                        rawPreview == "Document / File" && msgType == "file" -> localizedCtx.getString(R.string.reply_quoted_file)
+                                        rawPreview != null -> rawPreview
+                                        else -> when (msgType) {
+                                            "image" -> localizedCtx.getString(R.string.reply_quoted_photo)
+                                            "video" -> localizedCtx.getString(R.string.reply_quoted_video)
+                                            "voice" -> localizedCtx.getString(R.string.reply_quoted_voice)
+                                            "audio" -> localizedCtx.getString(R.string.reply_quoted_audio)
+                                            "file" -> localizedCtx.getString(R.string.reply_quoted_file)
+                                            else -> localizedCtx.getString(R.string.notif_new_message_body)
                                         }
+                                    }
                                     container.notificationManager.showNewMessageNotification(
-                                        senderName = conv.peerDisplayName.ifBlank { applicationContext.getString(R.string.app_name) },
+                                        senderName = conv.peerDisplayName.ifBlank { localizedCtx.getString(R.string.app_name) },
                                         conversationId = conv.id,
                                         previewText = preview,
                                         prefs = prefs,
@@ -77,6 +101,26 @@ class BackgroundSyncJobService : JobService() {
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Surface missed incoming calls if the call ended while the phone was asleep or offline
+                    if (prefs.notificationsEnabled &&
+                        prefs.missedCallNotificationsEnabled &&
+                        !container.isAppInForeground
+                    ) {
+                        val calls = refreshedCalls?.getOrNull().orEmpty()
+                        val cutoff = System.currentTimeMillis() - 10L * 60L * 1000L
+                        calls.filter { call ->
+                            call.status.equals("missed", ignoreCase = true) &&
+                                call.direction.equals("incoming", ignoreCase = true) &&
+                                call.startedAtMs >= cutoff
+                        }.take(3).forEach { call ->
+                            container.notificationManager.showMissedCallNotification(
+                                callId = call.callId,
+                                callerName = call.peerDisplayName,
+                                prefs = prefs
+                            )
                         }
                     }
                 }
@@ -95,6 +139,7 @@ class BackgroundSyncJobService : JobService() {
 
     companion object {
         private const val JOB_ID = 4401
+        private const val JOB_ID_IMMEDIATE = 4402
 
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
@@ -103,15 +148,29 @@ class BackgroundSyncJobService : JobService() {
             val component = ComponentName(context, BackgroundSyncJobService::class.java)
             val info = JobInfo.Builder(JOB_ID, component)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(15 * 60 * 1000L)
+                .setPeriodic(30 * 60 * 1000L)
                 .setPersisted(true)
+                .build()
+            runCatching { scheduler.schedule(info) }
+        }
+
+        fun scheduleImmediateCheck(context: Context) {
+            val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
+            val component = ComponentName(context, BackgroundSyncJobService::class.java)
+            val info = JobInfo.Builder(JOB_ID_IMMEDIATE, component)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setMinimumLatency(400L)
+                .setOverrideDeadline(5_000L)
                 .build()
             runCatching { scheduler.schedule(info) }
         }
 
         fun cancel(context: Context) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
-            runCatching { scheduler.cancel(JOB_ID) }
+            runCatching {
+                scheduler.cancel(JOB_ID)
+                scheduler.cancel(JOB_ID_IMMEDIATE)
+            }
         }
     }
 }

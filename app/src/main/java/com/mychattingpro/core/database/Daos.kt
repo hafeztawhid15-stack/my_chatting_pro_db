@@ -156,7 +156,33 @@ interface MessageDao {
 
     @Query("DELETE FROM cached_messages")
     suspend fun clearAll()
+
+    @Query(
+        """
+        SELECT m.conversationId, m.id, m.senderId, m.localStatus, m.createdAtMs
+        FROM cached_messages m
+        WHERE m.isPrivate = :isPrivate
+          AND m.id NOT IN (SELECT messageId FROM hidden_messages)
+          AND (
+            m.localStatus IN ('SENDING', 'FAILED')
+            OR m.id IN (
+              SELECT lastMessageId FROM cached_conversations
+              WHERE isPrivate = :isPrivate AND lastMessageId IS NOT NULL
+            )
+          )
+        ORDER BY m.createdAtMs DESC, m.id DESC
+        """
+    )
+    fun observeConversationStatusHints(isPrivate: Boolean): Flow<List<ConversationLastMessageStatus>>
 }
+
+data class ConversationLastMessageStatus(
+    val conversationId: String,
+    val id: String,
+    val senderId: String,
+    val localStatus: String,
+    val createdAtMs: Long
+)
 
 @Dao
 interface CallHistoryDao {

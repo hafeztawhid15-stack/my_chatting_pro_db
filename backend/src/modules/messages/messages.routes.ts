@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { Env } from '../../config/env';
 import { AppVariables, authMiddleware } from '../../middleware/auth';
 import { rateLimitMiddleware } from '../../middleware/rateLimit';
-import { createSupabaseStorage } from '../../storage/supabaseStorage';
+import { createMediaStorage } from '../../storage/backblazeStorage';
 import { MessagesService, MessageType } from './messages.service';
 
 export const messagesRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -17,7 +17,7 @@ messagesRoutes.get('/:conversationId', authMiddleware, async (c) => {
   const beforeTs = beforeTsRaw ? Number.parseInt(beforeTsRaw, 10) : undefined;
   const limit = limitRaw ? Number.parseInt(limitRaw, 10) : undefined;
 
-  const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+  const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
   const result = await service.listMessages(conversationId, auth.userId, {
     beforeTs: Number.isFinite(beforeTs) ? beforeTs : undefined,
     beforeId: beforeId ?? undefined,
@@ -41,7 +41,7 @@ messagesRoutes.post(
       replyToMessageId?: string | null;
     }>();
 
-    const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+    const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
     const msg = await service.sendMessage(auth.userId, {
       conversationId: body.conversationId ?? '',
       clientMessageId: body.clientMessageId ?? '',
@@ -62,7 +62,7 @@ messagesRoutes.post('/receipts', authMiddleware, async (c) => {
     type?: 'delivered' | 'read';
   }>();
 
-  const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+  const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
   await service.markReceipts(auth.userId, {
     conversationId: body.conversationId ?? '',
     messageIds: Array.isArray(body.messageIds) ? body.messageIds : [],
@@ -74,7 +74,7 @@ messagesRoutes.post('/receipts', authMiddleware, async (c) => {
 messagesRoutes.post('/:messageId/delete-for-me', authMiddleware, async (c) => {
   const auth = c.get('auth');
   const messageId = c.req.param('messageId') ?? '';
-  const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+  const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
   await service.deleteMessageForMe(auth.userId, messageId);
   return c.json({ ok: true, scope: 'me' });
 });
@@ -83,7 +83,7 @@ messagesRoutes.delete('/:messageId', authMiddleware, async (c) => {
   const auth = c.get('auth');
   const messageId = c.req.param('messageId') ?? '';
   const scope = c.req.query('scope');
-  const service = new MessagesService(c.env, c.get('db'), createSupabaseStorage(c.env));
+  const service = new MessagesService(c.env, c.get('db'), createMediaStorage(c.env));
   if (scope === 'me') {
     await service.deleteMessageForMe(auth.userId, messageId);
     return c.json({ ok: true, scope: 'me' });

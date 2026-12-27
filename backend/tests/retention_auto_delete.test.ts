@@ -1,169 +1,67 @@
 import { describe, expect, it } from 'vitest';
-import { AUTO_DELETE_RETENTION_DAYS, AUTO_DELETE_RETENTION_MS } from '../src/config/constants';
 import type { Env } from '../src/config/env';
 import type { DatabaseClient } from '../src/database/supabase';
 import { MediaService } from '../src/modules/media/media.service';
+import { wipeUserMediaAndChats } from '../src/modules/privacy/privacy.routes';
 import {
-  computeRetentionCutoffMs,
+  maybeRunThrottledRetentionCleanup,
   runRetentionCleanup,
+  runScheduledRetentionCleanup,
 } from '../src/modules/retention/retention.service';
 import type { StorageClient } from '../src/storage/supabaseStorage';
 
-describe('20-Day Automatic Retention & Auto-Delete System', () => {
-  it('uses an exact 20-day retention window', () => {
-    expect(AUTO_DELETE_RETENTION_DAYS).toBe(20);
-    expect(AUTO_DELETE_RETENTION_MS).toBe(20 * 24 * 60 * 60 * 1000);
-
-    const nowMs = 1_800_000_000_000;
-    expect(computeRetentionCutoffMs(nowMs)).toBe(nowMs - 1_728_000_000);
-  });
-
-  it('deletes expired non-profile storage objects before calling DB retention purge RPC', async () => {
-    const nowMs = 1_800_000_000_000;
-    const expectedCutoff = nowMs - AUTO_DELETE_RETENTION_MS;
-    const callOrder: string[] = [];
-    const deletedBuckets: Array<{ bucket: string; paths: string[] }> = [];
-    const rpcCalls: Array<{ cutoffMs: number; mediaIds: string[] }> = [];
-
+describe('Retention Removal & Per-User All-Data Wipe System', () => {
+  it('never deletes messages, media, or calls automatically', async () => {
     let listCalled = 0;
+    let purgeCalled = 0;
+    let storageDeleteCalled = 0;
+
     const db = {
-      listExpiredNonProfileMediaObjects: async (cutoffMs: number) => {
+      listExpiredNonProfileMediaObjects: async () => {
         listCalled += 1;
-        expect(cutoffMs).toBe(expectedCutoff);
-        callOrder.push(`list:${listCalled}`);
-        if (listCalled === 1) {
-          return [
-            {
-              id: 'media-img-old',
-              storage_bucket: 'my-chatting-pro-media',
-              storage_path: 'conversations/c1/images/media-img-old.jpg',
-            },
-            {
-              id: 'media-vid-old',
-              storage_bucket: 'my-chatting-pro-media',
-              storage_path: 'conversations/c1/videos/media-vid-old.mp4',
-            },
-          ];
-        }
         return [];
       },
-      purgeExpiredRetentionData: async (cutoffMs: number, purgedMediaIds: string[]) => {
-        callOrder.push('purge_db');
-        rpcCalls.push({ cutoffMs, mediaIds: purgedMediaIds });
-        return {
-          deletedMessages: 12,
-          deletedCalls: 4,
-          deletedMediaRows: purgedMediaIds.length,
-        };
-      },
-    } as unknown as DatabaseClient;
-
-    const storage = {
-      deleteObjects: async (bucket: string, paths: string[]) => {
-        callOrder.push('delete_storage');
-        deletedBuckets.push({ bucket, paths });
-      },
-    } as unknown as StorageClient;
-
-    const result = await runRetentionCleanup(db, storage, nowMs, {
-      maxBatches: 4,
-      batchSize: 100,
-    });
-
-    expect(callOrder).toEqual(['list:1', 'delete_storage', 'purge_db']);
-    expect(deletedBuckets).toEqual([
-      {
-        bucket: 'my-chatting-pro-media',
-        paths: [
-          'conversations/c1/images/media-img-old.jpg',
-          'conversations/c1/videos/media-vid-old.mp4',
-        ],
-      },
-    ]);
-    expect(rpcCalls).toEqual([
-      {
-        cutoffMs: expectedCutoff,
-        mediaIds: ['media-img-old', 'media-vid-old'],
-      },
-    ]);
-    expect(result).toEqual({
-      deletedStorageFiles: 2,
-      deletedMessages: 12,
-      deletedCalls: 4,
-      deletedMediaRows: 2,
-    });
-  });
-
-  it('still purges expired messages and calls even when no expired media objects exist', async () => {
-    const nowMs = 1_800_000_000_000;
-    let storageCalls = 0;
-    let dbPurgeCalls = 0;
-
-    const db = {
-      listExpiredNonProfileMediaObjects: async () => [],
-      purgeExpiredRetentionData: async (cutoffMs: number, mediaIds: string[]) => {
-        dbPurgeCalls += 1;
-        expect(cutoffMs).toBe(nowMs - AUTO_DELETE_RETENTION_MS);
-        expect(mediaIds).toEqual([]);
-        return { deletedMessages: 5, deletedCalls: 2, deletedMediaRows: 0 };
-      },
-    } as unknown as DatabaseClient;
-
-    const storage = {
-      deleteObjects: async () => {
-        storageCalls += 1;
-      },
-    } as unknown as StorageClient;
-
-    const result = await runRetentionCleanup(db, storage, nowMs);
-    expect(storageCalls).toBe(0);
-    expect(dbPurgeCalls).toBe(1);
-    expect(result.deletedMessages).toBe(5);
-    expect(result.deletedCalls).toBe(2);
-  });
-
-  it('does not delete DB media rows if storage deletion fails', async () => {
-    let dbPurgeCalled = false;
-    const db = {
-      listExpiredNonProfileMediaObjects: async () => [
-        {
-          id: 'media-1',
-          storage_bucket: 'my-chatting-pro-media',
-          storage_path: 'conversations/c1/images/media-1.jpg',
-        },
-      ],
       purgeExpiredRetentionData: async () => {
-        dbPurgeCalled = true;
-        return { deletedMessages: 0, deletedCalls: 0, deletedMediaRows: 0 };
+        purgeCalled += 1;
+        return { deletedMessages: 99, deletedCalls: 99, deletedMediaRows: 99 };
       },
     } as unknown as DatabaseClient;
 
     const storage = {
       deleteObjects: async () => {
-        throw new Error('Temporary storage outage');
+        storageDeleteCalled += 1;
       },
     } as unknown as StorageClient;
 
-    await expect(runRetentionCleanup(db, storage, Date.now())).rejects.toThrow(
-      'Temporary storage outage'
-    );
-    expect(dbPurgeCalled).toBe(false);
+    const res = await runRetentionCleanup(db, storage, Date.now());
+    expect(res).toEqual({
+      deletedStorageFiles: 0,
+      deletedMessages: 0,
+      deletedCalls: 0,
+      deletedMediaRows: 0,
+    });
+    expect(listCalled).toBe(0);
+    expect(purgeCalled).toBe(0);
+    expect(storageDeleteCalled).toBe(0);
+
+    const scheduledRes = await runScheduledRetentionCleanup({} as Env);
+    expect(scheduledRes.deletedMessages).toBe(0);
+    expect(await maybeRunThrottledRetentionCleanup({} as Env)).toBeNull();
   });
 
-  it('rejects expired chat media download while keeping profile avatars accessible beyond 20 days', async () => {
-    const oldCreatedMs = Date.now() - AUTO_DELETE_RETENTION_MS - 60_000;
-    const freshCreatedMs = Date.now() - 24 * 60 * 60 * 1000;
+  it('keeps chat videos, images, and profile avatars accessible well beyond 20 days', async () => {
+    const oldCreatedMs = Date.now() - 120 * 24 * 60 * 60 * 1000;
 
     const db = {
       findMediaObjectById: async (mediaId: string) => {
-        if (mediaId === 'expired-video') {
+        if (mediaId === 'old-video') {
           return {
-            id: 'expired-video',
+            id: 'old-video',
             owner_user_id: 'user-a',
             conversation_id: 'conv-1',
             category: 'video',
             storage_bucket: 'my-chatting-pro-media',
-            storage_path: 'conversations/conv-1/videos/expired-video.mp4',
+            storage_path: 'conversations/conv-1/videos/old-video.mp4',
             original_filename: 'clip.mp4',
             mime_type: 'video/mp4',
             size_bytes: 2048,
@@ -184,21 +82,6 @@ describe('20-Day Automatic Retention & Auto-Delete System', () => {
             size_bytes: 1024,
             upload_status: 'completed',
             created_at_ms: oldCreatedMs,
-          };
-        }
-        if (mediaId === 'fresh-image') {
-          return {
-            id: 'fresh-image',
-            owner_user_id: 'user-a',
-            conversation_id: 'conv-1',
-            category: 'image',
-            storage_bucket: 'my-chatting-pro-media',
-            storage_path: 'conversations/conv-1/images/fresh-image.jpg',
-            original_filename: 'pic.jpg',
-            mime_type: 'image/jpeg',
-            size_bytes: 1024,
-            upload_status: 'completed',
-            created_at_ms: freshCreatedMs,
           };
         }
         return null;
@@ -226,17 +109,81 @@ describe('20-Day Automatic Retention & Auto-Delete System', () => {
 
     const mediaService = new MediaService(env, db, storage);
 
-    await expect(mediaService.issueSignedDownloadUrl('expired-video', 'user-a')).rejects.toMatchObject({
-      statusCode: 404,
-      code: 'media_not_found',
-    });
+    const videoSigned = await mediaService.issueSignedDownloadUrl('old-video', 'user-b');
+    expect(videoSigned.mediaId).toBe('old-video');
+    expect(videoSigned.downloadUrl).toContain('old-video.mp4');
 
     const avatarSigned = await mediaService.issueSignedDownloadUrl('old-avatar', 'user-b');
     expect(avatarSigned.mediaId).toBe('old-avatar');
     expect(avatarSigned.downloadUrl).toContain('old-avatar.jpg');
+  });
 
-    const freshSigned = await mediaService.issueSignedDownloadUrl('fresh-image', 'user-b');
-    expect(freshSigned.mediaId).toBe('fresh-image');
-    expect(freshSigned.downloadUrl).toContain('fresh-image.jpg');
+  it('wipes all non-profile storage objects, chats, and calls for the requesting user on demand', async () => {
+    const deletedBuckets: Array<{ bucket: string; paths: string[] }> = [];
+    const wipeCalls: Array<{ userId: string; mediaIds: string[]; nowMs: number }> = [];
+
+    const db = {
+      listUserNonProfileMediaPaths: async (userId: string) => {
+        expect(userId).toBe('user-a');
+        return [
+          {
+            id: 'm-img-1',
+            storage_bucket: 'my-chatting-pro-media',
+            storage_path: 'conversations/c1/images/m-img-1.jpg',
+          },
+          {
+            id: 'm-vid-2',
+            storage_bucket: '',
+            storage_path: 'conversations/c2/videos/m-vid-2.mp4',
+          },
+        ];
+      },
+      wipeAllUserMediaAndChats: async (userId: string, purgedMediaIds: string[], nowMs: number) => {
+        wipeCalls.push({ userId, mediaIds: purgedMediaIds, nowMs });
+        return {
+          wipedAtMs: nowMs,
+          clearedConversations: 4,
+          deletedCalls: 7,
+          deletedMediaObjects: purgedMediaIds.length,
+        };
+      },
+    } as unknown as DatabaseClient;
+
+    const storage = {
+      deleteObjects: async (bucket: string, paths: string[]) => {
+        deletedBuckets.push({ bucket, paths });
+      },
+    } as unknown as StorageClient;
+
+    const result = await wipeUserMediaAndChats(
+      { SUPABASE_STORAGE_BUCKET: 'my-chatting-pro-media' },
+      db,
+      storage,
+      'user-a',
+      1_900_000_000_000
+    );
+
+    expect(deletedBuckets).toEqual([
+      {
+        bucket: 'my-chatting-pro-media',
+        paths: [
+          'conversations/c1/images/m-img-1.jpg',
+          'conversations/c2/videos/m-vid-2.mp4',
+        ],
+      },
+    ]);
+    expect(wipeCalls).toEqual([
+      {
+        userId: 'user-a',
+        mediaIds: ['m-img-1', 'm-vid-2'],
+        nowMs: 1_900_000_000_000,
+      },
+    ]);
+    expect(result).toEqual({
+      wipedAtMs: 1_900_000_000_000,
+      clearedConversations: 4,
+      deletedCalls: 7,
+      deletedMediaObjects: 2,
+    });
   });
 });

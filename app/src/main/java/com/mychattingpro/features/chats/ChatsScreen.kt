@@ -1,9 +1,15 @@
 package com.mychattingpro.features.chats
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
@@ -37,6 +46,11 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Report
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -44,6 +58,7 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,19 +87,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.mychattingpro.core.common.CacheManager
+import com.mychattingpro.core.common.findActivity
 import com.mychattingpro.core.localization.AppLanguage
 import com.mychattingpro.core.localization.DateTimeFormatters
 import com.mychattingpro.core.network.NetworkModule
+import com.mychattingpro.core.theme.OnlineGreen
+import com.mychattingpro.core.theme.ReadTickCyan
 import com.mychattingpro.domain.models.Conversation
+import com.mychattingpro.domain.models.MessageStatus
 import com.mychattingpro.domain.models.MessageType
+import com.mychattingpro.features.ai.AiListPreview
+import com.mychattingpro.features.ai.GtsacmAiOrb
+import com.mychattingpro.features.ai.GtsacmAiSettingsStore
 import com.mychattingpro.features.common.ConversationActionModals
 import com.mychattingpro.features.common.ConversationActionsDropdownMenu
 import com.mychattingpro.features.common.ConversationMenuCallbacks
@@ -91,6 +112,7 @@ import com.mychattingpro.features.common.NetworkStatusBanner
 import com.mychattingpro.features.common.PresenceBadge
 import com.mychattingpro.features.common.UserAvatar
 import com.mychattingpro.features.common.rememberConversationMenuController
+import com.mychattingpro.features.notifications.AppNotificationManager
 import kotlinx.coroutines.launch
 
 private const val WEBSITE_URL = "https://sites.google.com/view/you-pr/%E0%A6%B9%E0%A6%AE"
@@ -104,10 +126,14 @@ fun ChatsScreen(
     onOpenConversation: (Conversation) -> Unit,
     onOpenPrivateChat: () -> Unit = {},
     onOpenOwnerMonitor: () -> Unit = {},
+    onOpenOwnerReports: () -> Unit = {},
+    onOpenGtsacmAi: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
-    onOpenCallHistory: () -> Unit = {}
+    onOpenCallHistory: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {}
 ) {
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val lastMessageStatuses by viewModel.lastMessageStatuses.collectAsStateWithLifecycle()
     val unreadAlertsCount by viewModel.unreadSecurityAlertsCount.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
@@ -122,14 +148,44 @@ fun ChatsScreen(
     val scope = rememberCoroutineScope()
     val menuController = rememberConversationMenuController()
 
-    DisposableEffect(lifecycleOwner) {
+    val bgBannerDismissed by viewModel.bgAlertBannerDismissed.collectAsStateWithLifecycle()
+    val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
+
+    var hasPostNotifPermission by remember {
+        mutableStateOf(AppNotificationManager.hasNotificationPermission(context))
+    }
+    var canUseFullScreenCalls by remember { mutableStateOf(AppNotificationManager.canUseFullScreenIntent(context)) }
+    var ignoringBattery by remember { mutableStateOf(AppNotificationManager.isIgnoringBatteryOptimizations(context)) }
+    var showBgReadinessDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(canUseFullScreenCalls, ignoringBattery) {
+        if (canUseFullScreenCalls && ignoringBattery) {
+            showBgReadinessDialog = false
+        }
+    }
+
+    val aiSettingsStore = remember(context) { GtsacmAiSettingsStore(context) }
+    var aiListPreview by remember { mutableStateOf(aiSettingsStore.loadListPreview()) }
+
+    DisposableEffect(lifecycleOwner, aiSettingsStore) {
+        val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            aiListPreview = aiSettingsStore.loadListPreview()
+        }
+        aiSettingsStore.registerChangeListener(prefListener)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refresh()
+                aiListPreview = aiSettingsStore.loadListPreview()
+                hasPostNotifPermission = AppNotificationManager.hasNotificationPermission(context)
+                canUseFullScreenCalls = AppNotificationManager.canUseFullScreenIntent(context)
+                ignoringBattery = AppNotificationManager.isIgnoringBatteryOptimizations(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            aiSettingsStore.unregisterChangeListener(prefListener)
+        }
     }
 
     var menuExpanded by remember { mutableStateOf(false) }
@@ -206,10 +262,165 @@ fun ChatsScreen(
         )
     }
 
+    if (showBgReadinessDialog) {
+        AlertDialog(
+            onDismissRequest = { showBgReadinessDialog = false },
+            modifier = Modifier.testTag("chats_bg_setup_dialog"),
+            title = {
+                Text(
+                    text = stringResource(R.string.chats_bg_setup_dialog_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = stringResource(R.string.chats_bg_setup_dialog_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (canUseFullScreenCalls) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = if (canUseFullScreenCalls) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (canUseFullScreenCalls) R.string.notif_fullscreen_granted
+                                    else R.string.notif_fullscreen_needed
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (canUseFullScreenCalls) {
+                                Text(
+                                    text = stringResource(R.string.chats_bg_setup_granted_badge),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (!AppNotificationManager.openFullScreenIntentSettings(context)) {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.notif_settings_open_failed),
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("chats_bg_setup_fullscreen_btn")
+                                ) {
+                                    Text(stringResource(R.string.chats_bg_setup_allow_btn))
+                                }
+                            }
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (ignoringBattery) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = if (ignoringBattery) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (ignoringBattery) R.string.notif_battery_granted
+                                    else R.string.notif_battery_restricted
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (ignoringBattery) {
+                                Text(
+                                    text = stringResource(R.string.chats_bg_setup_granted_badge),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (!AppNotificationManager.openBatteryOptimizationSettings(context)) {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.notif_settings_open_failed),
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("chats_bg_setup_battery_btn")
+                                ) {
+                                    Text(stringResource(R.string.chats_bg_setup_allow_btn))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBgReadinessDialog = false
+                        onOpenNotificationSettings()
+                    },
+                    modifier = Modifier.testTag("chats_bg_setup_more_settings_btn")
+                ) {
+                    Text(stringResource(R.string.chats_bg_setup_more_settings))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBgReadinessDialog = false
+                        viewModel.dismissBgAlertBanner()
+                    },
+                    modifier = Modifier.testTag("chats_bg_setup_not_now_btn")
+                ) {
+                    Text(stringResource(R.string.chats_bg_setup_done_btn))
+                }
+            }
+        )
+    }
+
     val activeConversations = remember(conversations) { conversations.filterNot { it.isArchived } }
     val archivedConversations = remember(conversations) { conversations.filter { it.isArchived } }
+    val mergedActiveEntries = remember(activeConversations, aiListPreview.lastActivityAtMs) {
+        val pinned = activeConversations
+            .filter { it.isPinned }
+            .sortedByDescending { it.lastMessageAtMs ?: 0L }
+            .map { ChatsListEntry.Peer(it) }
+        val unpinnedAndAi = buildList<ChatsListEntry> {
+            activeConversations
+                .filterNot { it.isPinned }
+                .forEach { add(ChatsListEntry.Peer(it)) }
+            add(ChatsListEntry.GtsacmAi)
+        }.sortedByDescending { entry ->
+            when (entry) {
+                is ChatsListEntry.Peer -> entry.conversation.lastMessageAtMs ?: 0L
+                ChatsListEntry.GtsacmAi -> aiListPreview.lastActivityAtMs
+            }
+        }
+        pinned + unpinnedAndAi
+    }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
         CenterAlignedTopAppBar(
             navigationIcon = {
                 Box(modifier = Modifier.padding(start = 12.dp)) {
@@ -274,7 +485,7 @@ fun ChatsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Menu"
+                            contentDescription = stringResource(R.string.menu_label)
                         )
                     }
                     // Top-right 3-dot Menu: Clear Cache, Details, Private Chat, App Usage Monitor (Owner)
@@ -282,6 +493,17 @@ fun ChatsScreen(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                GtsacmAiOrb(size = 24.dp, pulsing = false)
+                            },
+                            text = { Text(stringResource(R.string.gtsacm_ai_name)) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenGtsacmAi()
+                            },
+                            modifier = Modifier.testTag("menu_gtsacm_ai")
+                        )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.menu_clear_cache)) },
                             onClick = {
@@ -295,12 +517,14 @@ fun ChatsScreen(
                             onClick = {
                                 menuExpanded = false
                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(WEBSITE_URL)).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    if (context.findActivity() == null) {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
                                 }
                                 runCatching { context.startActivity(intent) }.onFailure {
                                     Toast.makeText(
                                         context,
-                                        context.getString(R.string.err_network),
+                                        context.getString(R.string.err_no_browser),
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -359,112 +583,235 @@ fun ChatsScreen(
 
         NetworkStatusBanner(isOnline = isOnline, socketState = socketState)
 
-        if (conversations.isEmpty()) {
-            Column(
+        val needsBgReadinessFix = notificationsEnabled &&
+            hasPostNotifPermission &&
+            (!canUseFullScreenCalls || !ignoringBattery)
+        if (needsBgReadinessFix && bgBannerDismissed == false) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("chats_bg_readiness_banner")
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_empty_chats),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+                Row(
                     modifier = Modifier
-                        .size(180.dp)
-                        .clip(CircleShape)
-                )
-                Spacer(modifier = Modifier.height(22.dp))
-                Text(
-                    text = stringResource(R.string.empty_chats_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.empty_chats_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.chats_bg_alert_banner_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = stringResource(R.string.chats_bg_alert_banner_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    FilledTonalButton(
+                        onClick = {
+                            if (!canUseFullScreenCalls && !ignoringBattery) {
+                                showBgReadinessDialog = true
+                            } else if (!ignoringBattery) {
+                                if (!AppNotificationManager.openBatteryOptimizationSettings(context)) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.notif_settings_open_failed),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            } else if (!canUseFullScreenCalls) {
+                                if (!AppNotificationManager.openFullScreenIntentSettings(context)) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.notif_settings_open_failed),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("chats_bg_readiness_fix_btn")
+                    ) {
+                        Text(stringResource(R.string.chats_bg_alert_fix_btn))
+                    }
+                    IconButton(
+                        onClick = { viewModel.dismissBgAlertBanner() },
+                        modifier = Modifier.testTag("chats_bg_readiness_dismiss_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.chats_bg_alert_dismiss_cd),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 8.dp)
-            ) {
-                if (archivedConversations.isNotEmpty()) {
-                    item(key = "archived_header") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp)
+        ) {
+            if (archivedConversations.isNotEmpty()) {
+                item(key = "archived_header") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showArchivedSection = !showArchivedSection }
+                            .testTag("archived_chats_toggle")
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { showArchivedSection = !showArchivedSection }
-                                .testTag("archived_chats_toggle")
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Archive,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Text(
-                                    text = stringResource(R.string.archived_chats_header, archivedConversations.size),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    imageVector = if (showArchivedSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = null
-                                )
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                    if (showArchivedSection) {
-                        items(archivedConversations, key = { "arch_${it.id}" }) { conv ->
-                            ConversationRow(
-                                conversation = conv,
-                                myUserId = session?.userId,
-                                language = language,
-                                networkModule = networkModule,
-                                menuController = menuController,
-                                menuCallbacks = conversationCallbacks,
-                                onClick = { onOpenConversation(conv) }
+                            Icon(
+                                imageVector = Icons.Outlined.Archive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
                             )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 82.dp, end = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Text(
+                                text = stringResource(R.string.archived_chats_header, archivedConversations.size),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (showArchivedSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null
                             )
                         }
                     }
+                    HorizontalDivider()
                 }
-
-                items(activeConversations, key = { it.id }) { conv ->
-                    ConversationRow(
-                        conversation = conv,
-                        myUserId = session?.userId,
-                        language = language,
-                        networkModule = networkModule,
-                        menuController = menuController,
-                        menuCallbacks = conversationCallbacks,
-                        onClick = { onOpenConversation(conv) }
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 82.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    )
+                if (showArchivedSection) {
+                    items(archivedConversations, key = { "arch_${it.id}" }) { conv ->
+                        ConversationRow(
+                            conversation = conv,
+                            lastMessageStatus = lastMessageStatuses[conv.id],
+                            isPhoneOnline = isOnline,
+                            myUserId = session?.userId,
+                            language = language,
+                            networkModule = networkModule,
+                            menuController = menuController,
+                            menuCallbacks = conversationCallbacks,
+                            onClick = { onOpenConversation(conv) }
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 82.dp, end = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        )
+                    }
                 }
             }
+
+            items(
+                items = mergedActiveEntries,
+                key = { entry ->
+                    when (entry) {
+                        is ChatsListEntry.Peer -> entry.conversation.id
+                        ChatsListEntry.GtsacmAi -> "gtsacm_ai_row"
+                    }
+                }
+            ) { entry ->
+                when (entry) {
+                    is ChatsListEntry.Peer -> {
+                        val conv = entry.conversation
+                        ConversationRow(
+                            conversation = conv,
+                            lastMessageStatus = lastMessageStatuses[conv.id],
+                            isPhoneOnline = isOnline,
+                            myUserId = session?.userId,
+                            language = language,
+                            networkModule = networkModule,
+                            menuController = menuController,
+                            menuCallbacks = conversationCallbacks,
+                            onClick = { onOpenConversation(conv) }
+                        )
+                    }
+                    ChatsListEntry.GtsacmAi -> {
+                        GtsacmAiChatListRow(
+                            aiPreview = aiListPreview,
+                            isPhoneOnline = isOnline,
+                            language = language,
+                            onClick = onOpenGtsacmAi
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 84.dp, end = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+            }
+
+            if (conversations.isEmpty()) {
+                item(key = "empty_chats_state") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 32.dp, vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_empty_chats),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(164.dp)
+                                .clip(CircleShape)
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Text(
+                            text = stringResource(R.string.empty_chats_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.empty_chats_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+        }
+
+        Surface(
+            onClick = onOpenGtsacmAi,
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.scrim,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 16.dp)
+                .testTag("chats_gtsacm_ai_fab")
+        ) {
+            GtsacmAiOrb(size = 64.dp, pulsing = true)
         }
     }
 }
@@ -472,6 +819,8 @@ fun ChatsScreen(
 @Composable
 private fun ConversationRow(
     conversation: Conversation,
+    lastMessageStatus: MessageStatus?,
+    isPhoneOnline: Boolean,
     myUserId: String?,
     language: AppLanguage,
     networkModule: NetworkModule,
@@ -564,58 +913,107 @@ private fun ConversationRow(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (conversation.lastMessageSenderId != null && conversation.lastMessageSenderId == myUserId) {
-                    Icon(
-                        imageVector = Icons.Rounded.DoneAll,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                val isOwnLastMessage = conversation.lastMessageSenderId != null && conversation.lastMessageSenderId == myUserId
+                val hasUnsentOwnMessage = lastMessageStatus == MessageStatus.SENDING ||
+                    (lastMessageStatus == MessageStatus.FAILED && !isPhoneOnline)
+                if (isOwnLastMessage || hasUnsentOwnMessage) {
+                    val effectiveStatus = lastMessageStatus ?: MessageStatus.SENT
+                    when {
+                        effectiveStatus == MessageStatus.SENDING ||
+                            (effectiveStatus == MessageStatus.FAILED && !isPhoneOnline) -> Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = stringResource(R.string.msg_status_sending),
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        effectiveStatus == MessageStatus.READ -> Icon(
+                            imageVector = Icons.Rounded.DoneAll,
+                            contentDescription = stringResource(R.string.msg_status_read),
+                            modifier = Modifier.size(16.dp),
+                            tint = ReadTickCyan
+                        )
+                        effectiveStatus == MessageStatus.DELIVERED -> Icon(
+                            imageVector = Icons.Rounded.DoneAll,
+                            contentDescription = stringResource(R.string.msg_status_delivered),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        effectiveStatus == MessageStatus.FAILED -> Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = stringResource(R.string.msg_status_failed),
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Rounded.Done,
+                            contentDescription = stringResource(R.string.msg_status_sent),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Spacer(modifier = Modifier.width(4.dp))
                 }
 
-                when (conversation.lastMessageType) {
-                    MessageType.IMAGE -> {
-                        Icon(
-                            Icons.Rounded.Image,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                val isDeletedPreview = conversation.lastMessagePreview == "Message deleted"
+                if (!isDeletedPreview) {
+                    when (conversation.lastMessageType) {
+                        MessageType.IMAGE -> {
+                            Icon(
+                                Icons.Rounded.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        MessageType.VIDEO -> {
+                            Icon(
+                                Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        MessageType.VOICE, MessageType.AUDIO -> {
+                            Icon(
+                                Icons.Rounded.Mic,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        MessageType.FILE -> {
+                            Icon(
+                                Icons.Rounded.InsertDriveFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        else -> Unit
                     }
-                    MessageType.VIDEO -> {
-                        Icon(
-                            Icons.Rounded.Videocam,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    MessageType.VOICE, MessageType.AUDIO -> {
-                        Icon(
-                            Icons.Rounded.Mic,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    MessageType.FILE -> {
-                        Icon(
-                            Icons.Rounded.InsertDriveFile,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    else -> Unit
+                }
+
+                val previewText = when {
+                    isDeletedPreview -> stringResource(R.string.msg_deleted_placeholder)
+                    conversation.lastMessagePreview == "Photo" && conversation.lastMessageType == MessageType.IMAGE ->
+                        stringResource(R.string.reply_quoted_photo)
+                    conversation.lastMessagePreview == "Video" && conversation.lastMessageType == MessageType.VIDEO ->
+                        stringResource(R.string.reply_quoted_video)
+                    conversation.lastMessagePreview == "Voice message" && conversation.lastMessageType == MessageType.VOICE ->
+                        stringResource(R.string.reply_quoted_voice)
+                    conversation.lastMessagePreview == "Audio file" && conversation.lastMessageType == MessageType.AUDIO ->
+                        stringResource(R.string.reply_quoted_audio)
+                    conversation.lastMessagePreview == "Document / File" && conversation.lastMessageType == MessageType.FILE ->
+                        stringResource(R.string.reply_quoted_file)
+                    else -> conversation.lastMessagePreview ?: conversation.peerAbout
                 }
 
                 Text(
-                    text = conversation.lastMessagePreview ?: conversation.peerAbout,
+                    text = previewText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -658,7 +1056,7 @@ private fun ConversationRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Chat Options",
+                    contentDescription = stringResource(R.string.chat_options_desc),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -670,6 +1068,94 @@ private fun ConversationRow(
                 onDismiss = { rowMenuExpanded = false },
                 isPrivate = false
             )
+        }
+    }
+}
+
+private sealed interface ChatsListEntry {
+    data class Peer(val conversation: Conversation) : ChatsListEntry
+    data object GtsacmAi : ChatsListEntry
+}
+
+@Composable
+private fun GtsacmAiChatListRow(
+    aiPreview: AiListPreview,
+    isPhoneOnline: Boolean,
+    language: AppLanguage,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val timeText = remember(aiPreview.lastActivityAtMs, language) {
+        if (aiPreview.lastActivityAtMs > 0L) {
+            DateTimeFormatters.formatChatListTime(context, aiPreview.lastActivityAtMs, language)
+        } else {
+            ""
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("chat_item_gtsacm_ai"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.size(56.dp)) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.scrim,
+                modifier = Modifier.size(54.dp)
+            ) {
+                GtsacmAiOrb(size = 54.dp, pulsing = false)
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(15.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(OnlineGreen)
+                        .border(0.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = stringResource(R.string.gtsacm_ai_name),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                PresenceBadge(isOnline = true)
+            }
+            if (timeText.isNotBlank()) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = timeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

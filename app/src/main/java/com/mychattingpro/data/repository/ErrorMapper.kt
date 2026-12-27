@@ -40,7 +40,7 @@ class ErrorMapper(
             if (networkMonitor == null || !networkMonitor.isOnline.value) {
                 return AppError.NetworkUnavailable
             }
-            return AppError.ServerError("Connection interrupted while reaching server. Please try again.")
+            return AppError.ServerError()
         }
         if (throwable is HttpException) {
             val body = runCatching { throwable.response()?.errorBody()?.string() }.getOrNull()
@@ -77,6 +77,17 @@ class ErrorMapper(
                 "user_blocked" -> AppError.UserBlocked
                 "conversation_in_private_chat" -> AppError.ConversationInPrivateChat
                 "cannot_move_native_private_chat" -> AppError.CannotMoveNativePrivateChat
+                "account_suspended" -> AppError.AccountSuspended
+                "cannot_suspend_owner", "cannot_moderate_owner" -> AppError.CannotModerateOwner
+                "invalid_email" -> AppError.InvalidEmail
+                "email_already_in_use" -> AppError.EmailAlreadyInUse
+                "email_not_set" -> AppError.EmailNotSet
+                "email_not_configured" -> AppError.EmailNotConfigured
+                "email_send_failed" -> AppError.EmailSendFailed
+                "invalid_otp" -> AppError.InvalidOtp
+                "otp_expired" -> AppError.OtpExpired
+                "otp_locked" -> AppError.OtpLocked
+                "maintenance_mode" -> AppError.MaintenanceMode
                 else -> when (throwable.code()) {
                     401 -> when {
                         path.contains("/auth/login") || path.contains("/pin/change") ||
@@ -86,6 +97,7 @@ class ErrorMapper(
                     403 -> AppError.ServerError(parsed?.message)
                     404 -> when {
                         path.contains("/auth/") || path.contains("/users/search") -> AppError.AccountNotFound
+                        path.contains("/owner/") -> AppError.OwnerBackendUpdateRequired
                         else -> AppError.ServerError(parsed?.message)
                     }
                     409 -> AppError.ServerError(parsed?.message)

@@ -7,10 +7,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +48,7 @@ import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
@@ -92,16 +99,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -136,6 +152,7 @@ import com.mychattingpro.features.common.NetworkStatusBanner
 import com.mychattingpro.features.common.UserAvatar
 import com.mychattingpro.features.common.rememberConversationMenuController
 import com.mychattingpro.features.media.MediaUploadHelper
+import java.io.File
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -183,6 +200,7 @@ fun ChatDetailScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
     val scrollScope = rememberCoroutineScope()
+    val composerFocusRequester = remember { FocusRequester() }
     val menuController = rememberConversationMenuController()
 
     DisposableEffect(lifecycleOwner) {
@@ -206,6 +224,7 @@ fun ChatDetailScreen(
     var showConversationMenu by remember { mutableStateOf(false) }
     var showMicRationale by remember { mutableStateOf(false) }
     var previewCaption by remember { mutableStateOf("") }
+    var pendingGallerySaveMessage by remember { mutableStateOf<Message?>(null) }
     val messagesById = remember(messages) { messages.associateBy { it.id } }
     val messageIndexById = remember(timelineItems) {
         timelineItems.mapIndexedNotNull { index, item ->
@@ -281,6 +300,27 @@ fun ChatDetailScreen(
         }
     }
 
+    val galleryWritePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pendingMsg = pendingGallerySaveMessage
+        pendingGallerySaveMessage = null
+        if (granted && pendingMsg != null) {
+            viewModel.saveMediaToGallery(pendingMsg)
+        } else if (!granted) {
+            Toast.makeText(context, context.getString(R.string.perm_denied), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun triggerSaveToGallery(targetMessage: Message) {
+        if (MediaUploadHelper.hasGalleryWritePermission(context)) {
+            viewModel.saveMediaToGallery(targetMessage)
+        } else {
+            pendingGallerySaveMessage = targetMessage
+            galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+
     // Scroll to bottom on initial load or when a new message or call log arrives while near bottom
     LaunchedEffect(timelineItems.size) {
         if (timelineItems.isNotEmpty() && !uiState.isLoadingOlder) {
@@ -346,15 +386,75 @@ fun ChatDetailScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AsyncImage(
-                        model = previewUri,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
+                    val videoPreviewThumb by produceState<File?>(
+                        initialValue = null,
+                        key1 = previewUri,
+                        key2 = uiState.pendingMediaIsVideo
+                    ) {
+                        value = if (uiState.pendingMediaIsVideo) {
+                            MediaUploadHelper.getOrExtractVideoThumbnailFromUri(context, previewUri)
+                        } else {
+                            null
+                        }
+                    }
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 140.dp, max = 280.dp)
+                            .heightIn(min = 150.dp, max = 280.dp)
                             .clip(RoundedCornerShape(14.dp))
-                    )
+                            .background(
+                                if (uiState.pendingMediaIsVideo) Color.Black.copy(alpha = 0.88f)
+                                else Color.Transparent
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!uiState.pendingMediaIsVideo) {
+                            AsyncImage(
+                                model = previewUri,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            if (videoPreviewThumb != null) {
+                                AsyncImage(
+                                    model = videoPreviewThumb,
+                                    contentDescription = stringResource(R.string.attach_video),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(220.dp)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(200.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Color.White.copy(alpha = 0.7f),
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.6f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = stringResource(R.string.attach_video),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = previewCaption,
                         onValueChange = { previewCaption = it },
@@ -386,6 +486,7 @@ fun ChatDetailScreen(
 
     dangerousFileConfirmMessage?.let { msg ->
         val filename = msg.media?.originalFilename ?: "file"
+        val isApk = MediaUploadHelper.isApkFile(filename, msg.media?.mimeType)
         val ext = filename.substringAfterLast('.', "").uppercase()
         AlertDialog(
             onDismissRequest = { dangerousFileConfirmMessage = null },
@@ -396,7 +497,11 @@ fun ChatDetailScreen(
                     dangerousFileConfirmMessage = null
                     viewModel.downloadAndOpenFile(msg)
                 }) {
-                    Text(stringResource(R.string.action_download_open))
+                    Text(
+                        stringResource(
+                            if (isApk) R.string.action_download_apk else R.string.action_download_open
+                        )
+                    )
                 }
             },
             dismissButton = {
@@ -409,8 +514,8 @@ fun ChatDetailScreen(
 
     selectedMessageForDetails?.let { msg ->
         val saveHandler: (() -> Unit)? = when {
-            msg.type == MessageType.IMAGE && msg.deletedForAllAtMs == null -> {
-                { viewModel.saveImageToGallery(msg) }
+            (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) && msg.deletedForAllAtMs == null -> {
+                { triggerSaveToGallery(msg) }
             }
             msg.media != null && msg.type != MessageType.VOICE && msg.type != MessageType.AUDIO && msg.deletedForAllAtMs == null -> {
                 {
@@ -798,7 +903,7 @@ fun ChatDetailScreen(
                             onClick = { showConversationMenu = true },
                             modifier = Modifier.testTag("chat_safety_menu_button")
                         ) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Options")
+                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.chat_options_desc))
                         }
                         val activeConv = conversation ?: com.mychattingpro.domain.models.Conversation(
                             id = viewModel.conversationId,
@@ -944,6 +1049,20 @@ fun ChatDetailScreen(
                                         filePicker.launch(arrayOf("*/*"))
                                     }
                                 )
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(Icons.Rounded.Android, contentDescription = null) },
+                                    text = { Text(stringResource(R.string.attach_apk)) },
+                                    onClick = {
+                                        showAttachmentMenu = false
+                                        filePicker.launch(
+                                            arrayOf(
+                                                "application/vnd.android.package-archive",
+                                                "application/octet-stream",
+                                                "*/*"
+                                            )
+                                        )
+                                    }
+                                )
                             }
                         }
 
@@ -955,6 +1074,7 @@ fun ChatDetailScreen(
                             shape = RoundedCornerShape(24.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .focusRequester(composerFocusRequester)
                                 .testTag("chat_message_input")
                         )
 
@@ -967,7 +1087,7 @@ fun ChatDetailScreen(
                                     .size(48.dp)
                                     .testTag("chat_send_button")
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
+                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = stringResource(R.string.action_send))
                             }
                         } else {
                             FilledIconButton(
@@ -1081,7 +1201,10 @@ fun ChatDetailScreen(
                                     repliedMessage = repliedMessage,
                                     myUserId = viewModel.myUserId,
                                     peerName = peerName,
+                                    peerAvatarMediaId = conversation?.peerAvatarMediaId,
                                     isMine = isMine,
+                                    isPhoneOnline = isOnline,
+                                    canSwipeToReply = msg.deletedForAllAtMs == null && !isBlockedByMe && !hasBlockedMe,
                                     language = language,
                                     networkModule = networkModule,
                                     uploadProgress = uploadProgress,
@@ -1093,6 +1216,12 @@ fun ChatDetailScreen(
                                     hasAudioError = hasAudioError,
                                     isDownloading = uiState.downloadingMessageId == msg.id,
                                     onLongPress = { selectedMessageForDetails = msg },
+                                    onSwipeReply = {
+                                        viewModel.startReply(msg)
+                                        if (!voiceState.isRecording && voiceState.recordedFile == null) {
+                                            runCatching { composerFocusRequester.requestFocus() }
+                                        }
+                                    },
                                     onClickQuotedReply = {
                                         val targetIdx = msg.replyToMessageId?.let { messageIndexById[it] }
                                         if (targetIdx != null) {
@@ -1102,6 +1231,7 @@ fun ChatDetailScreen(
                                     onRetry = { viewModel.retryMessage(msg) },
                                     onCancelUpload = { viewModel.cancelUpload(msg.clientMessageId) },
                                     onSeekAudio = { posMs -> viewModel.seekVoiceMessage(msg.id, posMs) },
+                                    onLoadVideoThumbnail = { videoMsg -> viewModel.loadVideoThumbnail(videoMsg) },
                                     onOpenMedia = {
                                         if (msg.type == MessageType.VOICE || msg.type == MessageType.AUDIO) {
                                             viewModel.toggleVoiceMessagePlayback(msg)
@@ -1243,7 +1373,7 @@ private fun ChatCallTimelineCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "$statusText • ${DateTimeFormatters.formatTimeOnly(call.startedAtMs, language)}",
+                        text = "$statusText • ${DateTimeFormatters.formatExactDateTime(call.startedAtMs, language)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1312,7 +1442,10 @@ private fun MessageBubble(
     repliedMessage: Message?,
     myUserId: String?,
     peerName: String,
+    peerAvatarMediaId: String?,
     isMine: Boolean,
+    isPhoneOnline: Boolean,
+    canSwipeToReply: Boolean,
     language: AppLanguage,
     networkModule: NetworkModule,
     uploadProgress: Float?,
@@ -1324,10 +1457,12 @@ private fun MessageBubble(
     hasAudioError: Boolean,
     isDownloading: Boolean,
     onLongPress: () -> Unit,
+    onSwipeReply: () -> Unit,
     onClickQuotedReply: () -> Unit,
     onRetry: () -> Unit,
     onCancelUpload: () -> Unit,
     onSeekAudio: (Long) -> Unit,
+    onLoadVideoThumbnail: suspend (Message) -> File?,
     onOpenMedia: () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -1337,36 +1472,138 @@ private fun MessageBubble(
     }
     val contentColor = if (isMine) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val swipeScope = rememberCoroutineScope()
+    val swipeOffset = remember(message.id) { Animatable(0f) }
+    var triggeredHaptic by remember(message.id) { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
+    val triggerDistancePx = with(density) { 52.dp.toPx() }
+    val maxSwipePx = with(density) { 78.dp.toPx() }
+    val replyProgress = (swipeOffset.value / triggerDistancePx).coerceIn(0f, 1f)
+    val isReplyReady = swipeOffset.value >= triggerDistancePx
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .draggable(
+                orientation = Orientation.Horizontal,
+                enabled = canSwipeToReply,
+                state = rememberDraggableState { delta ->
+                    val current = swipeOffset.value
+                    val nextRaw = if (delta > 0f && current >= triggerDistancePx) {
+                        current + delta * 0.35f
+                    } else {
+                        current + delta
+                    }
+                    val clamped = nextRaw.coerceIn(0f, maxSwipePx)
+                    if (clamped >= triggerDistancePx && !triggeredHaptic) {
+                        triggeredHaptic = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    } else if (clamped < triggerDistancePx * 0.85f) {
+                        triggeredHaptic = false
+                    }
+                    swipeScope.launch { swipeOffset.snapTo(clamped) }
+                },
+                onDragStopped = {
+                    val shouldReply = swipeOffset.value >= triggerDistancePx
+                    triggeredHaptic = false
+                    if (shouldReply) {
+                        onSwipeReply()
+                    }
+                    swipeScope.launch {
+                        swipeOffset.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        )
+                    }
+                }
+            )
     ) {
-        Surface(
-            color = bubbleColor,
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isMine) 18.dp else 4.dp,
-                bottomEnd = if (isMine) 4.dp else 18.dp
-            ),
-            tonalElevation = if (isMine) 0.dp else 2.dp,
-            shadowElevation = 1.dp,
-            modifier = Modifier
-                .widthIn(max = 310.dp)
-                .combinedClickable(
-                    onClick = {
-                        val canPlayLocalAudio =
-                            (message.type == MessageType.VOICE || message.type == MessageType.AUDIO) &&
-                                !message.localUri.isNullOrBlank()
-                        if ((message.media != null || canPlayLocalAudio) && message.deletedForAllAtMs == null) {
-                            onOpenMedia()
+        if (replyProgress > 0.04f) {
+            Box(
+                modifier = Modifier
+                    .align(AbsoluteAlignment.CenterLeft)
+                    .padding(start = 6.dp)
+                    .size(34.dp)
+                    .graphicsLayer {
+                        val scale = 0.55f + 0.45f * replyProgress + if (isReplyReady) 0.1f else 0f
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = replyProgress
+                    }
+                    .clip(CircleShape)
+                    .background(
+                        if (isReplyReady) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
                         }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Reply,
+                    contentDescription = stringResource(R.string.msg_swipe_reply_cd),
+                    tint = if (isReplyReady) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    onLongClick = onLongPress
+                    modifier = Modifier.size(18.dp)
                 )
-                .testTag("message_bubble_${message.id}")
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = swipeOffset.value },
+            horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
         ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = if (isMine) Arrangement.End else Arrangement.spacedBy(8.dp)
+            ) {
+                if (!isMine) {
+                    UserAvatar(
+                        displayName = peerName,
+                        avatarMediaId = peerAvatarMediaId,
+                        networkModule = networkModule,
+                        size = 30.dp,
+                        isOnline = false,
+                        showOfflineDot = false,
+                        enablePreviewOnTap = false
+                    )
+                }
+                Surface(
+                    color = bubbleColor,
+                    shape = RoundedCornerShape(
+                        topStart = if (isMine) 18.dp else 4.dp,
+                        topEnd = 18.dp,
+                        bottomStart = 18.dp,
+                        bottomEnd = if (isMine) 4.dp else 18.dp
+                    ),
+                    tonalElevation = if (isMine) 0.dp else 2.dp,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .widthIn(max = if (isMine) 310.dp else 274.dp)
+                        .combinedClickable(
+                            onClick = {
+                                val canPlayLocalAudio =
+                                    (message.type == MessageType.VOICE || message.type == MessageType.AUDIO) &&
+                                        !message.localUri.isNullOrBlank()
+                                if ((message.media != null || canPlayLocalAudio) && message.deletedForAllAtMs == null) {
+                                    onOpenMedia()
+                                }
+                            },
+                            onLongClick = onLongPress
+                        )
+                        .testTag("message_bubble_${message.id}")
+                ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 if (message.deletedForAllAtMs != null) {
                     Text(
@@ -1441,7 +1678,16 @@ private fun MessageBubble(
                     }
                     when (message.type) {
                         MessageType.IMAGE -> {
-                            val imageModel: Any? = message.media?.id?.let { networkModule.mediaContentUrl(it) }
+                            val mediaId = message.media?.id
+                            val localImageFile = remember(mediaId, message.localUri) {
+                                com.mychattingpro.core.common.OfflineMediaCache.findImageFile(
+                                    context = context,
+                                    mediaId = mediaId,
+                                    localUri = message.localUri
+                                )
+                            }
+                            val imageModel: Any? = localImageFile
+                                ?: mediaId?.let { networkModule.mediaContentUrl(it) }
                                 ?: message.localUri
                             val aspectRatio = MediaUploadHelper.computeBubbleAspectRatio(
                                 message.media?.width,
@@ -1459,13 +1705,22 @@ private fun MessageBubble(
                                     .clip(RoundedCornerShape(12.dp))
                             }
                             if (imageModel != null) {
+                                val stableKey = mediaId?.let { "media_$it" }
                                 SubcomposeAsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(imageModel)
+                                        .apply {
+                                            if (stableKey != null && localImageFile == null) {
+                                                diskCacheKey(stableKey)
+                                                memoryCacheKey(stableKey)
+                                            }
+                                        }
+                                        .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                                        .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
                                         .crossfade(true)
                                         .build(),
                                     imageLoader = networkModule.imageLoader,
-                                    contentDescription = message.media?.originalFilename ?: "Image",
+                                    contentDescription = message.media?.originalFilename ?: stringResource(R.string.reply_quoted_photo),
                                     contentScale = ContentScale.Fit,
                                     loading = {
                                         Box(
@@ -1515,46 +1770,98 @@ private fun MessageBubble(
                         }
 
                         MessageType.VIDEO -> {
-                            Surface(
-                                color = Color.Black.copy(alpha = 0.28f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                            val thumbFile by produceState<File?>(
+                                initialValue = null,
+                                key1 = message.id,
+                                key2 = message.media?.id,
+                                key3 = message.localUri
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(contentColor.copy(alpha = 0.22f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = contentColor)
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = message.media?.originalFilename ?: stringResource(R.string.attach_video),
-                                            color = contentColor,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val durationLabel = message.media?.durationMs
-                                            ?.takeIf { it > 0L }
-                                            ?.let { DateTimeFormatters.formatDuration(it / 1000L) }
-                                        val sizeLabel = message.media?.sizeBytes?.let { MediaUploadHelper.formatFileSize(it) }
-                                        val metaText = listOfNotNull(durationLabel, sizeLabel).joinToString(" • ")
-                                        if (metaText.isNotBlank()) {
-                                            Text(
-                                                text = metaText,
-                                                color = contentColor.copy(alpha = 0.78f),
-                                                style = MaterialTheme.typography.labelSmall
+                                value = onLoadVideoThumbnail(message)
+                            }
+                            val aspectRatio = MediaUploadHelper.computeBubbleAspectRatio(
+                                message.media?.width,
+                                message.media?.height
+                            ) ?: (16f / 9f)
+                            val durationLabel = message.media?.durationMs
+                                ?.takeIf { it > 0L }
+                                ?.let { DateTimeFormatters.formatDuration(it / 1000L) }
+                            val sizeLabel = message.media?.sizeBytes?.let { MediaUploadHelper.formatFileSize(it) }
+                            val metaText = listOfNotNull(durationLabel, sizeLabel).joinToString(" • ")
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(aspectRatio)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.85f))
+                            ) {
+                                if (thumbFile != null) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(thumbFile)
+                                            .crossfade(true)
+                                            .build(),
+                                        imageLoader = networkModule.imageLoader,
+                                        contentDescription = message.media?.originalFilename
+                                            ?: stringResource(R.string.attach_video),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    Color.Transparent,
+                                                    Color.Black.copy(alpha = 0.72f)
+                                                )
                                             )
-                                        }
+                                        )
+                                )
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.6f),
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .align(Alignment.Center)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = stringResource(R.string.attach_video),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(32.dp)
+                                        )
                                     }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = metaText.ifBlank {
+                                            message.media?.originalFilename ?: stringResource(R.string.attach_video)
+                                        },
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                             if (!message.bodyText.isNullOrBlank()) {
@@ -1597,7 +1904,7 @@ private fun MessageBubble(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = if (message.type == MessageType.VOICE) stringResource(R.string.attach_voice)
-                                            else (message.media?.originalFilename ?: "Audio"),
+                                            else (message.media?.originalFilename ?: stringResource(R.string.reply_quoted_audio)),
                                             color = contentColor,
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Medium,
@@ -1639,20 +1946,33 @@ private fun MessageBubble(
 
                         MessageType.FILE -> {
                             val media = message.media
+                            val isApk = media != null && MediaUploadHelper.isApkFile(media.originalFilename, media.mimeType)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(vertical = 4.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.InsertDriveFile,
-                                    contentDescription = null,
-                                    tint = contentColor,
-                                    modifier = Modifier.size(34.dp)
-                                )
+                                Surface(
+                                    color = if (isApk) {
+                                        OnlineGreen.copy(alpha = if (isMine) 0.25f else 0.16f)
+                                    } else {
+                                        contentColor.copy(alpha = 0.12f)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isApk) Icons.Rounded.Android else Icons.Rounded.InsertDriveFile,
+                                            contentDescription = null,
+                                            tint = if (isApk && !isMine) OnlineGreen else contentColor,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = media?.originalFilename ?: "File",
+                                        text = media?.originalFilename ?: stringResource(R.string.reply_quoted_file),
                                         color = contentColor,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
@@ -1661,12 +1981,14 @@ private fun MessageBubble(
                                     )
                                     val sizeLabel = media?.sizeBytes?.let { MediaUploadHelper.formatFileSize(it) }.orEmpty()
                                     val extLabel = media?.originalFilename?.substringAfterLast('.', "")?.uppercase().orEmpty()
+                                        .ifBlank { if (isApk) "APK" else "" }
                                     Text(
                                         text = listOf(extLabel, sizeLabel).filter { it.isNotBlank() }.joinToString(" • "),
-                                        color = contentColor.copy(alpha = 0.75f),
+                                        color = contentColor.copy(alpha = 0.78f),
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(6.dp))
                                 if (isDownloading) {
                                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = contentColor)
                                 } else {
@@ -1708,37 +2030,38 @@ private fun MessageBubble(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = DateTimeFormatters.formatTimeOnly(message.createdAtMs, language),
+                        text = DateTimeFormatters.formatExactDateTime(message.createdAtMs, language),
                         style = MaterialTheme.typography.labelSmall,
-                        color = contentColor.copy(alpha = 0.75f)
+                        color = contentColor.copy(alpha = 0.78f)
                     )
                     if (isMine) {
-                        when (message.status) {
-                            MessageStatus.SENDING -> Icon(
+                        when {
+                            message.status == MessageStatus.SENDING ||
+                                (message.status == MessageStatus.FAILED && !isPhoneOnline) -> Icon(
                                 Icons.Rounded.Schedule,
                                 contentDescription = stringResource(R.string.msg_status_sending),
-                                modifier = Modifier.size(14.dp),
-                                tint = contentColor.copy(alpha = 0.75f)
+                                modifier = Modifier.size(15.dp),
+                                tint = contentColor.copy(alpha = 0.80f)
                             )
-                            MessageStatus.SENT -> Icon(
+                            message.status == MessageStatus.SENT -> Icon(
                                 Icons.Rounded.Done,
                                 contentDescription = stringResource(R.string.msg_status_sent),
                                 modifier = Modifier.size(15.dp),
                                 tint = contentColor.copy(alpha = 0.85f)
                             )
-                            MessageStatus.DELIVERED -> Icon(
+                            message.status == MessageStatus.DELIVERED -> Icon(
                                 Icons.Rounded.DoneAll,
                                 contentDescription = stringResource(R.string.msg_status_delivered),
                                 modifier = Modifier.size(15.dp),
                                 tint = contentColor.copy(alpha = 0.85f)
                             )
-                            MessageStatus.READ -> Icon(
+                            message.status == MessageStatus.READ -> Icon(
                                 Icons.Rounded.DoneAll,
                                 contentDescription = stringResource(R.string.msg_status_read),
                                 modifier = Modifier.size(15.dp),
                                 tint = ReadTickCyan
                             )
-                            MessageStatus.FAILED -> Icon(
+                            else -> Icon(
                                 Icons.Rounded.ErrorOutline,
                                 contentDescription = stringResource(R.string.msg_status_failed),
                                 modifier = Modifier.size(15.dp),
@@ -1748,9 +2071,10 @@ private fun MessageBubble(
                     }
                 }
             }
+            }
         }
 
-        if (message.status == MessageStatus.FAILED && isMine) {
+        if (message.status == MessageStatus.FAILED && isMine && isPhoneOnline) {
             TextButton(
                 onClick = onRetry,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -1760,6 +2084,7 @@ private fun MessageBubble(
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(stringResource(R.string.action_retry), style = MaterialTheme.typography.labelMedium)
             }
+        }
         }
     }
 }
@@ -1802,14 +2127,14 @@ private fun VoiceRecordingBar(
                     onClick = onStop,
                     modifier = Modifier.testTag("voice_stop_button")
                 ) {
-                    Icon(Icons.Rounded.Stop, contentDescription = "Stop")
+                    Icon(Icons.Rounded.Stop, contentDescription = stringResource(R.string.action_stop))
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 FilledIconButton(
                     onClick = onSend,
                     modifier = Modifier.testTag("voice_send_now_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = stringResource(R.string.action_send))
                 }
             } else {
                 IconButton(
@@ -1818,14 +2143,14 @@ private fun VoiceRecordingBar(
                 ) {
                     Icon(
                         if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = "Preview"
+                        contentDescription = stringResource(R.string.action_preview)
                     )
                 }
                 FilledIconButton(
                     onClick = onSend,
                     modifier = Modifier.testTag("voice_send_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = stringResource(R.string.action_send))
                 }
             }
         }

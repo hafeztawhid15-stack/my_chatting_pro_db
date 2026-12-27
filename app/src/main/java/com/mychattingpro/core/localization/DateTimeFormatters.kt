@@ -24,7 +24,7 @@ object DateTimeFormatters {
         val msgCal = Calendar.getInstance().apply { timeInMillis = utcMillis }
         return when {
             isSameDay(nowCal, msgCal) -> formatTimeOnly(utcMillis, language)
-            isYesterday(nowCal, msgCal) -> context.getString(R.string.date_yesterday)
+            isYesterday(nowCal, msgCal) -> LocaleManager.localizedString(context, language, R.string.date_yesterday)
             nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) -> {
                 val sdf = SimpleDateFormat("d MMM", language.toLocale())
                 sdf.timeZone = TimeZone.getDefault()
@@ -41,15 +41,21 @@ object DateTimeFormatters {
     fun formatDateSeparator(context: Context, utcMillis: Long, language: AppLanguage): String {
         val nowCal = Calendar.getInstance()
         val msgCal = Calendar.getInstance().apply { timeInMillis = utcMillis }
-        return when {
-            isSameDay(nowCal, msgCal) -> context.getString(R.string.date_today)
-            isYesterday(nowCal, msgCal) -> context.getString(R.string.date_yesterday)
-            else -> {
-                val sdf = SimpleDateFormat("d MMMM yyyy", language.toLocale())
-                sdf.timeZone = TimeZone.getDefault()
-                sdf.format(Date(utcMillis))
-            }
+        val fullDateSdf = SimpleDateFormat("d MMMM yyyy", language.toLocale()).apply {
+            timeZone = TimeZone.getDefault()
         }
+        val dateText = fullDateSdf.format(Date(utcMillis))
+        return when {
+            isSameDay(nowCal, msgCal) -> "${LocaleManager.localizedString(context, language, R.string.date_today)} • $dateText"
+            isYesterday(nowCal, msgCal) -> "${LocaleManager.localizedString(context, language, R.string.date_yesterday)} • $dateText"
+            else -> dateText
+        }
+    }
+
+    fun formatExactDateTime(utcMillis: Long, language: AppLanguage): String {
+        val sdf = SimpleDateFormat("d MMM yyyy, h:mm a", language.toLocale())
+        sdf.timeZone = TimeZone.getDefault()
+        return sdf.format(Date(utcMillis))
     }
 
     fun formatFullDateTime(context: Context, utcMillis: Long, language: AppLanguage): String {
@@ -57,13 +63,9 @@ object DateTimeFormatters {
         val msgCal = Calendar.getInstance().apply { timeInMillis = utcMillis }
         val timePart = formatTimeOnly(utcMillis, language)
         return when {
-            isSameDay(nowCal, msgCal) -> "${context.getString(R.string.date_today)}, $timePart"
-            isYesterday(nowCal, msgCal) -> "${context.getString(R.string.date_yesterday)}, $timePart"
-            else -> {
-                val sdf = SimpleDateFormat("d MMM yyyy, h:mm a", language.toLocale())
-                sdf.timeZone = TimeZone.getDefault()
-                sdf.format(Date(utcMillis))
-            }
+            isSameDay(nowCal, msgCal) -> "${LocaleManager.localizedString(context, language, R.string.date_today)}, $timePart"
+            isYesterday(nowCal, msgCal) -> "${LocaleManager.localizedString(context, language, R.string.date_yesterday)}, $timePart"
+            else -> formatExactDateTime(utcMillis, language)
         }
     }
 

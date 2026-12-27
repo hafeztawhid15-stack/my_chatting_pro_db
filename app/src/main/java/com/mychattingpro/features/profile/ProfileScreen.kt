@@ -19,12 +19,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
@@ -52,6 +54,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -174,7 +178,7 @@ fun ProfileScreen(
                     )
                     Button(
                         onClick = viewModel::loadProfile,
-                        modifier = Modifier.testTag("profile_retry_button")
+                        modifier = Modifier.testTag("profile_empty_retry_button")
                     ) {
                         Text(stringResource(R.string.action_retry))
                     }
@@ -274,6 +278,11 @@ fun ProfileScreen(
                                 label = stringResource(R.string.label_phone_number),
                                 value = state.phoneE164.ifBlank { "-" }
                             )
+                            HorizontalDivider()
+                            ProfileReadOnlyRow(
+                                label = stringResource(R.string.label_email_address),
+                                value = state.email.ifBlank { stringResource(R.string.profile_email_not_set) }
+                            )
                         }
                     }
                 } else {
@@ -306,6 +315,29 @@ fun ProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("profile_about_input")
+                    )
+
+                    OutlinedTextField(
+                        value = state.email,
+                        onValueChange = viewModel::updateEmail,
+                        label = { Text(stringResource(R.string.label_email_address)) },
+                        placeholder = { Text(stringResource(R.string.hint_email_address)) },
+                        supportingText = { Text(stringResource(R.string.email_pin_reset_helper)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Email,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Done
+                        ),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_email_input")
                     )
 
                     Button(
@@ -342,7 +374,7 @@ fun ProfileScreen(
                             )
                             TextButton(
                                 onClick = viewModel::loadProfile,
-                                modifier = Modifier.testTag("profile_retry_button")
+                                modifier = Modifier.testTag("profile_inline_retry_button")
                             ) {
                                 Text(stringResource(R.string.action_retry))
                             }

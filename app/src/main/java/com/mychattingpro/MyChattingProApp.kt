@@ -4,17 +4,22 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Bundle
+import android.os.PowerManager
+import coil.ImageLoader
+import coil.ImageLoaderFactory
 import com.example.R
-import com.mychattingpro.core.common.RetentionPolicy
 import com.mychattingpro.core.database.MyChattingProDatabase
 import com.mychattingpro.core.database.SecurityAlertEntity
 import com.mychattingpro.core.datastore.AppPreferencesDataStore
+import com.mychattingpro.core.localization.LocaleManager
 import com.mychattingpro.core.network.NetworkModule
 import com.mychattingpro.core.network.RealtimeEvent
 import com.mychattingpro.core.security.AndroidSimVerificationProvider
 import com.mychattingpro.core.security.EncryptedTokenStore
 import com.mychattingpro.core.security.PrivateChatLockManager
 import com.mychattingpro.core.security.SimVerificationProvider
+import com.mychattingpro.core.common.AppError
+import com.mychattingpro.data.repository.AppException
 import com.mychattingpro.data.repository.AuthRepositoryImpl
 import com.mychattingpro.data.repository.CallRepositoryImpl
 import com.mychattingpro.data.repository.ChatRepositoryImpl
@@ -32,12 +37,14 @@ import com.mychattingpro.domain.repository.OwnerRepository
 import com.mychattingpro.domain.repository.PrivateChatRepository
 import com.mychattingpro.domain.repository.ProfileRepository
 import com.mychattingpro.domain.repository.SafetyRepository
-import com.mychattingpro.features.ads.InterstitialAdManager
 import com.mychattingpro.features.calls.IncomingCallRingtoneController
 import com.mychattingpro.features.notifications.AppNotificationManager
 import com.mychattingpro.features.notifications.BackgroundSyncJobService
+import com.mychattingpro.features.notifications.ParsedPushEvent
+import com.mychattingpro.features.notifications.PushNotificationPayloadParser
 import com.mychattingpro.features.notifications.SecurityAlertFormatter
 import com.mychattingpro.features.settings.AppUpdateChecker
+import java.util.Collections
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -65,7 +72,19 @@ class AppContainer(context: Context) {
     val prefsStore = AppPreferencesDataStore(appContext)
     val privateChatLockManager = PrivateChatLockManager()
     val database = MyChattingProDatabase.getInstance(appContext)
-    val networkModule = NetworkModule(appContext, tokenStore, prefsStore, privateChatLockManager)
+    private val _isMaintenanceMode = MutableStateFlow(false)
+    val isMaintenanceMode: StateFlow<Boolean> = _isMaintenanceMode.asStateFlow()
+    private val _isOwnerSession = MutableStateFlow(false)
+    val isOwnerSession: StateFlow<Boolean> = _isOwnerSession.asStateFlow()
+    private val _serverStatusUpdatedAtMs = MutableStateFlow(0L)
+    val serverStatusUpdatedAtMs: StateFlow<Long> = _serverStatusUpdatedAtMs.asStateFlow()
+    val networkModule = NetworkModule(
+        context = appContext,
+        tokenStore = tokenStore,
+        prefsStore = prefsStore,
+        privateChatLockManager = privateChatLockManager,
+        onMaintenanceMode = { setMaintenanceMode(isOffline = true) }
+    )
     val notificationManager = AppNotificationManager(appContext)
     val simVerificationProvider: SimVerificationProvider = AndroidSimVerificationProvider(appContext)
     val ringtoneController = IncomingCallRingtoneController(appContext)
@@ -140,9 +159,7 @@ class AppContainer(context: Context) {
         errorMapper = errorMapper
     )
 
-    val interstitialAdManager = InterstitialAdManager(appContext)
-
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _incomingCall = MutableStateFlow<IncomingCallPrompt?>(null)
     val incomingCall: StateFlow<IncomingCallPrompt?> = _incomingCall.asStateFlow()
 
@@ -161,29 +178,84 @@ class AppContainer(context: Context) {
     @Volatile
     private var lastLocalRetentionPurgeMs: Long = 0L
 
-    fun scheduleLocalRetentionPurge(force: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!force && lastLocalRetentionPurgeMs > 0L && (now - lastLocalRetentionPurgeMs) < 30L * 60L * 1000L) {
-            return
-        }
-        lastLocalRetentionPurgeMs = now
-        appScope.launch {
-            runCatching { chatRepository.purgeExpiredLocalData(now) }
-            runCatching { callRepository.purgeExpiredLocalCalls(now) }
-            runCatching { RetentionPolicy.purgeExpiredLocalMediaCaches(appContext, now) }
+    private val seenPushEventIds: MutableSet<String> = Collections.synchronizedSet(
+        Collections.newSetFromMap(
+            object : LinkedHashMap<String, Boolean>(256, 0.75f, false) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+                    size > 200
+            }
+        )
+    )
+
+    private val terminatedCallIds: MutableSet<String> = Collections.synchronizedSet(
+        Collections.newSetFromMap(
+            object : LinkedHashMap<String, Boolean>(128, 0.75f, false) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+                    size > 100
+            }
+        )
+    )
+
+    private fun markPushEventSeen(eventId: String): Boolean {
+        if (eventId.isBlank()) return true
+        synchronized(seenPushEventIds) {
+            return seenPushEventIds.add(eventId)
         }
     }
 
+    private fun markCallTerminated(callId: String) {
+        if (callId.isBlank()) return
+        synchronized(terminatedCallIds) {
+            terminatedCallIds.add(callId)
+        }
+    }
+
+    private fun isCallTerminated(callId: String): Boolean {
+        if (callId.isBlank()) return false
+        synchronized(terminatedCallIds) {
+            return callId in terminatedCallIds
+        }
+    }
+
+    fun acquireCallWakeLock(durationMs: Long = 15_000L) {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        runCatching {
+            val partialLock = pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "MyChattingPro::IncomingCallCpu"
+            )
+            partialLock.setReferenceCounted(false)
+            partialLock.acquire(durationMs.coerceIn(3_000L, 25_000L))
+        }
+        if (!isAppInForeground) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                val screenLock = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
+                    "MyChattingPro::IncomingCallScreen"
+                )
+                screenLock.setReferenceCounted(false)
+                screenLock.acquire(7_000L)
+            }
+        }
+    }
+
+    fun scheduleLocalRetentionPurge(force: Boolean = false) {
+        // 20-day automatic deletion has been removed; chats & media persist until deleted by user.
+    }
+
     init {
-        scheduleLocalRetentionPurge(force = true)
         appScope.launch {
+            checkSystemStatus()
             if (tokenStore.getSession() != null) {
                 refreshSecurityAlertsAndNotify()
             }
             var wasOnline = networkModule.networkMonitor.isOnline.value
             networkModule.networkMonitor.isOnline.collect { online ->
                 if (online && !wasOnline) {
-                    interstitialAdManager.preload(resetRetry = true)
+                    checkSystemStatus()
                     if (tokenStore.getSession() != null) {
                         runCatching { messageRepository.retryAllPendingMessages() }
                         runCatching { chatRepository.refreshConversations() }
@@ -200,10 +272,14 @@ class AppContainer(context: Context) {
                 val prefs = prefsStore.current()
                 when (event) {
                     is RealtimeEvent.CallInvite -> {
+                        if (isCallTerminated(event.callId)) {
+                            return@collect
+                        }
                         val conv = database.conversationDao().getById(event.conversationId)
                         if (conv?.isBlockedByMe == true || conv?.hasBlockedMe == true) {
                             return@collect
                         }
+                        acquireCallWakeLock()
                         val prompt = IncomingCallPrompt(
                             callId = event.callId,
                             conversationId = event.conversationId,
@@ -230,6 +306,7 @@ class AppContainer(context: Context) {
                         )
                     }
                     is RealtimeEvent.CallMissed -> {
+                        markCallTerminated(event.callId)
                         stopIncomingCallAlert(event.callId)
                         if (_incomingCall.value?.callId == event.callId) {
                             _incomingCall.value = null
@@ -238,6 +315,7 @@ class AppContainer(context: Context) {
                     }
                     is RealtimeEvent.CallSignal -> {
                         if (event.type == "call.end" || event.type == "call.reject" || event.type == "call.accept") {
+                            markCallTerminated(event.callId)
                             stopIncomingCallAlert(event.callId)
                             if (_incomingCall.value?.callId == event.callId) {
                                 _incomingCall.value = null
@@ -268,17 +346,19 @@ class AppContainer(context: Context) {
                                     isAppForeground = isAppInForeground
                                 )
                             } else {
-                                val senderTitle = conv?.peerDisplayName?.ifBlank { "MY CHATTING PRO" } ?: "MY CHATTING PRO"
+                                val lCtx = LocaleManager.localizedContext(appContext, prefs.language)
+                                val senderTitle = conv?.peerDisplayName?.ifBlank { lCtx.getString(R.string.app_name) }
+                                    ?: lCtx.getString(R.string.app_name)
                                 val previewBody = event.message.bodyText?.takeIf { it.isNotBlank() }
                                     ?: when (event.message.messageType.lowercase()) {
-                                        "image" -> appContext.getString(R.string.reply_quoted_photo)
-                                        "video" -> appContext.getString(R.string.reply_quoted_video)
-                                        "voice" -> appContext.getString(R.string.reply_quoted_voice)
-                                        "audio" -> appContext.getString(R.string.reply_quoted_audio)
+                                        "image" -> lCtx.getString(R.string.reply_quoted_photo)
+                                        "video" -> lCtx.getString(R.string.reply_quoted_video)
+                                        "voice" -> lCtx.getString(R.string.reply_quoted_voice)
+                                        "audio" -> lCtx.getString(R.string.reply_quoted_audio)
                                         "file" -> event.message.media?.originalFilename
                                             ?.takeIf { it.isNotBlank() }
-                                            ?: appContext.getString(R.string.reply_quoted_file)
-                                        else -> appContext.getString(R.string.notif_new_message_body)
+                                            ?: lCtx.getString(R.string.reply_quoted_file)
+                                        else -> lCtx.getString(R.string.notif_new_message_body)
                                     }
                                 notificationManager.showNewMessageNotification(
                                     senderName = senderTitle,
@@ -343,9 +423,11 @@ class AppContainer(context: Context) {
                         )
 
                         val shouldForceLogout = when (event.alertType) {
-                            "account_deleted" -> true
-                            "session_revoked" -> event.revokedSessionId == null || event.revokedSessionId == mySessionId
-                            "logout_all_devices" -> !(event.keepCurrent && event.keepSessionId == mySessionId)
+                            "account_deleted", "account_suspended" -> true
+                            "session_revoked" -> event.revokedSessionId == null ||
+                                (mySessionId != null && event.revokedSessionId == mySessionId)
+                            "logout_all_devices" -> !event.keepCurrent ||
+                                (mySessionId != null && !event.keepSessionId.isNullOrBlank() && event.keepSessionId != mySessionId)
                             else -> false
                         }
 
@@ -369,14 +451,42 @@ class AppContainer(context: Context) {
                                 body = formatted.body,
                                 alertType = event.alertType,
                                 prefs = prefs,
-                                eventId = event.eventId
+                                eventId = event.eventId,
+                                isAppForeground = isAppInForeground
                             )
+
+                            if (event.alertType == "account_warning") {
+                                _securityAlerts.tryEmit(
+                                    event.copy(title = formatted.title, body = formatted.body)
+                                )
+                            }
                         } else {
                             _securityAlerts.tryEmit(
                                 event.copy(title = formatted.title, body = formatted.body)
                             )
                             runCatching { authRepository.logout() }
+                            // Show suspension warning AFTER logout() so cancelAllSecurityNotifications() never wipes it
+                            if (event.alertType == "account_suspended") {
+                                notificationManager.showSecurityAlertNotification(
+                                    title = formatted.title,
+                                    body = formatted.body,
+                                    alertType = event.alertType,
+                                    prefs = prefs,
+                                    eventId = event.eventId,
+                                    isAppForeground = isAppInForeground
+                                )
+                            }
                         }
+                    }
+                    is RealtimeEvent.OwnerReportReceived -> {
+                        notificationManager.showOwnerNewReportNotification(
+                            reason = event.reason,
+                            prefs = prefs,
+                            eventId = event.eventId
+                        )
+                    }
+                    is RealtimeEvent.SystemMaintenance -> {
+                        setMaintenanceMode(isOffline = !event.isOnline, updatedAtMs = event.updatedAtMs)
                     }
                     else -> Unit
                 }
@@ -386,19 +496,277 @@ class AppContainer(context: Context) {
 
     suspend fun refreshSecurityAlertsAndNotify() {
         val prefs = prefsStore.current()
-        val newlyInserted = authRepository.refreshSecurityAlerts().getOrNull().orEmpty()
-        val urgentAlerts = newlyInserted.filter {
-            it.alertType == "new_login" || it.alertType == "suspicious_login_attempt" || it.alertType == "login_pin_reset"
+        val result = authRepository.refreshSecurityAlerts()
+        val failureError = (result.exceptionOrNull() as? AppException)?.appError
+        if (failureError is AppError.AccountSuspended) {
+            val nowMs = System.currentTimeMillis()
+            val formatted = SecurityAlertFormatter.formatRaw(
+                context = appContext,
+                alertType = "account_suspended",
+                deviceName = null,
+                atMs = nowMs,
+                language = prefs.language
+            )
+            _securityAlerts.tryEmit(
+                RealtimeEvent.SecurityAlert(
+                    alertType = "account_suspended",
+                    title = formatted.title,
+                    body = formatted.body,
+                    eventId = "suspended_$nowMs",
+                    deviceName = null,
+                    atMs = nowMs
+                )
+            )
+            runCatching { authRepository.logout() }
+            notificationManager.showSecurityAlertNotification(
+                title = formatted.title,
+                body = formatted.body,
+                alertType = "account_suspended",
+                prefs = prefs,
+                eventId = "suspended_$nowMs",
+                isAppForeground = isAppInForeground
+            )
+            return
         }
-        urgentAlerts.take(2).forEach { alert ->
+
+        val newlyInserted = result.getOrNull().orEmpty()
+        val warningAlerts = newlyInserted.filter { it.alertType == "account_warning" }
+        val otherUrgentAlerts = newlyInserted.filter {
+            it.alertType == "new_login" ||
+                it.alertType == "suspicious_login_attempt" ||
+                it.alertType == "login_pin_reset"
+        }.take(2)
+
+        (warningAlerts + otherUrgentAlerts).forEach { alert ->
             val formatted = SecurityAlertFormatter.format(appContext, alert, prefs.language)
             notificationManager.showSecurityAlertNotification(
                 title = formatted.title,
                 body = formatted.body,
                 alertType = alert.alertType,
                 prefs = prefs,
-                eventId = alert.id
+                eventId = alert.id,
+                isAppForeground = isAppInForeground
             )
+        }
+
+        if (warningAlerts.isNotEmpty() && isAppInForeground) {
+            val latest = warningAlerts.first()
+            val formatted = SecurityAlertFormatter.format(appContext, latest, prefs.language)
+            _securityAlerts.tryEmit(
+                RealtimeEvent.SecurityAlert(
+                    alertType = latest.alertType,
+                    title = formatted.title,
+                    body = formatted.body,
+                    eventId = latest.id,
+                    deviceName = latest.deviceName,
+                    sessionId = latest.sessionId,
+                    atMs = latest.createdAtMs
+                )
+            )
+        }
+    }
+
+    fun handleIncomingPushData(data: Map<String, String>) {
+        val parsed = PushNotificationPayloadParser.parse(data) ?: return
+        if (!markPushEventSeen(parsed.eventId)) return
+
+        appScope.launch {
+            val session = tokenStore.currentSessionOrNull() ?: tokenStore.getSession() ?: return@launch
+            val prefs = prefsStore.current()
+
+            when (parsed) {
+                is ParsedPushEvent.CallInvite -> {
+                    val now = System.currentTimeMillis()
+                    if (PushNotificationPayloadParser.isStaleCallInvite(parsed.timestampMs, now)) {
+                        return@launch
+                    }
+                    if (isCallTerminated(parsed.callId)) {
+                        return@launch
+                    }
+                    val conv = if (parsed.conversationId.isNotBlank()) {
+                        database.conversationDao().getById(parsed.conversationId)
+                    } else {
+                        null
+                    }
+                    if (conv?.isBlockedByMe == true || conv?.hasBlockedMe == true) {
+                        return@launch
+                    }
+                    if (!prefs.notificationsEnabled || !prefs.callNotificationsEnabled) {
+                        return@launch
+                    }
+                    acquireCallWakeLock()
+                    val prompt = IncomingCallPrompt(
+                        callId = parsed.callId,
+                        conversationId = parsed.conversationId,
+                        callerId = parsed.callerId,
+                        callerName = parsed.callerName,
+                        callerAvatarMediaId = parsed.callerAvatarMediaId,
+                        isVideo = parsed.isVideo
+                    )
+                    ringtoneController.startRinging(
+                        callId = parsed.callId,
+                        allowVibration = prefs.callVibrationEnabled
+                    )
+                    _incomingCall.value = prompt
+                    notificationManager.showIncomingCallNotification(
+                        callId = parsed.callId,
+                        callerName = parsed.callerName,
+                        isVideo = parsed.isVideo,
+                        prefs = prefs,
+                        conversationId = parsed.conversationId,
+                        callerId = parsed.callerId,
+                        callerAvatarMediaId = parsed.callerAvatarMediaId
+                    )
+                    networkModule.realtimeSocketManager.start()
+                    BackgroundSyncJobService.scheduleImmediateCheck(appContext)
+                }
+
+                is ParsedPushEvent.CallState -> {
+                    if (parsed.status == "accepted" || parsed.status == "rejected" || parsed.status == "ended" || parsed.status == "missed") {
+                        markCallTerminated(parsed.callId)
+                        stopIncomingCallAlert(parsed.callId)
+                        if (_incomingCall.value?.callId == parsed.callId) {
+                            _incomingCall.value = null
+                        }
+                    }
+                }
+
+                is ParsedPushEvent.CallMissed -> {
+                    markCallTerminated(parsed.callId)
+                    stopIncomingCallAlert(parsed.callId)
+                    if (_incomingCall.value?.callId == parsed.callId) {
+                        _incomingCall.value = null
+                    }
+                    notificationManager.showMissedCallNotification(
+                        callId = parsed.callId,
+                        callerName = parsed.callerName,
+                        prefs = prefs
+                    )
+                    BackgroundSyncJobService.scheduleImmediateCheck(appContext)
+                }
+
+                is ParsedPushEvent.MessageNew -> {
+                    if (!prefs.notificationsEnabled) return@launch
+                    val convId = parsed.conversationId
+                    if (convId != null && convId == activeConversationId && isAppInForeground) {
+                        return@launch
+                    }
+                    val conv = if (convId != null) {
+                        database.conversationDao().getById(convId)
+                    } else {
+                        null
+                    }
+                    if (conv?.isBlockedByMe == true || conv?.hasBlockedMe == true) {
+                        return@launch
+                    }
+                    val mutedUntil = conv?.mutedUntilMs
+                    if (mutedUntil != null && mutedUntil > System.currentTimeMillis()) {
+                        return@launch
+                    }
+                    val effectivePrivate = parsed.isPrivate || (conv?.isPrivate == true)
+                    if (effectivePrivate) {
+                        notificationManager.showNewPrivateMessageNotification(
+                            prefs = prefs,
+                            mutedUntilMs = conv?.mutedUntilMs,
+                            customSoundUri = conv?.customSoundUri,
+                            eventId = parsed.eventId,
+                            isAppForeground = isAppInForeground
+                        )
+                    } else if (convId != null) {
+                        val lCtx = LocaleManager.localizedContext(appContext, prefs.language)
+                        val senderTitle = parsed.senderName.ifBlank {
+                            conv?.peerDisplayName?.ifBlank { lCtx.getString(R.string.app_name) }
+                                ?: lCtx.getString(R.string.app_name)
+                        }
+                        val previewBody = parsed.body.takeIf { it.isNotBlank() }
+                            ?: lCtx.getString(R.string.notif_new_message_body)
+                        notificationManager.showNewMessageNotification(
+                            senderName = senderTitle,
+                            conversationId = convId,
+                            previewText = previewBody,
+                            prefs = prefs,
+                            mutedUntilMs = conv?.mutedUntilMs,
+                            customSoundUri = conv?.customSoundUri,
+                            eventId = parsed.eventId,
+                            isAppForeground = isAppInForeground
+                        )
+                    }
+                    if (session.userId.isNotBlank() && !isAppInForeground) {
+                        BackgroundSyncJobService.scheduleImmediateCheck(appContext)
+                    }
+                }
+
+                is ParsedPushEvent.SecurityAlert -> {
+                    val atMs = parsed.timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    if (parsed.alertType == "account_suspended") {
+                        val formatted = SecurityAlertFormatter.formatRaw(
+                            context = appContext,
+                            alertType = parsed.alertType,
+                            deviceName = parsed.deviceName,
+                            atMs = atMs,
+                            language = prefs.language
+                        )
+                        _securityAlerts.tryEmit(
+                            RealtimeEvent.SecurityAlert(
+                                alertType = parsed.alertType,
+                                title = formatted.title,
+                                body = formatted.body,
+                                eventId = parsed.eventId,
+                                deviceName = parsed.deviceName,
+                                atMs = atMs
+                            )
+                        )
+                        runCatching { authRepository.logout() }
+                        notificationManager.showSecurityAlertNotification(
+                            title = formatted.title,
+                            body = formatted.body,
+                            alertType = parsed.alertType,
+                            prefs = prefs,
+                            eventId = parsed.eventId,
+                            isAppForeground = isAppInForeground
+                        )
+                    } else if (parsed.alertType == "account_warning") {
+                        val formatted = SecurityAlertFormatter.formatRaw(
+                            context = appContext,
+                            alertType = parsed.alertType,
+                            deviceName = parsed.deviceName,
+                            atMs = atMs,
+                            language = prefs.language
+                        )
+                        notificationManager.showSecurityAlertNotification(
+                            title = formatted.title,
+                            body = formatted.body,
+                            alertType = parsed.alertType,
+                            prefs = prefs,
+                            eventId = parsed.eventId,
+                            isAppForeground = isAppInForeground
+                        )
+                        if (isAppInForeground) {
+                            _securityAlerts.tryEmit(
+                                RealtimeEvent.SecurityAlert(
+                                    alertType = parsed.alertType,
+                                    title = formatted.title,
+                                    body = formatted.body,
+                                    eventId = parsed.eventId,
+                                    deviceName = parsed.deviceName,
+                                    atMs = atMs
+                                )
+                            )
+                        }
+                        runCatching { authRepository.refreshSecurityAlerts() }
+                    } else {
+                        runCatching { refreshSecurityAlertsAndNotify() }
+                    }
+                }
+
+                is ParsedPushEvent.OwnerNewReport -> {
+                    notificationManager.showOwnerNewReportNotification(
+                        reason = parsed.reason,
+                        prefs = prefs,
+                        eventId = parsed.eventId
+                    )
+                }
+            }
         }
     }
 
@@ -424,6 +792,7 @@ class AppContainer(context: Context) {
         conversationId: String,
         callerId: String
     ) {
+        markCallTerminated(callId)
         stopIncomingCallAlert(callId)
         if (_incomingCall.value?.callId == callId) {
             _incomingCall.value = null
@@ -443,6 +812,29 @@ class AppContainer(context: Context) {
         }
     }
 
+    fun setMaintenanceMode(isOffline: Boolean, updatedAtMs: Long = 0L) {
+        _isMaintenanceMode.value = isOffline
+        if (updatedAtMs > 0L) {
+            _serverStatusUpdatedAtMs.value = updatedAtMs
+        }
+        if (isOffline) {
+            val activeCallId = _incomingCall.value?.callId
+            if (!activeCallId.isNullOrBlank()) {
+                stopIncomingCallAlert(activeCallId)
+                _incomingCall.value = null
+            }
+        }
+    }
+
+    suspend fun checkSystemStatus(): Boolean {
+        return runCatching {
+            val status = networkModule.apiService.getSystemStatus()
+            _isOwnerSession.value = status.isOwner
+            setMaintenanceMode(isOffline = !status.isOnline, updatedAtMs = status.updatedAtMs)
+            status.isOnline
+        }.getOrDefault(!_isMaintenanceMode.value)
+    }
+
     fun clearIncomingCall() {
         val currentId = _incomingCall.value?.callId
         stopIncomingCallAlert(currentId)
@@ -450,9 +842,11 @@ class AppContainer(context: Context) {
     }
 }
 
-class MyChattingProApp : Application() {
+class MyChattingProApp : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
+
+    override fun newImageLoader(): ImageLoader = container.networkModule.imageLoader
 
     private var startedActivityCount = 0
 
@@ -462,12 +856,16 @@ class MyChattingProApp : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
                 startedActivityCount++
-                container.isAppInForeground = startedActivityCount > 0
+                val inFg = startedActivityCount > 0
+                container.isAppInForeground = inFg
+                container.networkModule.realtimeSocketManager.setAppInForeground(inFg)
             }
 
             override fun onActivityStopped(activity: Activity) {
                 startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
-                container.isAppInForeground = startedActivityCount > 0
+                val inFg = startedActivityCount > 0
+                container.isAppInForeground = inFg
+                container.networkModule.realtimeSocketManager.setAppInForeground(inFg)
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
@@ -476,8 +874,11 @@ class MyChattingProApp : Application() {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {}
         })
-        container.interstitialAdManager.attachApplication(this)
-        container.interstitialAdManager.initialize()
         BackgroundSyncJobService.schedule(this)
+        container.appScope.launch {
+            val lang = runCatching { container.prefsStore.current().language }.getOrNull() ?: return@launch
+            LocaleManager.applyLanguageConfiguration(this@MyChattingProApp, lang)
+            container.notificationManager.createChannels(lang)
+        }
     }
 }
