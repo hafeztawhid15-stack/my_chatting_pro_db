@@ -635,30 +635,50 @@ aiRoutes.post(
     });
 
     const ALLOWED_GEMINI_MODELS = [
-      'gemini-2.5-flash',
-      'gemini-2.5-pro',
-      'gemini-2.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-3.7-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen',
       'gemini-flash-latest',
-      'gemini-pro-latest',
-      'gemini-2.0-flash',
     ] as const;
     const requestedModelRaw = typeof body.model === 'string' ? body.model.trim() : '';
     const requestedModel = (ALLOWED_GEMINI_MODELS as readonly string[]).includes(requestedModelRaw)
       ? requestedModelRaw
       : '';
-    const configuredModel = c.env.GEMINI_MODEL?.trim();
+    const rawConfiguredModel = c.env.GEMINI_MODEL?.trim() ?? '';
+    const isRetiredModel = (m: string): boolean =>
+      m.startsWith('gemini-2.0-') || m.startsWith('gemini-1.5-') || m.startsWith('gemini-1.0-');
+    const configuredModel = rawConfiguredModel && !isRetiredModel(rawConfiguredModel)
+      ? rawConfiguredModel
+      : '';
     const candidateModels = Array.from(
       new Set(
         [
           requestedModel,
           configuredModel,
-          'gemini-2.5-flash',
-          'gemini-2.5-flash-lite',
+          'gemini-3.8-flash',
+          'gemini-3.5-flash-lite',
           'gemini-flash-latest',
-          'gemini-2.0-flash',
+          'gemini-3.7-flash',
+          'gemini-3.6-flash',
+          'gemini-4-hydrogen',
         ].filter((m): m is string => Boolean(m && m.length > 0))
       )
     );
+
+    const msgLower = message.toLowerCase();
+    const isComplexReasoning =
+      msgLower.length > 220 ||
+      [
+        'code', 'kotlin', 'python', 'javascript', 'typescript', 'java', 'html', 'css', 'sql',
+        'bug', 'error', 'debug', 'algorithm', 'function', 'class', 'api', 'react', 'node',
+        'math', 'solve', 'equation', 'calculate', 'integral', 'derivative', 'algebra', 'matrix',
+        'probability', 'geometry', 'trigonometry', 'formula', 'proof', 'physics', 'chemistry',
+        'কোড', 'প্রোগ্রাম', 'অংক', 'অঙ্ক', 'গণিত', 'সমাধান', 'সমীকরণ', 'সূত্র', 'হিসাব', 'বাগ', 'এরর',
+        'হিসাব করো', 'প্রমাণ', 'পদার্থ', 'রসায়ন', 'রসায়ন', 'ব্যাকরণ', 'পার্থক্য',
+        'कोड', 'गणित', 'समीकरण', 'हल', 'प्रोग्राम',
+      ].some((kw) => msgLower.includes(kw));
 
     const baseRequestBody = {
       system_instruction: {
@@ -677,41 +697,39 @@ aiRoutes.post(
       contents,
       generationConfig: {
         temperature: mode === 'video_call' ? 0.72 : mode === 'audio_call' ? 0.78 : 0.45,
-        maxOutputTokens: mode === 'chat' ? 4096 : mode === 'video_call' ? 750 : 650,
+        // Gemini 3.x & 4.x count internal thinking tokens toward maxOutputTokens
+        maxOutputTokens:
+          mode === 'chat' ? (isComplexReasoning ? 6144 : 4096) : mode === 'video_call' ? 1024 : 900,
       },
     };
 
-    const msgLower = message.toLowerCase();
-    const isComplexReasoning =
-      msgLower.length > 220 ||
-      [
-        'code', 'kotlin', 'python', 'javascript', 'typescript', 'java', 'html', 'css', 'sql',
-        'bug', 'error', 'debug', 'algorithm', 'function', 'class', 'api', 'react', 'node',
-        'math', 'solve', 'equation', 'calculate', 'integral', 'derivative', 'algebra', 'matrix',
-        'probability', 'geometry', 'trigonometry', 'formula', 'proof', 'physics', 'chemistry',
-        'কোড', 'প্রোগ্রাম', 'অংক', 'অঙ্ক', 'গণিত', 'সমাধান', 'সমীকরণ', 'সূত্র', 'হিসাব', 'বাগ', 'এরর',
-        'হিসাব করো', 'প্রমাণ', 'পদার্থ', 'রসায়ন', 'রসায়ন', 'ব্যাকরণ', 'পার্থক্য',
-        'कोड', 'गणित', 'समीकरण', 'हल', 'प्रोग्राम',
-      ].some((kw) => msgLower.includes(kw));
-
     const callFastBodyForModel = (model: string) => {
-      if (model.startsWith('gemini-2.5-flash') && !model.includes('pro')) {
-        // 0 = instant reply (~1s) for normal chat/calls; 1024 = crisp reasoning for coding/math without 15s stalls
-        const budget = mode === 'chat' && isComplexReasoning ? 1024 : 0;
+      if (model === 'gemini-3.5-flash-lite') {
         return {
           ...baseRequestBody,
           generationConfig: {
             ...baseRequestBody.generationConfig,
-            thinkingConfig: { thinkingBudget: budget },
+            thinkingConfig: {
+              thinkingLevel: mode === 'chat' && isComplexReasoning ? 'MEDIUM' : 'MINIMAL',
+            },
           },
         };
       }
-      if (model === 'gemini-2.5-pro' || model === 'gemini-pro-latest') {
+      if (
+        model === 'gemini-3.8-flash' ||
+        model === 'gemini-3.7-flash' ||
+        model === 'gemini-3.6-flash' ||
+        model === 'gemini-flash-latest' ||
+        model === 'gemini-4-hydrogen'
+      ) {
+        // NOTE: gemini-3.8-flash and gemini-4-hydrogen reject MINIMAL and legacy thinkingBudget with HTTP 400
         return {
           ...baseRequestBody,
           generationConfig: {
             ...baseRequestBody.generationConfig,
-            thinkingConfig: { thinkingBudget: isComplexReasoning ? 1024 : 256 },
+            thinkingConfig: {
+              thinkingLevel: mode === 'chat' && isComplexReasoning ? 'HIGH' : 'LOW',
+            },
           },
         };
       }
@@ -744,6 +762,7 @@ aiRoutes.post(
 
     let lastStatus = 502;
     let lastErrorMessage = 'AI service is temporarily unavailable.';
+    let firstModelError = '';
 
     for (const model of candidateModels) {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -757,26 +776,28 @@ aiRoutes.post(
       };
 
       const hasDistinctFastBody = fastBaseBody !== baseRequestBody;
-      const attemptPayloads: Array<{ payload: object; isSearch: boolean }> =
+      const attemptPayloads: Array<{ payload: object; isSearch: boolean; isThinking: boolean }> =
         mode === 'video_call' && cameraFrameCount > 0
           ? hasDistinctFastBody
             ? [
-                { payload: fastBaseBody, isSearch: false },
-                { payload: baseRequestBody, isSearch: false },
+                { payload: fastBaseBody, isSearch: false, isThinking: true },
+                { payload: baseRequestBody, isSearch: false, isThinking: false },
               ]
-            : [{ payload: baseRequestBody, isSearch: false }]
+            : [{ payload: baseRequestBody, isSearch: false, isThinking: false }]
           : wantsSearchOrMaps
             ? [
-                { payload: searchBody, isSearch: true },
-                { payload: fastBaseBody, isSearch: false },
-                ...(hasDistinctFastBody ? [{ payload: baseRequestBody, isSearch: false }] : []),
+                { payload: searchBody, isSearch: true, isThinking: hasDistinctFastBody },
+                { payload: fastBaseBody, isSearch: false, isThinking: hasDistinctFastBody },
+                ...(hasDistinctFastBody
+                  ? [{ payload: baseRequestBody, isSearch: false, isThinking: false }]
+                  : []),
               ]
             : hasDistinctFastBody
               ? [
-                  { payload: fastBaseBody, isSearch: false },
-                  { payload: baseRequestBody, isSearch: false },
+                  { payload: fastBaseBody, isSearch: false, isThinking: true },
+                  { payload: baseRequestBody, isSearch: false, isThinking: false },
                 ]
-              : [{ payload: baseRequestBody, isSearch: false }];
+              : [{ payload: baseRequestBody, isSearch: false, isThinking: false }];
 
       let res: Response | null = null;
       let usedSearchAttempt = false;
@@ -839,13 +860,12 @@ aiRoutes.post(
           continue;
         }
 
-        // Also fall back from thinkingConfig payload if rejected on this model/key
-        const errLower = lastErrorMessage.toLowerCase();
-        const thinkingRejected =
-          res.status === 400 && (errLower.includes('thinking') || errLower.includes('budget'));
-        if (!thinkingRejected) {
-          break;
+        // Always fall back to plain baseRequestBody if a thinkingConfig payload returns 400
+        if (attempt.isThinking && res.status === 400) {
+          continue;
         }
+
+        break;
       }
 
       if (replyJson && replyText) {
@@ -861,13 +881,27 @@ aiRoutes.post(
         });
       }
 
-      // Stop immediately on invalid API key (401/403) or bad request except model/quota/search issues
+      if (!firstModelError) {
+        firstModelError = `${model} (${lastStatus}): ${lastErrorMessage}`;
+      }
+
+      const errLower = lastErrorMessage.toLowerCase();
+      const modelRejected =
+        lastStatus === 400 &&
+        (errLower.includes('no longer available') ||
+          errLower.includes('not found') ||
+          errLower.includes('deprecated') ||
+          errLower.includes('not supported') ||
+          errLower.includes('model'));
+
+      // Stop immediately on invalid API key (401/403) except model/quota/search issues
       const retryNextModel =
         lastStatus === 404 ||
         lastStatus === 429 ||
         lastStatus === 500 ||
         lastStatus === 502 ||
         lastStatus === 503 ||
+        modelRejected ||
         lastErrorMessage === 'No response text was generated for this request.';
       if (!retryNextModel) {
         break;
@@ -878,10 +912,14 @@ aiRoutes.post(
       lastStatus === 400 || lastStatus === 429 || lastStatus === 401 || lastStatus === 403
         ? lastStatus
         : 502;
+    const combinedMsg =
+      firstModelError && !firstModelError.includes(lastErrorMessage)
+        ? `${firstModelError} | ${lastErrorMessage}`
+        : lastErrorMessage;
     return c.json(
       {
         error: mappedStatus === 429 ? 'ai_rate_limited' : 'ai_upstream_error',
-        message: sanitizeUpstreamMsg(lastErrorMessage),
+        message: sanitizeUpstreamMsg(combinedMsg),
       },
       mappedStatus as 400 | 401 | 403 | 429 | 502
     );

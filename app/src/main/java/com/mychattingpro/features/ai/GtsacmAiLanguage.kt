@@ -94,18 +94,25 @@ enum class AiVoiceGender(val code: String) {
 
 data class AiModelOption(
     val id: String,
-    val shortLabel: String
+    val shortLabel: String,
+    val displayName: String,
+    val categoryLabel: String
 ) {
     companion object {
-        val DEFAULT = AiModelOption("gemini-2.5-flash", "2.5 Flash")
+        val DEFAULT = AiModelOption(
+            id = "gemini-3.8-flash",
+            shortLabel = "GTSACM 3.8",
+            displayName = "GTSACM 3.8 Flash",
+            categoryLabel = "Smart & Fast"
+        )
 
         val ALL_MODELS: List<AiModelOption> = listOf(
-            AiModelOption("gemini-2.5-flash", "2.5 Flash"),
-            AiModelOption("gemini-2.5-pro", "2.5 Pro"),
-            AiModelOption("gemini-2.5-flash-lite", "2.5 Lite"),
-            AiModelOption("gemini-flash-latest", "Flash Latest"),
-            AiModelOption("gemini-pro-latest", "Pro Latest"),
-            AiModelOption("gemini-2.0-flash", "2.0 Flash")
+            AiModelOption("gemini-3.8-flash", "GTSACM 3.8", "GTSACM 3.8 Flash", "Smart & Fast"),
+            AiModelOption("gemini-3.7-flash", "GTSACM 3.7", "GTSACM 3.7 Flash", "Coding & Chat"),
+            AiModelOption("gemini-3.6-flash", "GTSACM 3.6", "GTSACM 3.6 Flash", "Balanced"),
+            AiModelOption("gemini-3.5-flash-lite", "GTSACM Lite", "GTSACM 3.5 Lite", "Ultra Fast"),
+            AiModelOption("gemini-4-hydrogen", "GTSACM 4H", "GTSACM 4 Hydrogen", "Deep Logic"),
+            AiModelOption("gemini-flash-latest", "GTSACM Auto", "GTSACM Latest", "Auto Update")
         )
 
         fun fromId(id: String?): AiModelOption {
