@@ -35,7 +35,7 @@ data class AiDeviceLocation(
  */
 object GtsacmAiLocationHelper {
     private const val FRESH_MAX_AGE_MS = 5 * 60 * 1000L
-    private const val SINGLE_FIX_TIMEOUT_MS = 2_500L
+    private const val SINGLE_FIX_TIMEOUT_MS = 1_200L
 
     fun hasLocationPermission(context: Context): Boolean {
         val fine = ContextCompat.checkSelfPermission(

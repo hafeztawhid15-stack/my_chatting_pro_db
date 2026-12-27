@@ -330,7 +330,7 @@ class GtsacmAiViewModel(
                 val localeCode = currentLanguage().code
                 val aiLang = _selectedAiLanguage.value
                 val clock = buildClientClock()
-                val deviceLocation = if (initialStatus == AiThinkingStatus.CONNECTING_MAPS) {
+                val deviceLocation = if (needsDeviceGpsFor(text)) {
                     GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
                 } else {
                     null
@@ -462,7 +462,7 @@ class GtsacmAiViewModel(
                 }
             val aiLang = _selectedAiLanguage.value
             val clock = buildClientClock()
-            val deviceLocation = if (retryStatus == AiThinkingStatus.CONNECTING_MAPS) {
+            val deviceLocation = if (needsDeviceGpsFor(pendingMsg.text)) {
                 GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
             } else {
                 null
@@ -601,9 +601,9 @@ class GtsacmAiViewModel(
                 )
             )
 
-            // Distinct natural pacing: audio call listens calmly; video call reacts briskly after inspecting visuals.
+            // Fast natural pacing without unnecessary sluggish delay.
             val elapsedMs = System.currentTimeMillis() - startedAtMs
-            val minThoughtfulPauseMs = if (isVideo) 1_150L else 1_650L
+            val minThoughtfulPauseMs = if (isVideo) 350L else 450L
             if (elapsedMs < minThoughtfulPauseMs) {
                 delay(minThoughtfulPauseMs - elapsedMs)
             }
@@ -766,6 +766,12 @@ class GtsacmAiViewModel(
         return MAPS_LOCATION_KEYWORDS.any { lower.contains(it) }
     }
 
+    private fun needsDeviceGpsFor(raw: String): Boolean {
+        val lower = raw.lowercase(Locale.ROOT).trim()
+        if (lower.isEmpty()) return false
+        return SELF_GPS_KEYWORDS.any { lower.contains(it) }
+    }
+
     private fun isLikelyWebQuery(raw: String): Boolean {
         val lower = raw.lowercase(Locale.ROOT).trim()
         if (lower.isEmpty()) return false
@@ -776,6 +782,13 @@ class GtsacmAiViewModel(
     companion object {
         private val URL_OR_DOMAIN_REGEX = Regex(
             "(https?://|www\\.|\\.[a-z]{2,6}(/|$|\\s))"
+        )
+        private val SELF_GPS_KEYWORDS = listOf(
+            "my location", "where am i", "near me", "nearby", "closest", "nearest", "from me",
+            "from here", "my area", "gps", "current location",
+            "আমি কোথায়", "আমি কোথায়", "আমার লোকেশন", "আমার অবস্থান", "আমার ঠিকানা",
+            "কাছাকাছি", "নিকটস্থ", "কাছের", "আমার পাশে", "এখান থেকে", "জিপিএস",
+            "मेरी लोकेशन", "मैं कहाँ", "मेरे पास", "नज़दीक", "میری لوکیشن"
         )
         private val MAPS_LOCATION_KEYWORDS = listOf(
             // English maps/location/GPS terms

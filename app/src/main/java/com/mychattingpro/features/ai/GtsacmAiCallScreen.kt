@@ -260,8 +260,8 @@ fun GtsacmAiCallScreen(
         phase = AiCallPhase.WAITING_PAUSE
 
         scope.launch {
-            // Audio call pauses warmly and calmly; video call reacts briskly after inspecting visuals.
-            delay(if (activeVideoTurn) 450L else 1_000L)
+            // Keep turn handoff crisp and natural without unnecessary wait.
+            delay(if (activeVideoTurn) 200L else 350L)
             if (!isScreenActive || (isMuted && !allowEmptyVisualInspect && !canInspectPhoto)) return@launch
 
             phase = AiCallPhase.THINKING

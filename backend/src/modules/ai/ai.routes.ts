@@ -681,18 +681,43 @@ aiRoutes.post(
       },
     };
 
-    const callFastBodyForModel = (model: string) =>
-      mode !== 'chat' && model.startsWith('gemini-2.5-flash')
-        ? {
-            ...baseRequestBody,
-            generationConfig: {
-              ...baseRequestBody.generationConfig,
-              thinkingConfig: { thinkingBudget: 0 },
-            },
-          }
-        : baseRequestBody;
-
     const msgLower = message.toLowerCase();
+    const isComplexReasoning =
+      msgLower.length > 220 ||
+      [
+        'code', 'kotlin', 'python', 'javascript', 'typescript', 'java', 'html', 'css', 'sql',
+        'bug', 'error', 'debug', 'algorithm', 'function', 'class', 'api', 'react', 'node',
+        'math', 'solve', 'equation', 'calculate', 'integral', 'derivative', 'algebra', 'matrix',
+        'probability', 'geometry', 'trigonometry', 'formula', 'proof', 'physics', 'chemistry',
+        'কোড', 'প্রোগ্রাম', 'অংক', 'অঙ্ক', 'গণিত', 'সমাধান', 'সমীকরণ', 'সূত্র', 'হিসাব', 'বাগ', 'এরর',
+        'হিসাব করো', 'প্রমাণ', 'পদার্থ', 'রসায়ন', 'রসায়ন', 'ব্যাকরণ', 'পার্থক্য',
+        'कोड', 'गणित', 'समीकरण', 'हल', 'प्रोग्राम',
+      ].some((kw) => msgLower.includes(kw));
+
+    const callFastBodyForModel = (model: string) => {
+      if (model.startsWith('gemini-2.5-flash') && !model.includes('pro')) {
+        // 0 = instant reply (~1s) for normal chat/calls; 1024 = crisp reasoning for coding/math without 15s stalls
+        const budget = mode === 'chat' && isComplexReasoning ? 1024 : 0;
+        return {
+          ...baseRequestBody,
+          generationConfig: {
+            ...baseRequestBody.generationConfig,
+            thinkingConfig: { thinkingBudget: budget },
+          },
+        };
+      }
+      if (model === 'gemini-2.5-pro' || model === 'gemini-pro-latest') {
+        return {
+          ...baseRequestBody,
+          generationConfig: {
+            ...baseRequestBody.generationConfig,
+            thinkingConfig: { thinkingBudget: isComplexReasoning ? 1024 : 256 },
+          },
+        };
+      }
+      return baseRequestBody;
+    };
+
     const wantsSearchOrMaps =
       mode !== 'video_call' &&
       (
@@ -760,6 +785,9 @@ aiRoutes.post(
 
       for (const attempt of attemptPayloads) {
         usedSearchAttempt = attempt.isSearch;
+        const controller = new AbortController();
+        const timeoutMs = attempt.isSearch ? 12_000 : isComplexReasoning ? 22_000 : 14_000;
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
           res = await fetch(endpoint, {
             method: 'POST',
@@ -768,12 +796,15 @@ aiRoutes.post(
               'x-goog-api-key': apiKey,
             },
             body: JSON.stringify(attempt.payload),
+            signal: controller.signal,
           });
         } catch {
           res = null;
           lastStatus = 502;
-          lastErrorMessage = 'Failed to reach AI upstream service.';
+          lastErrorMessage = 'AI upstream timed out or could not be reached.';
           continue;
+        } finally {
+          clearTimeout(timer);
         }
 
         if (res.ok) {
