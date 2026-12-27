@@ -729,6 +729,7 @@ data class AiChatRequestDto(
     val clientDayOfWeek: String? = null,
     val languageMode: String = "auto",
     val targetLanguageName: String? = null,
+    val model: String? = null,
     val clientLatitude: Double? = null,
     val clientLongitude: Double? = null,
     val clientLocationLabel: String? = null,

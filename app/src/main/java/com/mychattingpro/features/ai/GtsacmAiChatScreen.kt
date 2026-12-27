@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -47,7 +48,9 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
@@ -135,11 +138,13 @@ fun GtsacmAiChatScreen(
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val selectedAiLanguage by viewModel.selectedAiLanguage.collectAsStateWithLifecycle()
     val selectedVoiceGender by viewModel.selectedVoiceGender.collectAsStateWithLifecycle()
+    val selectedModel by viewModel.selectedModel.collectAsStateWithLifecycle()
     val isPhoneOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val appLanguage = viewModel.appLanguage()
 
     var inputText by rememberSaveable { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
+    var modelMenuExpanded by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showClearCurrentDialog by remember { mutableStateOf(false) }
@@ -750,9 +755,9 @@ fun GtsacmAiChatScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(
                         onClick = {
@@ -767,6 +772,79 @@ fun GtsacmAiChatScreen(
                             contentDescription = stringResource(R.string.gtsacm_ai_attach_cd),
                             tint = MaterialTheme.colorScheme.primary
                         )
+                    }
+
+                    // Compact 6-model selector right beside the chat input (minimal: model name only)
+                    Box(
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            onClick = { modelMenuExpanded = true },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("gtsacm_ai_model_selector")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)
+                            ) {
+                                Text(
+                                    text = selectedModel.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                    contentDescription = selectedModel.shortLabel,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = modelMenuExpanded,
+                            onDismissRequest = { modelMenuExpanded = false },
+                            modifier = Modifier.testTag("gtsacm_ai_model_menu")
+                        ) {
+                            AiModelOption.ALL_MODELS.forEach { option ->
+                                val isActive = option.id == selectedModel.id
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = option.shortLabel,
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isActive) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                    },
+                                    trailingIcon = if (isActive) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        modelMenuExpanded = false
+                                        viewModel.setAiModel(option.id)
+                                    },
+                                    modifier = Modifier.testTag("gtsacm_ai_model_option_${option.id}")
+                                )
+                            }
+                        }
                     }
 
                     OutlinedTextField(

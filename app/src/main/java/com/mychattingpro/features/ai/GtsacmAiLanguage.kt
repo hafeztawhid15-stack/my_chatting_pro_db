@@ -92,6 +92,29 @@ enum class AiVoiceGender(val code: String) {
     }
 }
 
+data class AiModelOption(
+    val id: String,
+    val shortLabel: String
+) {
+    companion object {
+        val DEFAULT = AiModelOption("gemini-2.5-flash", "2.5 Flash")
+
+        val ALL_MODELS: List<AiModelOption> = listOf(
+            AiModelOption("gemini-2.5-flash", "2.5 Flash"),
+            AiModelOption("gemini-2.5-pro", "2.5 Pro"),
+            AiModelOption("gemini-2.5-flash-lite", "2.5 Lite"),
+            AiModelOption("gemini-flash-latest", "Flash Latest"),
+            AiModelOption("gemini-pro-latest", "Pro Latest"),
+            AiModelOption("gemini-2.0-flash", "2.0 Flash")
+        )
+
+        fun fromId(id: String?): AiModelOption {
+            val cleaned = id?.trim().orEmpty()
+            return ALL_MODELS.firstOrNull { it.id == cleaned } ?: DEFAULT
+        }
+    }
+}
+
 class GtsacmAiSettingsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -115,6 +138,17 @@ class GtsacmAiSettingsStore(context: Context) {
     fun saveVoiceGenderCode(code: String) {
         val valid = AiVoiceGender.fromCode(code).code
         prefs.edit().putString(KEY_AI_VOICE_GENDER, valid).apply()
+    }
+
+    fun loadModelId(): String {
+        return prefs.getString(KEY_AI_MODEL_ID, AiModelOption.DEFAULT.id)
+            ?.takeIf { it.isNotBlank() }
+            ?: AiModelOption.DEFAULT.id
+    }
+
+    fun saveModelId(id: String) {
+        val valid = AiModelOption.fromId(id).id
+        prefs.edit().putString(KEY_AI_MODEL_ID, valid).apply()
     }
 
     fun loadListPreview(): AiListPreview {
@@ -165,6 +199,7 @@ class GtsacmAiSettingsStore(context: Context) {
         const val PREFS_NAME = "gtsacm_ai_settings"
         const val KEY_AI_LANGUAGE = "ai_language_code"
         const val KEY_AI_VOICE_GENDER = "ai_voice_gender"
+        const val KEY_AI_MODEL_ID = "ai_model_id"
         const val KEY_LAST_ACTIVITY_MS = "ai_last_activity_ms"
         const val KEY_LAST_PREVIEW = "ai_last_preview"
         const val KEY_LAST_IS_CALL = "ai_last_is_call"

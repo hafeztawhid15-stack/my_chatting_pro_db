@@ -26,6 +26,7 @@ interface AiChatRequestBody {
   clientDayOfWeek?: string;
   languageMode?: string;
   targetLanguageName?: string;
+  model?: string;
   clientLatitude?: number;
   clientLongitude?: number;
   clientLocationLabel?: string;
@@ -423,7 +424,7 @@ aiRoutes.post(
     keyScope: 'ip_and_user',
   }),
   async (c) => {
-    const apiKey = c.env.GEMINI_API_KEY?.trim();
+    const apiKey = c.env.GEMINI_API_KEY?.trim().replace(/^["']|["']$/g, '').trim();
     if (!apiKey) {
       return c.json(
         {
@@ -633,12 +634,29 @@ aiRoutes.post(
       parts: userParts,
     });
 
+    const ALLOWED_GEMINI_MODELS = [
+      'gemini-2.5-flash',
+      'gemini-2.5-pro',
+      'gemini-2.5-flash-lite',
+      'gemini-flash-latest',
+      'gemini-pro-latest',
+      'gemini-2.0-flash',
+    ] as const;
+    const requestedModelRaw = typeof body.model === 'string' ? body.model.trim() : '';
+    const requestedModel = (ALLOWED_GEMINI_MODELS as readonly string[]).includes(requestedModelRaw)
+      ? requestedModelRaw
+      : '';
     const configuredModel = c.env.GEMINI_MODEL?.trim();
     const candidateModels = Array.from(
       new Set(
-        [configuredModel, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(
-          (m): m is string => Boolean(m && m.length > 0)
-        )
+        [
+          requestedModel,
+          configuredModel,
+          'gemini-2.5-flash',
+          'gemini-2.5-flash-lite',
+          'gemini-flash-latest',
+          'gemini-2.0-flash',
+        ].filter((m): m is string => Boolean(m && m.length > 0))
       )
     );
 
@@ -664,7 +682,7 @@ aiRoutes.post(
     };
 
     const callFastBodyForModel = (model: string) =>
-      mode !== 'chat' && model.startsWith('gemini-2.5')
+      mode !== 'chat' && model.startsWith('gemini-2.5-flash')
         ? {
             ...baseRequestBody,
             generationConfig: {
@@ -673,6 +691,31 @@ aiRoutes.post(
             },
           }
         : baseRequestBody;
+
+    const msgLower = message.toLowerCase();
+    const wantsSearchOrMaps =
+      mode !== 'video_call' &&
+      (
+        /(https?:\/\/|www\.|\.[a-z]{2,6}(\/|$|\s))/.test(msgLower) ||
+        [
+          'search', 'google', 'website', 'news', 'latest', 'weather', 'temperature', 'score',
+          'price', 'rate', 'dollar', 'gold', 'result', 'update', 'today', 'who won', 'current',
+          'map', 'maps', 'location', 'direction', 'route', 'distance', 'near', 'where is', 'where am i',
+          'address', 'mosque', 'hospital', 'restaurant', 'hotel', 'pharmacy', 'station', 'airport',
+          'সার্চ', 'খুঁজ', 'ওয়েবসাইট', 'ওয়েবসাইট', 'গুগল', 'খবর', 'নিউজ', 'আবহাওয়া', 'আবহাওয়া',
+          'তাপমাত্রা', 'বৃষ্টি', 'স্কোর', 'দাম', 'রেট', 'ডলার', 'স্বর্ণ', 'রেজাল্ট', 'সর্বশেষ',
+          'ম্যাপ', 'লোকেশন', 'ঠিকানা', 'কোথায়', 'কোথায়', 'রাস্তা', 'দূরত্ব', 'নিকটস্থ', 'কাছাকাছি',
+          'মসজিদ', 'হাসপাতাল', 'রেস্টুরেন্ট', 'হোটেল', 'ফার্মেসি', 'স্টেশন', 'এয়ারপোর্ট', 'এয়ারপোর্ট',
+          'খোজ', 'मौसम', 'खबर', 'नक्शा', 'लोकेशन', 'रास्ता', 'कहाँ', 'दूरी', 'सर्च',
+        ].some((kw) => msgLower.includes(kw))
+      );
+
+    const sanitizeUpstreamMsg = (raw: string): string =>
+      raw
+        .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted]')
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 180);
 
     let lastStatus = 502;
     let lastErrorMessage = 'AI service is temporarily unavailable.';
@@ -688,20 +731,35 @@ aiRoutes.post(
         tools: [{ google_search: {} }],
       };
 
-      // In live video calls with attached camera frames, prioritize direct fast vision analysis first
-      // (and keep search grounding enabled for text chat, audio calls, and text-only queries).
-      const attemptPayloads =
+      const hasDistinctFastBody = fastBaseBody !== baseRequestBody;
+      const attemptPayloads: Array<{ payload: object; isSearch: boolean }> =
         mode === 'video_call' && cameraFrameCount > 0
-          ? [fastBaseBody, baseRequestBody]
-          : [searchBody, fastBaseBody, baseRequestBody];
+          ? hasDistinctFastBody
+            ? [
+                { payload: fastBaseBody, isSearch: false },
+                { payload: baseRequestBody, isSearch: false },
+              ]
+            : [{ payload: baseRequestBody, isSearch: false }]
+          : wantsSearchOrMaps
+            ? [
+                { payload: searchBody, isSearch: true },
+                { payload: fastBaseBody, isSearch: false },
+                ...(hasDistinctFastBody ? [{ payload: baseRequestBody, isSearch: false }] : []),
+              ]
+            : hasDistinctFastBody
+              ? [
+                  { payload: fastBaseBody, isSearch: false },
+                  { payload: baseRequestBody, isSearch: false },
+                ]
+              : [{ payload: baseRequestBody, isSearch: false }];
 
       let res: Response | null = null;
       let usedSearchAttempt = false;
       let replyJson: GeminiApiResponse | null = null;
       let replyText = '';
 
-      for (const attemptPayload of attemptPayloads) {
-        usedSearchAttempt = attemptPayload === searchBody;
+      for (const attempt of attemptPayloads) {
+        usedSearchAttempt = attempt.isSearch;
         try {
           res = await fetch(endpoint, {
             method: 'POST',
@@ -709,13 +767,13 @@ aiRoutes.post(
               'Content-Type': 'application/json',
               'x-goog-api-key': apiKey,
             },
-            body: JSON.stringify(attemptPayload),
+            body: JSON.stringify(attempt.payload),
           });
         } catch {
           res = null;
           lastStatus = 502;
           lastErrorMessage = 'Failed to reach AI upstream service.';
-          break;
+          continue;
         }
 
         if (res.ok) {
@@ -729,7 +787,7 @@ aiRoutes.post(
             replyText = candidateText;
             break;
           }
-          // Empty reply (e.g. thinking consumed tokens or search+vision conflict) — try next safer payload
+          // Empty reply (e.g. thinking consumed tokens or search conflict) — try next safer payload
           lastStatus = 502;
           lastErrorMessage = 'No response text was generated for this request.';
           continue;
@@ -738,20 +796,23 @@ aiRoutes.post(
         lastStatus = res.status;
         try {
           const errJson = (await res.json()) as GeminiApiResponse;
-          lastErrorMessage = errJson.error?.message ?? lastErrorMessage;
+          if (errJson.error?.message) {
+            lastErrorMessage = sanitizeUpstreamMsg(errJson.error.message);
+          }
         } catch {
           // Keep generic message
         }
 
-        // If web search tool or thinkingConfig parameter is rejected on this model/key, transparently retry without it
+        // Unconditionally fall back from google_search to normal generation on ANY failure
+        if (attempt.isSearch) {
+          continue;
+        }
+
+        // Also fall back from thinkingConfig payload if rejected on this model/key
         const errLower = lastErrorMessage.toLowerCase();
-        const paramRejected =
-          res.status === 400 &&
-          (errLower.includes('google_search') ||
-            errLower.includes('search') ||
-            errLower.includes('tool') ||
-            errLower.includes('thinking'));
-        if (!paramRejected) {
+        const thinkingRejected =
+          res.status === 400 && (errLower.includes('thinking') || errLower.includes('budget'));
+        if (!thinkingRejected) {
           break;
         }
       }
@@ -769,17 +830,15 @@ aiRoutes.post(
         });
       }
 
-      // Retry next model only if this model name is unavailable/not found
-      if (lastStatus !== 404) {
-        if (lastErrorMessage === 'No response text was generated for this request.') {
-          return c.json(
-            {
-              error: 'empty_ai_reply',
-              message: lastErrorMessage,
-            },
-            502
-          );
-        }
+      // Stop immediately on invalid API key (401/403) or bad request except model/quota/search issues
+      const retryNextModel =
+        lastStatus === 404 ||
+        lastStatus === 429 ||
+        lastStatus === 500 ||
+        lastStatus === 502 ||
+        lastStatus === 503 ||
+        lastErrorMessage === 'No response text was generated for this request.';
+      if (!retryNextModel) {
         break;
       }
     }
@@ -791,7 +850,7 @@ aiRoutes.post(
     return c.json(
       {
         error: mappedStatus === 429 ? 'ai_rate_limited' : 'ai_upstream_error',
-        message: lastErrorMessage,
+        message: sanitizeUpstreamMsg(lastErrorMessage),
       },
       mappedStatus as 400 | 401 | 403 | 429 | 502
     );

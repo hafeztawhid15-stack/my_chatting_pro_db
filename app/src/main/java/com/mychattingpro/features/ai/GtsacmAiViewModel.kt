@@ -79,6 +79,11 @@ class GtsacmAiViewModel(
     )
     val selectedVoiceGender: StateFlow<AiVoiceGender> = _selectedVoiceGender.asStateFlow()
 
+    private val _selectedModel = MutableStateFlow(
+        AiModelOption.fromId(settingsStore.loadModelId())
+    )
+    val selectedModel: StateFlow<AiModelOption> = _selectedModel.asStateFlow()
+
     private val _fallbackOnline = MutableStateFlow(true)
     val isOnline: StateFlow<Boolean> = networkMonitor?.isOnline ?: _fallbackOnline.asStateFlow()
 
@@ -116,6 +121,12 @@ class GtsacmAiViewModel(
     fun setAiVoiceGender(gender: AiVoiceGender) {
         settingsStore.saveVoiceGenderCode(gender.code)
         _selectedVoiceGender.value = gender
+    }
+
+    fun setAiModel(modelId: String) {
+        val option = AiModelOption.fromId(modelId)
+        settingsStore.saveModelId(option.id)
+        _selectedModel.value = option
     }
 
     fun appLanguage(): AppLanguage = currentLanguage()
@@ -336,6 +347,7 @@ class GtsacmAiViewModel(
                         clientDayOfWeek = clock.third,
                         languageMode = if (aiLang.isAuto) "auto" else "fixed",
                         targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName,
+                        model = _selectedModel.value.id,
                         clientLatitude = deviceLocation?.latitude,
                         clientLongitude = deviceLocation?.longitude,
                         clientLocationLabel = deviceLocation?.addressLabel,
@@ -467,6 +479,7 @@ class GtsacmAiViewModel(
                     clientDayOfWeek = clock.third,
                     languageMode = if (aiLang.isAuto) "auto" else "fixed",
                     targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName,
+                    model = _selectedModel.value.id,
                     clientLatitude = deviceLocation?.latitude,
                     clientLongitude = deviceLocation?.longitude,
                     clientLocationLabel = deviceLocation?.addressLabel,
@@ -580,6 +593,7 @@ class GtsacmAiViewModel(
                     clientDayOfWeek = clock.third,
                     languageMode = if (aiLang.isAuto) "auto" else "fixed",
                     targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName,
+                    model = _selectedModel.value.id,
                     clientLatitude = deviceLocation?.latitude,
                     clientLongitude = deviceLocation?.longitude,
                     clientLocationLabel = deviceLocation?.addressLabel,
@@ -696,6 +710,7 @@ class GtsacmAiViewModel(
         return when (t) {
             is HttpException -> {
                 val errBody = runCatching { t.response()?.errorBody()?.string() }.getOrNull().orEmpty()
+                val detail = extractSafeErrorDetail(errBody)
                 when {
                     t.code() == 503 || errBody.contains("ai_not_configured") ->
                         lStr(R.string.gtsacm_ai_err_not_configured)
@@ -703,13 +718,26 @@ class GtsacmAiViewModel(
                         lStr(R.string.gtsacm_ai_err_rate_limited)
                     t.code() == 413 || errBody.contains("too_large") ->
                         lStr(R.string.gtsacm_ai_err_media_large)
+                    detail.isNotBlank() ->
+                        "${lStr(R.string.gtsacm_ai_err_generic)} (HTTP ${t.code()}: $detail)"
                     else ->
-                        lStr(R.string.gtsacm_ai_err_generic)
+                        "${lStr(R.string.gtsacm_ai_err_generic)} (HTTP ${t.code()})"
                 }
             }
             is IOException -> lStr(R.string.gtsacm_ai_err_network)
             else -> lStr(R.string.gtsacm_ai_err_generic)
         }
+    }
+
+    private fun extractSafeErrorDetail(rawBody: String): String {
+        if (rawBody.isBlank()) return ""
+        val parsed = runCatching {
+            org.json.JSONObject(rawBody).optString("message").trim()
+        }.getOrDefault("")
+        return parsed
+            .replace(Regex("AIza[0-9A-Za-z_-]{10,}"), "[redacted]")
+            .replace(Regex("\\s+"), " ")
+            .take(120)
     }
 
     private fun buildClientClock(): Triple<String, String, String> {
