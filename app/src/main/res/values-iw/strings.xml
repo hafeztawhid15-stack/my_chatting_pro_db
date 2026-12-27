@@ -700,7 +700,9 @@
     <string name="gtsacm_ai_attach_cd">צרף תמונה או וידאו</string>
     <string name="gtsacm_ai_image_attached">תמונה מוכנה לשליחה</string>
     <string name="gtsacm_ai_video_attached">וידאו מוכן לניתוח</string>
-    <string name="gtsacm_ai_thinking">חושב בעיון…</string>
+    <string name="gtsacm_ai_thinking">מכין את התשובה שלך…</string>
+    <string name="gtsacm_ai_searching_web">מחפש באתרים…</string>
+    <string name="gtsacm_ai_connecting_maps">מתחבר ל-Google Maps…</string>
     <string name="gtsacm_ai_speak_reply">האזן</string>
     <string name="gtsacm_ai_stop_speaking">עצור</string>
     <string name="gtsacm_ai_voice_prompt">דבר עם GTSACM AI…</string>
@@ -715,7 +717,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">הקש על המיקרופון כדי לדבר</string>
     <string name="gtsacm_ai_call_listening">מקשיב בקשב…</string>
     <string name="gtsacm_ai_call_pause">רגע…</string>
-    <string name="gtsacm_ai_call_thinking">חושב לעומק…</string>
+    <string name="gtsacm_ai_call_thinking">מכין את התשובה שלך…</string>
     <string name="gtsacm_ai_call_speaking">מדבר…</string>
     <string name="gtsacm_ai_call_muted">מיקרופון מושתק</string>
     <string name="gtsacm_ai_call_mute_cd">הפעל/השתק מיקרופון</string>
@@ -772,7 +774,7 @@
     <string name="gtsacm_ai_settings_tab_info">מידע</string>
     <string name="gtsacm_ai_lang_auto_title">אוטומטי מהמערכת</string>
     <string name="gtsacm_ai_lang_auto_short">אוטומטי</string>
-    <string name="gtsacm_ai_lang_auto_desc">מתאים לשפה ולסגנון הדיבור של המשתמש.</string>
+    <string name="gtsacm_ai_lang_auto_desc">במצב אוטומטי, GTSACM AI תמיד משיב ומדבר בבנגלית.</string>
     <string name="gtsacm_ai_lang_search_hint">חפש ב-25 שפות…</string>
     <string name="gtsacm_ai_lang_list_header">25 שפות</string>
     <string name="gtsacm_ai_session_chat_badge">צ\'אט</string>

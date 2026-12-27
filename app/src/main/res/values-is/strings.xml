@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Hengja við mynd eða myndband</string>
     <string name="gtsacm_ai_image_attached">Mynd tilbúin til sendingar</string>
     <string name="gtsacm_ai_video_attached">Myndband tilbúið til greiningar</string>
-    <string name="gtsacm_ai_thinking">Hugsa vandlega…</string>
+    <string name="gtsacm_ai_thinking">Undirbý svarið þitt…</string>
+    <string name="gtsacm_ai_searching_web">Leita á vefsíðum…</string>
+    <string name="gtsacm_ai_connecting_maps">Tengist Google Maps…</string>
     <string name="gtsacm_ai_speak_reply">Hlusta</string>
     <string name="gtsacm_ai_stop_speaking">Stöðva</string>
     <string name="gtsacm_ai_voice_prompt">Talaðu við GTSACM AI…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Ýttu á hljóðnema til að tala</string>
     <string name="gtsacm_ai_call_listening">Hlusta vel…</string>
     <string name="gtsacm_ai_call_pause">Augnablik…</string>
-    <string name="gtsacm_ai_call_thinking">Hugsa málið…</string>
+    <string name="gtsacm_ai_call_thinking">Undirbý svarið þitt…</string>
     <string name="gtsacm_ai_call_speaking">Tala…</string>
     <string name="gtsacm_ai_call_muted">Hljóðnemi þaggaður</string>
     <string name="gtsacm_ai_call_mute_cd">Þagga/virkja hljóðnema</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Upplýsingar</string>
     <string name="gtsacm_ai_lang_auto_title">Sjálfvirkt kerfi</string>
     <string name="gtsacm_ai_lang_auto_short">Auto</string>
-    <string name="gtsacm_ai_lang_auto_desc">Passar við tungumál og stíl notandans.</string>
+    <string name="gtsacm_ai_lang_auto_desc">Í sjálfvirkri stillingu svarar og talar GTSACM AI alltaf á bengölsku.</string>
     <string name="gtsacm_ai_lang_search_hint">Leita í 25 tungumálum…</string>
     <string name="gtsacm_ai_lang_list_header">25 tungumál</string>
     <string name="gtsacm_ai_session_chat_badge">Spjall</string>

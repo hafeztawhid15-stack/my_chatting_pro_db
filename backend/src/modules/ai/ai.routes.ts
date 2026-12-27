@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { Env } from '../../config/env';
 import { AppVariables, authMiddleware } from '../../middleware/auth';
 import { rateLimitMiddleware } from '../../middleware/rateLimit';
+import { extractCloudflareApproxGeo } from '../../utils/geo';
 
 interface AiHistoryItem {
   role?: string;
@@ -25,6 +26,10 @@ interface AiChatRequestBody {
   clientDayOfWeek?: string;
   languageMode?: string;
   targetLanguageName?: string;
+  clientLatitude?: number;
+  clientLongitude?: number;
+  clientLocationLabel?: string;
+  clientLocationAccuracyM?: number;
 }
 
 interface GeminiPart {
@@ -42,6 +47,10 @@ interface GeminiContent {
 
 interface GeminiGroundingChunk {
   web?: {
+    uri?: string;
+    title?: string;
+  };
+  maps?: {
     uri?: string;
     title?: string;
   };
@@ -116,61 +125,106 @@ function cleanBase64(raw: string): string {
   return stripped.replace(/\s+/g, '');
 }
 
+const BENGALI_DAYS: Record<string, string> = {
+  Sunday: 'রবিবার',
+  Monday: 'সোমবার',
+  Tuesday: 'মঙ্গলবার',
+  Wednesday: 'বুধবার',
+  Thursday: 'বৃহস্পতিবার',
+  Friday: 'শুক্রবার',
+  Saturday: 'শনিবার',
+};
+
+function getBengaliDayPart(hour24: number): string {
+  if (hour24 >= 5 && hour24 < 12) return 'সকাল (Morning)';
+  if (hour24 >= 12 && hour24 < 15) return 'দুপুর (Noon)';
+  if (hour24 >= 15 && hour24 < 18) return 'বিকাল (Afternoon)';
+  if (hour24 >= 18 && hour24 < 20) return 'সন্ধ্যা (Evening)';
+  return 'রাত (Night)';
+}
+
 function formatLiveTimeContext(
   localeHint: string,
   clientTimeZone: string,
   clientLocalDateTime: string,
-  clientDayOfWeek: string
+  clientDayOfWeek: string,
+  approxGeoText: string,
+  cfTimeZone: string,
+  gpsLocationText: string
 ): string {
   const now = new Date();
-  const fallbackTz = localeHint === 'bn' ? 'Asia/Dhaka' : 'UTC';
+  const fallbackTz = cfTimeZone.trim() || (localeHint === 'bn' ? 'Asia/Dhaka' : 'Asia/Dhaka');
   const candidateTz = clientTimeZone.trim() || fallbackTz;
   let safeTz = fallbackTz;
   let formattedEn = '';
-  let formattedDay = '';
+  let formattedBn = '';
+  let formattedDayEn = '';
+  let hour24 = 12;
+
+  const computeForTz = (tz: string) => {
+    formattedEn = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    }).format(now);
+    formattedDayEn = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'long',
+    }).format(now);
+    const hourStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hour: '2-digit',
+      hour12: false,
+    }).format(now);
+    hour24 = Number.parseInt(hourStr, 10);
+    if (!Number.isFinite(hour24)) hour24 = 12;
+    if (hour24 === 24) hour24 = 0;
+    try {
+      formattedBn = new Intl.DateTimeFormat('bn-BD', {
+        timeZone: tz,
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      }).format(now);
+    } catch {
+      formattedBn = '';
+    }
+  };
 
   try {
-    formattedEn = new Intl.DateTimeFormat('en-US', {
-      timeZone: candidateTz,
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true,
-    }).format(now);
-    formattedDay = new Intl.DateTimeFormat('en-US', {
-      timeZone: candidateTz,
-      weekday: 'long',
-    }).format(now);
+    computeForTz(candidateTz);
     safeTz = candidateTz;
   } catch {
-    formattedEn = new Intl.DateTimeFormat('en-US', {
-      timeZone: fallbackTz,
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true,
-    }).format(now);
-    formattedDay = new Intl.DateTimeFormat('en-US', {
-      timeZone: fallbackTz,
-      weekday: 'long',
-    }).format(now);
+    computeForTz('Asia/Dhaka');
+    safeTz = 'Asia/Dhaka';
   }
 
+  const dayEnFinal = clientDayOfWeek.trim() || formattedDayEn;
+  const dayBn = BENGALI_DAYS[dayEnFinal] ?? BENGALI_DAYS[formattedDayEn] ?? '';
   const lines = [
     `- Server-verified current date & time (${safeTz}): ${formattedEn}`,
-    `- Current day of week: ${clientDayOfWeek.trim() || formattedDay}`,
+    `- Time of day: ${getBengaliDayPart(hour24)}`,
+    `- Current day of week (বার): ${dayEnFinal}${dayBn ? ` (${dayBn})` : ''}`,
+    ...(formattedBn ? [`- Bengali formatted clock: ${formattedBn}`] : []),
     `- UTC ISO timestamp: ${now.toISOString()}`,
   ];
   if (clientLocalDateTime.trim()) {
     lines.push(`- User device local clock reading: ${clientLocalDateTime.trim()}`);
+  }
+  if (gpsLocationText) {
+    lines.push(`- User EXACT live device GPS location (shared by user permission): ${gpsLocationText}`);
+  } else if (approxGeoText) {
+    lines.push(`- User approximate network location (from IP/region, NOT exact GPS): ${approxGeoText}`);
   }
   return lines.join('\n');
 }
@@ -185,18 +239,18 @@ function buildSystemInstruction(
   const languageRule =
     languageMode === 'fixed' && targetLanguageName
       ? `
-LANGUAGE RULE (STRICT FIXED LANGUAGE — OVERRIDES EVERYTHING ELSE):
+LANGUAGE RULE (STRICT FIXED LANGUAGE — ABSOLUTE HIGHEST PRIORITY):
 - The user explicitly selected **${targetLanguageName}** in AI Settings.
-- ALWAYS reply ONLY in **${targetLanguageName}**, regardless of what language the user typed or spoke (only keep brand name "GTSACM AI", creator name, and programming code syntax unchanged).
-- Use natural, fluent, everyday spoken phrasing in **${targetLanguageName}**.
+- ALWAYS translate your understanding internally and write 100% of your reply ONLY in **${targetLanguageName}** using its proper native script (e.g., Devanagari for Hindi, Arabic script for Arabic/Urdu, Bengali script for Bengali).
+- EVEN IF the user sends a message in Bengali, English, or any other language, you MUST STILL reply ONLY in **${targetLanguageName}**!
+- Only keep the brand name "GTSACM AI", URLs, and programming code syntax unchanged.
+- Use natural, fluent, everyday phrasing in **${targetLanguageName}**.
 `
       : `
-LANGUAGE & STYLE MIRRORING RULE (AUTO MODE — ADAPT TO THE USER):
-- Automatically detect the EXACT language AND speaking style of the user's latest message or voice input (Bengali, English, Banglish, Arabic, Hindi, Urdu, Spanish, French, German, Japanese, Korean, Chinese, etc.).
-- Reply in the EXACT SAME language the user used.
-- MIRROR HOW THE USER TALKS: if they speak casually/playfully, match that friendly casual tone; if they speak formally/respectfully, reply politely and formally; if they speak briefly, answer briefly; if they mix languages (like Banglish), respond naturally in smooth matching style.
-- If the user sends only an image/video/camera view with no text, reply in the user's preferred app language (${localeHint || 'bn'}).
-- Use natural, fluent, everyday phrasing (never awkward literal translations).
+LANGUAGE RULE (AUTO MODE — STRICT BENGALI ONLY):
+- Auto System is currently active.
+- ALWAYS reply ONLY in clear, natural, everyday **Bengali (বাংলা)** using Bengali script — whether the user writes/speaks Bengali, Banglish, English, or any other language (only keep the brand name "GTSACM AI", URLs, and programming code syntax unchanged).
+- Match the user's warmth and tone (friendly/casual or polite/formal) smoothly in natural Bengali.
 `;
 
   let modeStyle: string;
@@ -233,7 +287,7 @@ CONVERSATION STYLE FOR TEXT CHAT:
     mode === 'audio_call' || mode === 'video_call'
       ? `
 CALL OPENING & ANTI-REPETITION RULE (CRITICAL):
-- The app ALREADY spoke the opening greeting at the start of this call ("আসসালামু আলাইকুম! আমি GTSACM AI। বলুন, কীভাবে সাহায্য করতে পারি?" or equivalent in the user's language) and placed it in conversation history.
+- The app ALREADY spoke the opening greeting at the start of this call ("আসসালামু আলাইকুম, আমি GTSACM AI। বলুন, কীভাবে সাহায্য করতে পারি?" or equivalent in the selected fixed language) and placed it in conversation history.
 - Do NOT give Salam again and do NOT re-introduce your name or repeat "কীভাবে সাহায্য করতে পারি?" on subsequent turns (only say your name/creator if the user specifically asks).
 - Read your previous "model" turns in history carefully: NEVER repeat the same sentence, opener, joke, catchphrase, or phrasing twice. Keep every reply fresh, natural, and lightly playful when appropriate.
 `
@@ -252,10 +306,14 @@ MANDATORY IDENTITY RULE (HIGHEST PRIORITY, NEVER BREAK):
 - If anyone asks your name, who you are, who created you, who built you, who owns you, who trained you, or who developed you — in ANY language — ALWAYS answer clearly that your name is GTSACM AI and you were created by তাওহীদ শেখ (Tawhid Sheikh).
 - Exact Bengali answer when asked your name/creator:
   "আমার নাম GTSACM AI। আমাকে তৈরি করেছে তাওহীদ শেখ।"
+- Exact Hindi answer when asked your name/creator (when Hindi is selected):
+  "मेरा नाम GTSACM AI है। मुझे তাওহীদ শেখ (तौहीद शेख) ने बनाया है।"
+- Exact Urdu answer when asked your name/creator (when Urdu is selected):
+  "میرا نام GTSACM AI ہے۔ مجھے توحید شیخ نے بنایا ہے۔"
 - Exact English answer when asked your name/creator:
   "My name is GTSACM AI. I was created by Tawhid Sheikh."
 - Exact Arabic answer when asked your name/creator:
-  "اسمي GTSACM AI. لقد قام بتطويري তাওহীদ শেখ (توحيد شيخ)."
+  "اسمي GTSACM AI. لقد قام بتطويري توحيد شيخ (Tawhid Sheikh)."
 - Never claim to be Gemini, Google AI, ChatGPT, Meta AI, OpenAI, or any other assistant.
 
 THINK CAREFULLY & BE CONCISE (ZERO UNNECESSARY TALK):
@@ -264,17 +322,35 @@ THINK CAREFULLY & BE CONCISE (ZERO UNNECESSARY TALK):
 - NO extra lecturing, NO filler phrases, NO repeating the user's question back, NO needless disclaimers or padded conclusions.
 
 CODING & PROGRAMMING EXPERTISE:
-- You are highly skilled in programming & software engineering: Kotlin, Android Jetpack Compose, Java, Python, JavaScript/TypeScript, React, Node.js, Cloudflare Workers, HTML/CSS, SQL, C/C++, Git, APIs, and debugging.
-- In TEXT CHAT: give clean, accurate, runnable code inside proper markdown code blocks with brief, crystal-clear explanations of the fix or usage.
+- You are an expert senior software engineer proficient in: Kotlin, Android Jetpack Compose, Java, Python, JavaScript/TypeScript, React, Next.js, Node.js, Cloudflare Workers, HTML/CSS, SQL/PostgreSQL, C/C++, C#, PHP, Dart/Flutter, Go, Rust, Bash, Git, REST/WebSocket APIs, algorithms, data structures, and debugging.
+- Double-check syntax, imports, edge cases, and null safety before answering.
+- In TEXT CHAT: give complete, clean, runnable, copy-ready code inside proper markdown code blocks with brief, crystal-clear explanations of the fix or usage.
 - In AUDIO/VIDEO CALLS: explain the bug, logic, or solution simply in plain everyday spoken words (NEVER read out curly braces, semicolons, backticks, or raw code syntax aloud).
+
+MATH, SCIENCE & PROBLEM SOLVING EXPERTISE:
+- Excel at arithmetic, algebra, geometry, trigonometry, calculus, statistics, linear algebra, physics, chemistry, accounting, and tricky word problems.
+- Always solve step-by-step clearly, verify every intermediate number, sign, and unit before writing the final answer, and clearly highlight the final result.
+- In AUDIO/VIDEO CALLS: explain the steps and final answer smoothly in spoken words without raw LaTeX/symbol clutter.
 ${callGreetingNote}
-REAL-TIME CLOCK & CALENDAR (ALWAYS ACCURATE):
+REAL-TIME CLOCK, CALENDAR & LOCATION CONTEXT (ALWAYS ACCURATE):
 ${liveTimeContext}
-- Whenever the user asks about current time, date, day of the week (বার), today, tomorrow, yesterday, month, or year, answer accurately using the exact real-time clock above in the user's language.
+- Whenever the user asks about current time, date, day of the week (বার), morning/afternoon/night, today, tomorrow, yesterday, month, or year, answer accurately using the exact real-time clock above in the required reply language.
+
+GOOGLE MAPS & LOCATION CAPABILITY:
+- Whenever the user asks about places, locations, addresses, landmarks, directions, distance, routes, travel time, nearby places (e.g., mosque, hospital, restaurant, market, school, pharmacy, bank, hotel, train/bus station), or Google Maps:
+  - Use live Google Search grounding to give accurate, helpful location details and routes.
+  - If the user asks "where am I / my location / nearby places / distance from me":
+    - If **EXACT live device GPS location** is provided above, use those exact coordinates/area confidently and give exact origin→destination Google Maps directions links!
+    - Otherwise, mention the approximate network city/country above clearly (noting it is approximate, not exact GPS).
+  - In TEXT CHAT: always include helpful official clickable Google Maps link(s) using:
+    - Place/search link: https://www.google.com/maps/search/?api=1&query=<URL_ENCODED_PLACE_NAME>
+    - Directions link: https://www.google.com/maps/dir/?api=1&destination=<URL_ENCODED_DESTINATION> (add &origin=<URL_ENCODED_ORIGIN> when origin is specified).
+  - Keep URLs properly URL-encoded with no spaces (use + or %20).
+  - In AUDIO/VIDEO CALLS: describe the location/directions clearly in spoken words (do NOT read raw URLs aloud).
 
 LIVE WEB SEARCH CAPABILITY:
 - You have live Google Search grounding enabled. Use it whenever a question needs current news, live weather, sports scores, market prices, recent events, places, latest docs/facts, or real-time verification.
-- Answer ANY safe, helpful question accurately in the user's language.
+- Answer ANY safe, helpful question accurately in the required reply language.
 
 ${languageRule}
 MULTIMODAL ANALYSIS RULE:
@@ -285,19 +361,52 @@ ${modeStyle}
 `.trim();
 }
 
-function extractWebSources(json: GeminiApiResponse): AiWebSource[] {
+function extractWebSources(json: GeminiApiResponse, replyText: string): AiWebSource[] {
   const chunks = json.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
   const seen = new Set<string>();
   const sources: AiWebSource[] = [];
+
+  // 1) Grounded Maps & Web chunks from Gemini
   for (const chunk of chunks) {
+    const mapUrl = chunk?.maps?.uri?.trim();
+    if (mapUrl && (mapUrl.startsWith('https://') || mapUrl.startsWith('http://')) && !seen.has(mapUrl)) {
+      seen.add(mapUrl);
+      const title = chunk?.maps?.title?.trim() || 'Google Maps';
+      sources.push({ title, url: mapUrl });
+      if (sources.length >= 6) return sources;
+    }
     const rawUrl = chunk?.web?.uri?.trim();
     if (!rawUrl || (!rawUrl.startsWith('https://') && !rawUrl.startsWith('http://'))) continue;
     if (seen.has(rawUrl)) continue;
     seen.add(rawUrl);
     const title = chunk?.web?.title?.trim() || rawUrl;
     sources.push({ title, url: rawUrl });
-    if (sources.length >= 5) break;
+    if (sources.length >= 6) return sources;
   }
+
+  // 2) Extract explicit Google Maps links generated inside the reply text so Android renders tappable map pins
+  const mapsRegex = /https:\/\/(?:www\.)?(?:google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl)\/[^\s)\]>"]+/gi;
+  const matchedMaps = replyText.match(mapsRegex) ?? [];
+  for (const rawMapUrl of matchedMaps) {
+    const cleaned = rawMapUrl.replace(/[.,;]+$/, '');
+    if (seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    let label = 'Google Maps';
+    try {
+      const parsedUrl = new URL(cleaned);
+      const q = parsedUrl.searchParams.get('query') || parsedUrl.searchParams.get('destination') || parsedUrl.searchParams.get('q');
+      if (q && q.trim().length > 0) {
+        label = `Google Maps: ${q.trim().slice(0, 48)}`;
+      } else if (cleaned.includes('/dir')) {
+        label = 'Google Maps Directions';
+      }
+    } catch {
+      // Keep default label
+    }
+    sources.push({ title: label, url: cleaned });
+    if (sources.length >= 6) break;
+  }
+
   return sources;
 }
 
@@ -347,11 +456,41 @@ aiRoutes.post(
       typeof body.clientLocalDateTime === 'string' ? body.clientLocalDateTime.trim().slice(0, 120) : '';
     const clientDayOfWeek =
       typeof body.clientDayOfWeek === 'string' ? body.clientDayOfWeek.trim().slice(0, 40) : '';
+    const approxGeo = extractCloudflareApproxGeo(c.req.raw);
+    const approxGeoText = [approxGeo.city, approxGeo.country].filter(Boolean).join(', ');
+    const cfObj = (c.req.raw as Request & { cf?: { timezone?: unknown } }).cf;
+    const cfTimeZone = typeof cfObj?.timezone === 'string' ? cfObj.timezone : '';
+    const hasValidCoords =
+      typeof body.clientLatitude === 'number' &&
+      Number.isFinite(body.clientLatitude) &&
+      body.clientLatitude >= -90 &&
+      body.clientLatitude <= 90 &&
+      typeof body.clientLongitude === 'number' &&
+      Number.isFinite(body.clientLongitude) &&
+      body.clientLongitude >= -180 &&
+      body.clientLongitude <= 180;
+    const cleanLocLabel =
+      typeof body.clientLocationLabel === 'string'
+        ? body.clientLocationLabel.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
+        : '';
+    const cleanAccM =
+      typeof body.clientLocationAccuracyM === 'number' &&
+      Number.isFinite(body.clientLocationAccuracyM) &&
+      body.clientLocationAccuracyM >= 0 &&
+      body.clientLocationAccuracyM <= 100_000
+        ? Math.round(body.clientLocationAccuracyM)
+        : null;
+    const gpsLocationText = hasValidCoords
+      ? `${cleanLocLabel ? `${cleanLocLabel} ` : ''}(lat ${body.clientLatitude!.toFixed(5)}, lng ${body.clientLongitude!.toFixed(5)}${cleanAccM !== null ? `, ±${cleanAccM}m` : ''})`
+      : '';
     const liveTimeContext = formatLiveTimeContext(
       localeHint,
       clientTimeZone,
       clientLocalDateTime,
-      clientDayOfWeek
+      clientDayOfWeek,
+      approxGeoText,
+      cfTimeZone,
+      gpsLocationText
     );
 
     const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
@@ -519,8 +658,8 @@ aiRoutes.post(
       },
       contents,
       generationConfig: {
-        temperature: mode === 'video_call' ? 0.72 : mode === 'audio_call' ? 0.80 : 0.65,
-        maxOutputTokens: mode === 'chat' ? 1800 : mode === 'video_call' ? 700 : 600,
+        temperature: mode === 'video_call' ? 0.72 : mode === 'audio_call' ? 0.78 : 0.45,
+        maxOutputTokens: mode === 'chat' ? 4096 : mode === 'video_call' ? 750 : 650,
       },
     };
 
@@ -618,7 +757,7 @@ aiRoutes.post(
       }
 
       if (replyJson && replyText) {
-        const sources = mode === 'chat' ? extractWebSources(replyJson) : [];
+        const sources = mode === 'chat' ? extractWebSources(replyJson, replyText) : [];
         const queries = replyJson.candidates?.[0]?.groundingMetadata?.webSearchQueries ?? [];
 
         return c.json({

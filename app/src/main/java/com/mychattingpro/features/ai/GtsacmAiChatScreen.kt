@@ -1,5 +1,6 @@
 package com.mychattingpro.features.ai
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PermMedia
@@ -63,6 +65,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,6 +114,7 @@ import com.mychattingpro.core.localization.AppLanguage
 import com.mychattingpro.core.localization.DateTimeFormatters
 import com.mychattingpro.core.theme.ReadTickCyan
 import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,6 +131,7 @@ fun GtsacmAiChatScreen(
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val stagedMedia by viewModel.stagedMedia.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
+    val thinkingStatus by viewModel.thinkingStatus.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val selectedAiLanguage by viewModel.selectedAiLanguage.collectAsStateWithLifecycle()
     val selectedVoiceGender by viewModel.selectedVoiceGender.collectAsStateWithLifecycle()
@@ -179,6 +184,19 @@ fun GtsacmAiChatScreen(
             if (spoken.isNotBlank()) {
                 inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
             }
+        }
+    }
+
+    var pendingLocationMessage by remember { mutableStateOf<String?>(null) }
+    var askedLocationThisSession by remember { mutableStateOf(false) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val queued = pendingLocationMessage
+        pendingLocationMessage = null
+        if (!queued.isNullOrBlank()) {
+            viewModel.sendChatMessage(queued)
         }
     }
 
@@ -366,7 +384,12 @@ fun GtsacmAiChatScreen(
                             )
                             Text(
                                 text = when {
-                                    isSending -> stringResource(R.string.gtsacm_ai_thinking)
+                                    isSending && thinkingStatus == AiThinkingStatus.CONNECTING_MAPS ->
+                                        stringResource(R.string.gtsacm_ai_connecting_maps)
+                                    isSending && thinkingStatus == AiThinkingStatus.SEARCHING_WEB ->
+                                        stringResource(R.string.gtsacm_ai_searching_web)
+                                    isSending ->
+                                        stringResource(R.string.gtsacm_ai_thinking)
                                     activeSessionTitle.isNotBlank() -> activeSessionTitle
                                     else -> stringResource(R.string.gtsacm_ai_subtitle)
                                 },
@@ -640,7 +663,7 @@ fun GtsacmAiChatScreen(
                                             speechHelper.speak(
                                                 text = msg.text,
                                                 utteranceId = msg.id,
-                                                preferredLocale = selectedAiLanguage.toLocaleOrNull(),
+                                                preferredLocale = selectedAiLanguage.toLocaleOrNull() ?: Locale("bn", "BD"),
                                                 gender = selectedVoiceGender
                                             )
                                         }
@@ -650,7 +673,7 @@ fun GtsacmAiChatScreen(
                         }
                         if (isSending) {
                             item(key = "thinking_indicator") {
-                                AiThinkingBubble()
+                                AiThinkingBubble(thinkingStatus = thinkingStatus)
                             }
                         }
                     }
@@ -773,7 +796,18 @@ fun GtsacmAiChatScreen(
                             onClick = {
                                 val toSend = inputText
                                 inputText = ""
-                                viewModel.sendChatMessage(toSend)
+                                if (!askedLocationThisSession && viewModel.needsLocationPermissionFor(toSend)) {
+                                    askedLocationThisSession = true
+                                    pendingLocationMessage = toSend
+                                    locationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                } else {
+                                    viewModel.sendChatMessage(toSend)
+                                }
                             },
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
@@ -794,12 +828,10 @@ fun GtsacmAiChatScreen(
                                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                                     )
-                                    if (!selectedAiLanguage.isAuto && selectedAiLanguage.speechLocaleTag.isNotBlank()) {
-                                        putExtra(
-                                            RecognizerIntent.EXTRA_LANGUAGE,
-                                            selectedAiLanguage.speechLocaleTag
-                                        )
-                                    }
+                                    putExtra(
+                                        RecognizerIntent.EXTRA_LANGUAGE,
+                                        selectedAiLanguage.speechLocaleTag.ifBlank { "bn-BD" }
+                                    )
                                     putExtra(
                                         RecognizerIntent.EXTRA_PROMPT,
                                         context.getString(R.string.gtsacm_ai_voice_prompt)
@@ -951,9 +983,16 @@ private fun AiMessageBubble(
                     val linkContext = LocalContext.current
                     Spacer(modifier = Modifier.height(6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        message.sources.take(3).forEach { source ->
+                        message.sources.take(4).forEach { source ->
+                            val isMapLink = source.url.contains("google.com/maps", ignoreCase = true) ||
+                                source.url.contains("maps.google.com", ignoreCase = true) ||
+                                source.url.contains("maps.app.goo.gl", ignoreCase = true)
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                color = if (isMapLink) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -972,7 +1011,7 @@ private fun AiMessageBubble(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Public,
+                                        imageVector = if (isMapLink) Icons.Rounded.LocationOn else Icons.Rounded.Public,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(16.dp)
@@ -1077,7 +1116,8 @@ private fun AiMessageBubble(
 }
 
 @Composable
-private fun AiThinkingBubble() {
+private fun AiThinkingBubble(thinkingStatus: AiThinkingStatus) {
+    val isSpecial = thinkingStatus != AiThinkingStatus.PREPARING
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start,
@@ -1086,15 +1126,56 @@ private fun AiThinkingBubble() {
         GtsacmAiOrb(size = 34.dp, pulsing = true)
         Spacer(modifier = Modifier.width(8.dp))
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(18.dp)
+            color = if (isSpecial) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.88f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            shape = RoundedCornerShape(18.dp),
+            tonalElevation = 1.dp
         ) {
-            Text(
-                text = stringResource(R.string.gtsacm_ai_thinking),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-            )
+            ) {
+                when (thinkingStatus) {
+                    AiThinkingStatus.CONNECTING_MAPS -> Icon(
+                        imageVector = Icons.Rounded.LocationOn,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    AiThinkingStatus.SEARCHING_WEB -> Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    AiThinkingStatus.PREPARING -> Unit
+                }
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = stringResource(
+                        when (thinkingStatus) {
+                            AiThinkingStatus.CONNECTING_MAPS -> R.string.gtsacm_ai_connecting_maps
+                            AiThinkingStatus.SEARCHING_WEB -> R.string.gtsacm_ai_searching_web
+                            AiThinkingStatus.PREPARING -> R.string.gtsacm_ai_thinking
+                        }
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isSpecial) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
         }
     }
 }

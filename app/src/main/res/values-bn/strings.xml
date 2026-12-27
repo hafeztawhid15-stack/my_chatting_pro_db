@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">ছবি বা ভিডিও যুক্ত করুন</string>
     <string name="gtsacm_ai_image_attached">ছবি পাঠানোর জন্য প্রস্তুত</string>
     <string name="gtsacm_ai_video_attached">ভিডিও বিশ্লেষণের জন্য প্রস্তুত</string>
-    <string name="gtsacm_ai_thinking">ভালো করে ভাবছি…</string>
+    <string name="gtsacm_ai_thinking">আপনার উত্তর রেডি হচ্ছে…</string>
+    <string name="gtsacm_ai_searching_web">ওয়েবসাইট সার্চ হচ্ছে…</string>
+    <string name="gtsacm_ai_connecting_maps">গুগল ম্যাপ কানেক্ট হচ্ছে…</string>
     <string name="gtsacm_ai_speak_reply">শুনুন</string>
     <string name="gtsacm_ai_stop_speaking">থামান</string>
     <string name="gtsacm_ai_voice_prompt">GTSACM AI-এর সাথে কথা বলুন…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">কথা বলতে মাইক বাটনে চাপ দিন</string>
     <string name="gtsacm_ai_call_listening">মনোযোগ দিয়ে শুনছি…</string>
     <string name="gtsacm_ai_call_pause">সুন্দর করে শুনে নিচ্ছি…</string>
-    <string name="gtsacm_ai_call_thinking">একটু ভেবে উত্তর দিচ্ছি…</string>
+    <string name="gtsacm_ai_call_thinking">আপনার উত্তর রেডি হচ্ছে…</string>
     <string name="gtsacm_ai_call_speaking">বলছি…</string>
     <string name="gtsacm_ai_call_muted">মাইক বন্ধ আছে</string>
     <string name="gtsacm_ai_call_mute_cd">মাইক চালু/বন্ধ</string>
@@ -756,7 +758,7 @@
     <string name="gtsacm_ai_history_cleared">সব এআই চ্যাট হিস্ট্রি মুছে ফেলা হয়েছে</string>
     <string name="gtsacm_ai_untitled_photo">ছবি বিশ্লেষণ</string>
     <string name="gtsacm_ai_untitled_video">ভিডিও বিশ্লেষণ</string>
-    <string name="gtsacm_ai_call_greeting">আসসালামু আলাইকুম! আমি GTSACM AI। বলুন, কীভাবে সাহায্য করতে পারি?</string>
+    <string name="gtsacm_ai_call_greeting">আসসালামু আলাইকুম, আমি GTSACM AI। বলুন, কীভাবে সাহায্য করতে পারি?</string>
     <string name="gtsacm_ai_call_pick_photo_btn">ছবি দেখান</string>
     <string name="gtsacm_ai_call_pick_photo_cd">কলে ছবি শেয়ার করুন</string>
     <string name="gtsacm_ai_call_photo_ready">ছবি প্রস্তুত</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">তথ্য</string>
     <string name="gtsacm_ai_lang_auto_title">অটো সিস্টেম</string>
     <string name="gtsacm_ai_lang_auto_short">অটো</string>
-    <string name="gtsacm_ai_lang_auto_desc">মানুষ যে ভাষায় ও যেভাবে কথা বলবে, AI ঠিক সেইভাবেই উত্তর দেওয়ার চেষ্টা করবে।</string>
+    <string name="gtsacm_ai_lang_auto_desc">অটো সিস্টেমে থাকলে GTSACM AI সবসময় শুধু বাংলা ভাষায় উত্তর দেবে ও কথা বলবে।</string>
     <string name="gtsacm_ai_lang_search_hint">২৫টি ভাষা খুঁজুন…</string>
     <string name="gtsacm_ai_lang_list_header">২৫টি ভাষা নির্বাচন করুন</string>
     <string name="gtsacm_ai_session_chat_badge">চ্যাট</string>

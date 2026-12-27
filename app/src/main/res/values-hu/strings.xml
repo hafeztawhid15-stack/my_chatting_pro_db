@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Fotó vagy videó csatolása</string>
     <string name="gtsacm_ai_image_attached">Fotó küldésre kész</string>
     <string name="gtsacm_ai_video_attached">Videó elemzésre kész</string>
-    <string name="gtsacm_ai_thinking">Alaposan gondolkodom…</string>
+    <string name="gtsacm_ai_thinking">A válasz előkészítése…</string>
+    <string name="gtsacm_ai_searching_web">Keresés webhelyeken…</string>
+    <string name="gtsacm_ai_connecting_maps">Csatlakozás a Google Térképhez…</string>
     <string name="gtsacm_ai_speak_reply">Meghallgatás</string>
     <string name="gtsacm_ai_stop_speaking">Leállítás</string>
     <string name="gtsacm_ai_voice_prompt">Beszéljen a GTSACM AI-hoz…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Koppintson a mikrofonra a beszédhez</string>
     <string name="gtsacm_ai_call_listening">Figyelmesen hallgatom…</string>
     <string name="gtsacm_ai_call_pause">Egy pillanat…</string>
-    <string name="gtsacm_ai_call_thinking">Mélyen gondolkodom…</string>
+    <string name="gtsacm_ai_call_thinking">A válasz előkészítése…</string>
     <string name="gtsacm_ai_call_speaking">Beszélek…</string>
     <string name="gtsacm_ai_call_muted">Mikrofon némítva</string>
     <string name="gtsacm_ai_call_mute_cd">Mikrofon kapcsolása</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Infó</string>
     <string name="gtsacm_ai_lang_auto_title">Automatikus rendszer</string>
     <string name="gtsacm_ai_lang_auto_short">Auto</string>
-    <string name="gtsacm_ai_lang_auto_desc">Pontosan alkalmazkodik a felhasználó nyelvéhez és beszédstílusához.</string>
+    <string name="gtsacm_ai_lang_auto_desc">Automatikus módban a GTSACM AI mindig bengáli nyelven válaszol és beszél.</string>
     <string name="gtsacm_ai_lang_search_hint">Keresés 25 nyelv között…</string>
     <string name="gtsacm_ai_lang_list_header">25 nyelv</string>
     <string name="gtsacm_ai_session_chat_badge">Csevegés</string>

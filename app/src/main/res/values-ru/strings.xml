@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Прикрепить фото или видео</string>
     <string name="gtsacm_ai_image_attached">Фото готово</string>
     <string name="gtsacm_ai_video_attached">Видео готово</string>
-    <string name="gtsacm_ai_thinking">Думаю…</string>
+    <string name="gtsacm_ai_thinking">Готовлю ваш ответ…</string>
+    <string name="gtsacm_ai_searching_web">Поиск на сайтах…</string>
+    <string name="gtsacm_ai_connecting_maps">Подключение к Google Картам…</string>
     <string name="gtsacm_ai_speak_reply">Слушать</string>
     <string name="gtsacm_ai_stop_speaking">Стоп</string>
     <string name="gtsacm_ai_voice_prompt">Говорите с GTSACM AI…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Нажмите микрофон и говорите</string>
     <string name="gtsacm_ai_call_listening">Слушаю…</string>
     <string name="gtsacm_ai_call_pause">Секунду…</string>
-    <string name="gtsacm_ai_call_thinking">Обдумываю…</string>
+    <string name="gtsacm_ai_call_thinking">Готовлю ваш ответ…</string>
     <string name="gtsacm_ai_call_speaking">Говорю…</string>
     <string name="gtsacm_ai_call_muted">Микрофон выключен</string>
     <string name="gtsacm_ai_call_mute_cd">Микрофон</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Инфо</string>
     <string name="gtsacm_ai_lang_auto_title">Авто</string>
     <string name="gtsacm_ai_lang_auto_short">Авто</string>
-    <string name="gtsacm_ai_lang_auto_desc">Подстраивается под ваш язык и стиль общения.</string>
+    <string name="gtsacm_ai_lang_auto_desc">В авторежиме GTSACM AI всегда отвечает и говорит на бенгальском языке.</string>
     <string name="gtsacm_ai_lang_search_hint">Поиск из 25 языков…</string>
     <string name="gtsacm_ai_lang_list_header">25 языков</string>
     <string name="gtsacm_ai_session_chat_badge">Чат</string>

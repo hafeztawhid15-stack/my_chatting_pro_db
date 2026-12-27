@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">附加照片或视频</string>
     <string name="gtsacm_ai_image_attached">照片已准备发送</string>
     <string name="gtsacm_ai_video_attached">视频已准备分析</string>
-    <string name="gtsacm_ai_thinking">正在认真思考…</string>
+    <string name="gtsacm_ai_thinking">正在准备您的回答…</string>
+    <string name="gtsacm_ai_searching_web">正在搜索网站…</string>
+    <string name="gtsacm_ai_connecting_maps">正在连接 Google 地图…</string>
     <string name="gtsacm_ai_speak_reply">朗读</string>
     <string name="gtsacm_ai_stop_speaking">停止</string>
     <string name="gtsacm_ai_voice_prompt">对 GTSACM AI 说话…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">点击麦克风说话</string>
     <string name="gtsacm_ai_call_listening">正在倾听…</string>
     <string name="gtsacm_ai_call_pause">稍等一下…</string>
-    <string name="gtsacm_ai_call_thinking">正在思考…</string>
+    <string name="gtsacm_ai_call_thinking">正在准备您的回答…</string>
     <string name="gtsacm_ai_call_speaking">正在回复…</string>
     <string name="gtsacm_ai_call_muted">麦克风已静音</string>
     <string name="gtsacm_ai_call_mute_cd">切换麦克风</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">信息</string>
     <string name="gtsacm_ai_lang_auto_title">自动系统</string>
     <string name="gtsacm_ai_lang_auto_short">自动</string>
-    <string name="gtsacm_ai_lang_auto_desc">自动匹配用户使用的语言和风格。</string>
+    <string name="gtsacm_ai_lang_auto_desc">在自动模式下，GTSACM AI 始终使用孟加拉语回复和交流。</string>
     <string name="gtsacm_ai_lang_search_hint">搜索 25 种语言…</string>
     <string name="gtsacm_ai_lang_list_header">25 种语言</string>
     <string name="gtsacm_ai_session_chat_badge">聊天</string>

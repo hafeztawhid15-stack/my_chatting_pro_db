@@ -700,7 +700,9 @@
     <string name="gtsacm_ai_attach_cd">फोटो वा भिडियो संलग्न गर्नुहोस्</string>
     <string name="gtsacm_ai_image_attached">फोटो पठाउन तयार</string>
     <string name="gtsacm_ai_video_attached">भिडियो विश्लेषण गर्न तयार</string>
-    <string name="gtsacm_ai_thinking">ध्यानपूर्वक सोच्दै…</string>
+    <string name="gtsacm_ai_thinking">तपाईंको उत्तर तयार हुँदैछ…</string>
+    <string name="gtsacm_ai_searching_web">वेबसाइट खोजिँदैछ…</string>
+    <string name="gtsacm_ai_connecting_maps">Google Maps सँग जोडिँदैछ…</string>
     <string name="gtsacm_ai_speak_reply">सुन्नुहोस्</string>
     <string name="gtsacm_ai_stop_speaking">रोक्नुहोस्</string>
     <string name="gtsacm_ai_voice_prompt">GTSACM AI सँग बोल्नुहोस्…</string>
@@ -715,7 +717,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">बोल्न माइक्रोफोनमा थिच्नुहोस्</string>
     <string name="gtsacm_ai_call_listening">ध्यान दिएर सुन्दै…</string>
     <string name="gtsacm_ai_call_pause">एक क्षण…</string>
-    <string name="gtsacm_ai_call_thinking">गहिराइमा सोच्दै…</string>
+    <string name="gtsacm_ai_call_thinking">तपाईंको उत्तर तयार हुँदैछ…</string>
     <string name="gtsacm_ai_call_speaking">बोल्दै…</string>
     <string name="gtsacm_ai_call_muted">माइक्रोफोन म्युट छ</string>
     <string name="gtsacm_ai_call_mute_cd">माइक्रोफोन टगल</string>
@@ -772,7 +774,7 @@
     <string name="gtsacm_ai_settings_tab_info">जानकारी</string>
     <string name="gtsacm_ai_lang_auto_title">अटो सिस्टम</string>
     <string name="gtsacm_ai_lang_auto_short">अटो</string>
-    <string name="gtsacm_ai_lang_auto_desc">प्रयोगकर्ताले प्रयोग गर्ने भाषा र बोल्ने शैलीसँग ठ्याक्कै मिल्छ।</string>
+    <string name="gtsacm_ai_lang_auto_desc">अटो मोडमा GTSACM AI ले सधैं बंगाली भाषामा मात्र जवाफ दिन्छ र बोल्छ।</string>
     <string name="gtsacm_ai_lang_search_hint">२५ भाषा खोज्नुहोस्…</string>
     <string name="gtsacm_ai_lang_list_header">२५ भाषाहरू</string>
     <string name="gtsacm_ai_session_chat_badge">च्याट</string>

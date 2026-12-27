@@ -700,7 +700,9 @@
     <string name="gtsacm_ai_attach_cd">แนบรูปหรือวิดีโอ</string>
     <string name="gtsacm_ai_image_attached">รูปภาพพร้อมส่ง</string>
     <string name="gtsacm_ai_video_attached">วิดีโอพร้อมวิเคราะห์</string>
-    <string name="gtsacm_ai_thinking">กำลังคิดอย่างรอบคอบ…</string>
+    <string name="gtsacm_ai_thinking">กำลังเตรียมคำตอบของคุณ…</string>
+    <string name="gtsacm_ai_searching_web">กำลังค้นหาเว็บไซต์…</string>
+    <string name="gtsacm_ai_connecting_maps">กำลังเชื่อมต่อกับ Google Maps…</string>
     <string name="gtsacm_ai_speak_reply">ฟัง</string>
     <string name="gtsacm_ai_stop_speaking">หยุด</string>
     <string name="gtsacm_ai_voice_prompt">พูดกับ GTSACM AI…</string>
@@ -715,7 +717,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">แตะไมโครโฟนเพื่อพูด</string>
     <string name="gtsacm_ai_call_listening">กำลังฟังอย่างตั้งใจ…</string>
     <string name="gtsacm_ai_call_pause">รอสักครู่…</string>
-    <string name="gtsacm_ai_call_thinking">กำลังคิดอย่างละเอียด…</string>
+    <string name="gtsacm_ai_call_thinking">กำลังเตรียมคำตอบของคุณ…</string>
     <string name="gtsacm_ai_call_speaking">กำลังพูด…</string>
     <string name="gtsacm_ai_call_muted">ปิดไมค์แล้ว</string>
     <string name="gtsacm_ai_call_mute_cd">สลับไมโครโฟน</string>
@@ -772,7 +774,7 @@
     <string name="gtsacm_ai_settings_tab_info">ข้อมูล</string>
     <string name="gtsacm_ai_lang_auto_title">อัตโนมัติตามระบบ</string>
     <string name="gtsacm_ai_lang_auto_short">อัตโนมัติ</string>
-    <string name="gtsacm_ai_lang_auto_desc">ตรงกับภาษาและสไตล์การพูดของผู้ใช้</string>
+    <string name="gtsacm_ai_lang_auto_desc">ในโหมดอัตโนมัติ GTSACM AI จะตอบกลับและพูดเป็นภาษาเบงกาลีเสมอ</string>
     <string name="gtsacm_ai_lang_search_hint">ค้นหา 25 ภาษา…</string>
     <string name="gtsacm_ai_lang_list_header">25 ภาษา</string>
     <string name="gtsacm_ai_session_chat_badge">แชท</string>

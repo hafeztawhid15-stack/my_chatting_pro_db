@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Đính kèm ảnh hoặc video</string>
     <string name="gtsacm_ai_image_attached">Ảnh sẵn sàng gửi</string>
     <string name="gtsacm_ai_video_attached">Video sẵn sàng phân tích</string>
-    <string name="gtsacm_ai_thinking">Đang suy nghĩ kỹ…</string>
+    <string name="gtsacm_ai_thinking">Đang chuẩn bị câu trả lời của bạn…</string>
+    <string name="gtsacm_ai_searching_web">Đang tìm kiếm trang web…</string>
+    <string name="gtsacm_ai_connecting_maps">Đang kết nối với Google Maps…</string>
     <string name="gtsacm_ai_speak_reply">Nghe</string>
     <string name="gtsacm_ai_stop_speaking">Dừng</string>
     <string name="gtsacm_ai_voice_prompt">Nói với GTSACM AI…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Chạm micro để nói</string>
     <string name="gtsacm_ai_call_listening">Đang lắng nghe…</string>
     <string name="gtsacm_ai_call_pause">Chờ một chút…</string>
-    <string name="gtsacm_ai_call_thinking">Đang suy nghĩ…</string>
+    <string name="gtsacm_ai_call_thinking">Đang chuẩn bị câu trả lời của bạn…</string>
     <string name="gtsacm_ai_call_speaking">Đang nói…</string>
     <string name="gtsacm_ai_call_muted">Micro đã tắt tiếng</string>
     <string name="gtsacm_ai_call_mute_cd">Bật/tắt micro</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Thông tin</string>
     <string name="gtsacm_ai_lang_auto_title">Tự động</string>
     <string name="gtsacm_ai_lang_auto_short">Tự động</string>
-    <string name="gtsacm_ai_lang_auto_desc">Tự động khớp đúng ngôn ngữ và phong cách nói của bạn.</string>
+    <string name="gtsacm_ai_lang_auto_desc">Ở chế độ Tự động, GTSACM AI luôn trả lời và nói bằng tiếng Bengal.</string>
     <string name="gtsacm_ai_lang_search_hint">Tìm 25 ngôn ngữ…</string>
     <string name="gtsacm_ai_lang_list_header">25 Ngôn ngữ</string>
     <string name="gtsacm_ai_session_chat_badge">Chat</string>

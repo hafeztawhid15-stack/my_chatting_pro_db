@@ -700,7 +700,9 @@
     <string name="gtsacm_ai_attach_cd">Foto of video bijvoegen</string>
     <string name="gtsacm_ai_image_attached">Foto klaar om te verzenden</string>
     <string name="gtsacm_ai_video_attached">Video klaar om te analyseren</string>
-    <string name="gtsacm_ai_thinking">Zorgvuldig nadenken…</string>
+    <string name="gtsacm_ai_thinking">Je antwoord wordt voorbereid…</string>
+    <string name="gtsacm_ai_searching_web">Websites doorzoeken…</string>
+    <string name="gtsacm_ai_connecting_maps">Verbinden met Google Maps…</string>
     <string name="gtsacm_ai_speak_reply">Luisteren</string>
     <string name="gtsacm_ai_stop_speaking">Stoppen</string>
     <string name="gtsacm_ai_voice_prompt">Spreek met GTSACM AI…</string>
@@ -715,7 +717,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Tik op de microfoon om te spreken</string>
     <string name="gtsacm_ai_call_listening">Aandachtig luisteren…</string>
     <string name="gtsacm_ai_call_pause">Even denken…</string>
-    <string name="gtsacm_ai_call_thinking">Goed nadenken…</string>
+    <string name="gtsacm_ai_call_thinking">Je antwoord wordt voorbereid…</string>
     <string name="gtsacm_ai_call_speaking">Aan het spreken…</string>
     <string name="gtsacm_ai_call_muted">Microfoon gedempt</string>
     <string name="gtsacm_ai_call_mute_cd">Microfoon schakelen</string>
@@ -772,7 +774,7 @@
     <string name="gtsacm_ai_settings_tab_info">Info</string>
     <string name="gtsacm_ai_lang_auto_title">Automatisch systeem</string>
     <string name="gtsacm_ai_lang_auto_short">Auto</string>
-    <string name="gtsacm_ai_lang_auto_desc">Sluit precies aan op de taal en spreekstijl van de gebruiker.</string>
+    <string name="gtsacm_ai_lang_auto_desc">In de Auto-modus antwoordt en spreekt GTSACM AI altijd in het Bengaals.</string>
     <string name="gtsacm_ai_lang_search_hint">Zoek in 25 talen…</string>
     <string name="gtsacm_ai_lang_list_header">25 talen</string>
     <string name="gtsacm_ai_session_chat_badge">Chat</string>

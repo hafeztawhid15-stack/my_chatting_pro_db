@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Priloži fotografiju ili video</string>
     <string name="gtsacm_ai_image_attached">Fotografija spremna za slanje</string>
     <string name="gtsacm_ai_video_attached">Video spreman za analizu</string>
-    <string name="gtsacm_ai_thinking">Pažljivo razmišljam…</string>
+    <string name="gtsacm_ai_thinking">Pripremam vaš odgovor…</string>
+    <string name="gtsacm_ai_searching_web">Pretražujem web stranice…</string>
+    <string name="gtsacm_ai_connecting_maps">Povezivanje s Google kartama…</string>
     <string name="gtsacm_ai_speak_reply">Slušaj</string>
     <string name="gtsacm_ai_stop_speaking">Zaustavi</string>
     <string name="gtsacm_ai_voice_prompt">Govorite s GTSACM AI…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Dodirnite mikrofon za govor</string>
     <string name="gtsacm_ai_call_listening">Pažljivo slušam…</string>
     <string name="gtsacm_ai_call_pause">Trenutak…</string>
-    <string name="gtsacm_ai_call_thinking">Promišljeno razmišljam…</string>
+    <string name="gtsacm_ai_call_thinking">Pripremam vaš odgovor…</string>
     <string name="gtsacm_ai_call_speaking">Govorim…</string>
     <string name="gtsacm_ai_call_muted">Mikrofon utišan</string>
     <string name="gtsacm_ai_call_mute_cd">Uključi/isključi mikrofon</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Info</string>
     <string name="gtsacm_ai_lang_auto_title">Automatski sustav</string>
     <string name="gtsacm_ai_lang_auto_short">Auto</string>
-    <string name="gtsacm_ai_lang_auto_desc">Prilagođava se točnom jeziku i stilu govora korisnika.</string>
+    <string name="gtsacm_ai_lang_auto_desc">U automatskom načinu GTSACM AI uvijek odgovara i govori na bengalskom.</string>
     <string name="gtsacm_ai_lang_search_hint">Pretraži 25 jezika…</string>
     <string name="gtsacm_ai_lang_list_header">25 jezika</string>
     <string name="gtsacm_ai_session_chat_badge">Razgovor</string>

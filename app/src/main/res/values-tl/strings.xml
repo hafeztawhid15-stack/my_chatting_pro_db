@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Mag-attach ng larawan o video</string>
     <string name="gtsacm_ai_image_attached">Handa nang ipadala ang larawan</string>
     <string name="gtsacm_ai_video_attached">Handa nang suriin ang video</string>
-    <string name="gtsacm_ai_thinking">Nag-iisip nang mabuti…</string>
+    <string name="gtsacm_ai_thinking">Inihahanda ang iyong sagot…</string>
+    <string name="gtsacm_ai_searching_web">Naghahanap sa mga website…</string>
+    <string name="gtsacm_ai_connecting_maps">Kumokonekta sa Google Maps…</string>
     <string name="gtsacm_ai_speak_reply">Pakinggan</string>
     <string name="gtsacm_ai_stop_speaking">Ihinto</string>
     <string name="gtsacm_ai_voice_prompt">Magsalita kay GTSACM AI…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">I-tap ang mikropono upang magsalita</string>
     <string name="gtsacm_ai_call_listening">Nakikinig nang mabuti…</string>
     <string name="gtsacm_ai_call_pause">Sandali lang…</string>
-    <string name="gtsacm_ai_call_thinking">Nag-iisip nang malalim…</string>
+    <string name="gtsacm_ai_call_thinking">Inihahanda ang iyong sagot…</string>
     <string name="gtsacm_ai_call_speaking">Nagsasalita…</string>
     <string name="gtsacm_ai_call_muted">Naka-mute ang mikropono</string>
     <string name="gtsacm_ai_call_mute_cd">I-toggle ang mikropono</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Impormasyon</string>
     <string name="gtsacm_ai_lang_auto_title">Auto System</string>
     <string name="gtsacm_ai_lang_auto_short">Auto</string>
-    <string name="gtsacm_ai_lang_auto_desc">Tumutugma sa eksaktong wika at istilo ng pagsasalita ng user.</string>
+    <string name="gtsacm_ai_lang_auto_desc">Sa Auto mode, palaging sumasagot at nagsasalita sa Bengali ang GTSACM AI.</string>
     <string name="gtsacm_ai_lang_search_hint">Maghanap sa 25 wika…</string>
     <string name="gtsacm_ai_lang_list_header">25 Wika</string>
     <string name="gtsacm_ai_session_chat_badge">Chat</string>

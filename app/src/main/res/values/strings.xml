@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Attach photo or video</string>
     <string name="gtsacm_ai_image_attached">Photo ready to send</string>
     <string name="gtsacm_ai_video_attached">Video ready to analyze</string>
-    <string name="gtsacm_ai_thinking">Thinking carefully…</string>
+    <string name="gtsacm_ai_thinking">Preparing your answer…</string>
+    <string name="gtsacm_ai_searching_web">Searching websites…</string>
+    <string name="gtsacm_ai_connecting_maps">Connecting to Google Maps…</string>
     <string name="gtsacm_ai_speak_reply">Listen</string>
     <string name="gtsacm_ai_stop_speaking">Stop</string>
     <string name="gtsacm_ai_voice_prompt">Speak to GTSACM AI…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Tap microphone to speak</string>
     <string name="gtsacm_ai_call_listening">Listening carefully…</string>
     <string name="gtsacm_ai_call_pause">Taking a moment…</string>
-    <string name="gtsacm_ai_call_thinking">Thinking thoughtfully…</string>
+    <string name="gtsacm_ai_call_thinking">Preparing your answer…</string>
     <string name="gtsacm_ai_call_speaking">Speaking…</string>
     <string name="gtsacm_ai_call_muted">Microphone muted</string>
     <string name="gtsacm_ai_call_mute_cd">Toggle microphone</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Info</string>
     <string name="gtsacm_ai_lang_auto_title">Auto System</string>
     <string name="gtsacm_ai_lang_auto_short">Auto</string>
-    <string name="gtsacm_ai_lang_auto_desc">Matches the exact language and speaking style the user uses.</string>
+    <string name="gtsacm_ai_lang_auto_desc">In Auto mode, GTSACM AI always replies and speaks in Bengali.</string>
     <string name="gtsacm_ai_lang_search_hint">Search 25 languages…</string>
     <string name="gtsacm_ai_lang_list_header">25 Languages</string>
     <string name="gtsacm_ai_session_chat_badge">Chat</string>

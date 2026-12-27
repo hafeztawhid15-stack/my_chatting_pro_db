@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">写真または動画を添付</string>
     <string name="gtsacm_ai_image_attached">写真の送信準備完了</string>
     <string name="gtsacm_ai_video_attached">動画の分析準備完了</string>
-    <string name="gtsacm_ai_thinking">考えています…</string>
+    <string name="gtsacm_ai_thinking">回答を準備しています…</string>
+    <string name="gtsacm_ai_searching_web">ウェブサイトを検索しています…</string>
+    <string name="gtsacm_ai_connecting_maps">Google マップに接続中…</string>
     <string name="gtsacm_ai_speak_reply">聴く</string>
     <string name="gtsacm_ai_stop_speaking">停止</string>
     <string name="gtsacm_ai_voice_prompt">GTSACM AI に話す…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">マイクをタップして話す</string>
     <string name="gtsacm_ai_call_listening">聴いています…</string>
     <string name="gtsacm_ai_call_pause">少々お待ちください…</string>
-    <string name="gtsacm_ai_call_thinking">考えています…</string>
+    <string name="gtsacm_ai_call_thinking">回答を準備しています…</string>
     <string name="gtsacm_ai_call_speaking">話しています…</string>
     <string name="gtsacm_ai_call_muted">マイクはミュートです</string>
     <string name="gtsacm_ai_call_mute_cd">マイク切替</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">情報</string>
     <string name="gtsacm_ai_lang_auto_title">自動システム</string>
     <string name="gtsacm_ai_lang_auto_short">自動</string>
-    <string name="gtsacm_ai_lang_auto_desc">ユーザーの言語と話し方に自動で合わせます。</string>
+    <string name="gtsacm_ai_lang_auto_desc">自動モードでは、GTSACM AIは常にベンガル語で返信・会話します。</string>
     <string name="gtsacm_ai_lang_search_hint">25言語を検索…</string>
     <string name="gtsacm_ai_lang_list_header">25言語</string>
     <string name="gtsacm_ai_session_chat_badge">チャット</string>

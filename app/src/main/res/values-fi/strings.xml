@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Liitä kuva tai video</string>
     <string name="gtsacm_ai_image_attached">Kuva valmis lähetettäväksi</string>
     <string name="gtsacm_ai_video_attached">Video valmis analyysiin</string>
-    <string name="gtsacm_ai_thinking">Ajattelen tarkasti…</string>
+    <string name="gtsacm_ai_thinking">Vastaustasi valmistellaan…</string>
+    <string name="gtsacm_ai_searching_web">Haetaan verkkosivustoista…</string>
+    <string name="gtsacm_ai_connecting_maps">Yhdistetään Google Mapsiin…</string>
     <string name="gtsacm_ai_speak_reply">Kuuntele</string>
     <string name="gtsacm_ai_stop_speaking">Pysäytä</string>
     <string name="gtsacm_ai_voice_prompt">Puhu GTSACM AI:lle…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Napauta mikrofonia puhuaksesi</string>
     <string name="gtsacm_ai_call_listening">Kuuntelen tarkasti…</string>
     <string name="gtsacm_ai_call_pause">Hetkinen…</string>
-    <string name="gtsacm_ai_call_thinking">Mietin huolella…</string>
+    <string name="gtsacm_ai_call_thinking">Vastaustasi valmistellaan…</string>
     <string name="gtsacm_ai_call_speaking">Puhun…</string>
     <string name="gtsacm_ai_call_muted">Mikrofoni mykistetty</string>
     <string name="gtsacm_ai_call_mute_cd">Vaihda mikrofonia</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Tiedot</string>
     <string name="gtsacm_ai_lang_auto_title">Automaattinen</string>
     <string name="gtsacm_ai_lang_auto_short">Auto</string>
-    <string name="gtsacm_ai_lang_auto_desc">Vastaa käyttäjän tarkalla kielellä ja tyylillä.</string>
+    <string name="gtsacm_ai_lang_auto_desc">Automaattitilassa GTSACM AI vastaa ja puhuu aina bengaliksi.</string>
     <string name="gtsacm_ai_lang_search_hint">Hae 25 kielestä…</string>
     <string name="gtsacm_ai_lang_list_header">25 kieltä</string>
     <string name="gtsacm_ai_session_chat_badge">Chat</string>

@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Fotoğraf veya video ekle</string>
     <string name="gtsacm_ai_image_attached">Fotoğraf gönderilmeye hazır</string>
     <string name="gtsacm_ai_video_attached">Video analize hazır</string>
-    <string name="gtsacm_ai_thinking">Dikkatle düşünüyor…</string>
+    <string name="gtsacm_ai_thinking">Yanıtınız hazırlanıyor…</string>
+    <string name="gtsacm_ai_searching_web">Web siteleri aranıyor…</string>
+    <string name="gtsacm_ai_connecting_maps">Google Haritalar’a bağlanılıyor…</string>
     <string name="gtsacm_ai_speak_reply">Dinle</string>
     <string name="gtsacm_ai_stop_speaking">Durdur</string>
     <string name="gtsacm_ai_voice_prompt">GTSACM AI ile konuşun…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Konuşmak için mikrofona dokunun</string>
     <string name="gtsacm_ai_call_listening">Dikkatle dinliyorum…</string>
     <string name="gtsacm_ai_call_pause">Bir saniye…</string>
-    <string name="gtsacm_ai_call_thinking">Düşünüyorum…</string>
+    <string name="gtsacm_ai_call_thinking">Yanıtınız hazırlanıyor…</string>
     <string name="gtsacm_ai_call_speaking">Konuşuyorum…</string>
     <string name="gtsacm_ai_call_muted">Mikrofon sessizde</string>
     <string name="gtsacm_ai_call_mute_cd">Mikrofonu değiştir</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Bilgi</string>
     <string name="gtsacm_ai_lang_auto_title">Otomatik Sistem</string>
     <string name="gtsacm_ai_lang_auto_short">Oto</string>
-    <string name="gtsacm_ai_lang_auto_desc">Kullanıcının dili ve stiline uyum sağlar.</string>
+    <string name="gtsacm_ai_lang_auto_desc">Otomatik modda GTSACM AI her zaman Bengalce yanıt verir ve konuşur.</string>
     <string name="gtsacm_ai_lang_search_hint">25 dilde ara…</string>
     <string name="gtsacm_ai_lang_list_header">25 Dil</string>
     <string name="gtsacm_ai_session_chat_badge">Sohbet</string>

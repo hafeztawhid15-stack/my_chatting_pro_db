@@ -700,7 +700,9 @@
     <string name="gtsacm_ai_attach_cd">Lampirkan foto atau video</string>
     <string name="gtsacm_ai_image_attached">Foto sedia dihantar</string>
     <string name="gtsacm_ai_video_attached">Video sedia dianalisis</string>
-    <string name="gtsacm_ai_thinking">Sedang berfikir teliti…</string>
+    <string name="gtsacm_ai_thinking">Sedang menyediakan jawapan anda…</string>
+    <string name="gtsacm_ai_searching_web">Sedang mencari laman web…</string>
+    <string name="gtsacm_ai_connecting_maps">Menyambung ke Google Maps…</string>
     <string name="gtsacm_ai_speak_reply">Dengar</string>
     <string name="gtsacm_ai_stop_speaking">Berhenti</string>
     <string name="gtsacm_ai_voice_prompt">Bercakap dengan GTSACM AI…</string>
@@ -715,7 +717,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Ketik mikrofon untuk bercakap</string>
     <string name="gtsacm_ai_call_listening">Mendengar dengan teliti…</string>
     <string name="gtsacm_ai_call_pause">Sebentar…</string>
-    <string name="gtsacm_ai_call_thinking">Berfikir dengan teliti…</string>
+    <string name="gtsacm_ai_call_thinking">Sedang menyediakan jawapan anda…</string>
     <string name="gtsacm_ai_call_speaking">Sedang bercakap…</string>
     <string name="gtsacm_ai_call_muted">Mikrofon dibisukan</string>
     <string name="gtsacm_ai_call_mute_cd">Togol mikrofon</string>
@@ -772,7 +774,7 @@
     <string name="gtsacm_ai_settings_tab_info">Info</string>
     <string name="gtsacm_ai_lang_auto_title">Auto Sistem</string>
     <string name="gtsacm_ai_lang_auto_short">Auto</string>
-    <string name="gtsacm_ai_lang_auto_desc">Sepadan tepat dengan bahasa dan gaya pertuturan pengguna.</string>
+    <string name="gtsacm_ai_lang_auto_desc">Dalam mod Auto, GTSACM AI sentiasa membalas dan bercakap dalam bahasa Bengali.</string>
     <string name="gtsacm_ai_lang_search_hint">Cari 25 bahasa…</string>
     <string name="gtsacm_ai_lang_list_header">25 Bahasa</string>
     <string name="gtsacm_ai_session_chat_badge">Sembang</string>

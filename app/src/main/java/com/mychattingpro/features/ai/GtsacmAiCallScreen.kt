@@ -98,6 +98,7 @@ import com.mychattingpro.core.localization.AppLanguage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 private enum class AiCallPhase {
     PERMISSION_NEEDED,
@@ -182,7 +183,7 @@ fun GtsacmAiCallScreen(
         val greeting = if (!selectedAiLanguage.isAuto && selectedAiLanguage.callGreeting.isNotBlank()) {
             selectedAiLanguage.callGreeting
         } else {
-            context.getString(R.string.gtsacm_ai_call_greeting)
+            AiLanguageOption.DEFAULT_BENGALI_CALL_GREETING
         }
         viewModel.seedCallGreeting(greeting)
         statusNotice = null
@@ -194,7 +195,7 @@ fun GtsacmAiCallScreen(
         speechHelper.speak(
             text = greeting,
             style = if (isVideoEnabled) AiVoiceStyle.VIDEO_CALL else AiVoiceStyle.AUDIO_CALL,
-            preferredLocale = selectedAiLanguage.toLocaleOrNull(),
+            preferredLocale = selectedAiLanguage.toLocaleOrNull() ?: Locale("bn", "BD"),
             gender = selectedVoiceGender
         )
     }
@@ -308,7 +309,7 @@ fun GtsacmAiCallScreen(
                 speechHelper.speak(
                     text = reply,
                     style = if (activeVideoTurn) AiVoiceStyle.VIDEO_CALL else AiVoiceStyle.AUDIO_CALL,
-                    preferredLocale = selectedAiLanguage.toLocaleOrNull(),
+                    preferredLocale = selectedAiLanguage.toLocaleOrNull() ?: Locale("bn", "BD"),
                     gender = selectedVoiceGender
                 )
             }.onFailure { err ->
@@ -338,7 +339,7 @@ fun GtsacmAiCallScreen(
         val recognitionLocale = if (!selectedAiLanguage.isAuto && selectedAiLanguage.speechLocaleTag.isNotBlank()) {
             selectedAiLanguage.speechLocaleTag
         } else {
-            appLanguage.speechLocaleTag
+            "bn-BD"
         }
 
         speechRecognizer?.setRecognitionListener(object : RecognitionListener {

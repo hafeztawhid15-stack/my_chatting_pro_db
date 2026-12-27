@@ -699,7 +699,9 @@
     <string name="gtsacm_ai_attach_cd">Ambatisha picha au video</string>
     <string name="gtsacm_ai_image_attached">Picha iko tayari kutumwa</string>
     <string name="gtsacm_ai_video_attached">Video iko tayari kuchanganuliwa</string>
-    <string name="gtsacm_ai_thinking">Ninafikiria kwa makini…</string>
+    <string name="gtsacm_ai_thinking">Inaandaa jibu lako…</string>
+    <string name="gtsacm_ai_searching_web">Inatafuta tovuti…</string>
+    <string name="gtsacm_ai_connecting_maps">Inaunganisha kwenye Google Maps…</string>
     <string name="gtsacm_ai_speak_reply">Sikiliza</string>
     <string name="gtsacm_ai_stop_speaking">Acha</string>
     <string name="gtsacm_ai_voice_prompt">Zungumza na GTSACM AI…</string>
@@ -714,7 +716,7 @@
     <string name="gtsacm_ai_call_tap_to_speak">Gusa maikrofoni ili kuzungumza</string>
     <string name="gtsacm_ai_call_listening">Ninasikiliza kwa makini…</string>
     <string name="gtsacm_ai_call_pause">Ngoja kidogo…</string>
-    <string name="gtsacm_ai_call_thinking">Ninafikiria kwa kina…</string>
+    <string name="gtsacm_ai_call_thinking">Inaandaa jibu lako…</string>
     <string name="gtsacm_ai_call_speaking">Ninazungumza…</string>
     <string name="gtsacm_ai_call_muted">Maikrofoni imenyamazishwa</string>
     <string name="gtsacm_ai_call_mute_cd">Washa/zima maikrofoni</string>
@@ -771,7 +773,7 @@
     <string name="gtsacm_ai_settings_tab_info">Taarifa</string>
     <string name="gtsacm_ai_lang_auto_title">Mfumo Otomatiki</string>
     <string name="gtsacm_ai_lang_auto_short">Otomatiki</string>
-    <string name="gtsacm_ai_lang_auto_desc">Inalingana na lugha halisi na mtindo wa kuzungumza wa mtumiaji.</string>
+    <string name="gtsacm_ai_lang_auto_desc">Katika hali ya Otomatiki, GTSACM AI hujibu na kuzungumza Kibengali pekee.</string>
     <string name="gtsacm_ai_lang_search_hint">Tafuta lugha 25…</string>
     <string name="gtsacm_ai_lang_list_header">Lugha 25</string>
     <string name="gtsacm_ai_session_chat_badge">Gumzo</string>

@@ -25,6 +25,12 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+enum class AiThinkingStatus {
+    PREPARING,
+    SEARCHING_WEB,
+    CONNECTING_MAPS
+}
+
 class GtsacmAiViewModel(
     private val appContext: Context,
     private val apiService: CloudflareApiService,
@@ -52,6 +58,12 @@ class GtsacmAiViewModel(
 
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
+
+    private val _isSearchingWeb = MutableStateFlow(false)
+    val isSearchingWeb: StateFlow<Boolean> = _isSearchingWeb.asStateFlow()
+
+    private val _thinkingStatus = MutableStateFlow(AiThinkingStatus.PREPARING)
+    val thinkingStatus: StateFlow<AiThinkingStatus> = _thinkingStatus.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
@@ -202,12 +214,20 @@ class GtsacmAiViewModel(
         }
     }
 
+    fun needsLocationPermissionFor(rawText: String): Boolean {
+        return isLikelyMapsOrLocationQuery(rawText) &&
+            !GtsacmAiLocationHelper.hasLocationPermission(appContext)
+    }
+
     fun sendChatMessage(rawText: String) {
         val text = rawText.trim()
         val media = _stagedMedia.value
         if (_isSending.value || (text.isBlank() && media == null)) return
 
+        val initialStatus = classifyThinkingStatus(text)
         _isSending.value = true
+        _thinkingStatus.value = initialStatus
+        _isSearchingWeb.value = initialStatus != AiThinkingStatus.PREPARING
         _errorMessage.value = null
         _stagedMedia.value = null
 
@@ -299,6 +319,11 @@ class GtsacmAiViewModel(
                 val localeCode = currentLanguage().code
                 val aiLang = _selectedAiLanguage.value
                 val clock = buildClientClock()
+                val deviceLocation = if (initialStatus == AiThinkingStatus.CONNECTING_MAPS) {
+                    GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
+                } else {
+                    null
+                }
                 val response = apiService.chatWithGtsacmAi(
                     AiChatRequestDto(
                         message = text.ifBlank { null },
@@ -310,7 +335,11 @@ class GtsacmAiViewModel(
                         clientLocalDateTime = clock.second,
                         clientDayOfWeek = clock.third,
                         languageMode = if (aiLang.isAuto) "auto" else "fixed",
-                        targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName
+                        targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName,
+                        clientLatitude = deviceLocation?.latitude,
+                        clientLongitude = deviceLocation?.longitude,
+                        clientLocationLabel = deviceLocation?.addressLabel,
+                        clientLocationAccuracyM = deviceLocation?.accuracyMeters?.toInt()
                     )
                 )
 
@@ -362,6 +391,8 @@ class GtsacmAiViewModel(
                 _errorMessage.value = mapErrorMessage(t)
             } finally {
                 _isSending.value = false
+                _isSearchingWeb.value = false
+                _thinkingStatus.value = AiThinkingStatus.PREPARING
             }
         }
     }
@@ -400,7 +431,10 @@ class GtsacmAiViewModel(
                 it.thumbnailPath == null
         } ?: return
 
+        val retryStatus = classifyThinkingStatus(pendingMsg.text)
         _isSending.value = true
+        _thinkingStatus.value = retryStatus
+        _isSearchingWeb.value = retryStatus != AiThinkingStatus.PREPARING
         _errorMessage.value = null
         try {
             val historySnapshot = session.messages
@@ -416,6 +450,11 @@ class GtsacmAiViewModel(
                 }
             val aiLang = _selectedAiLanguage.value
             val clock = buildClientClock()
+            val deviceLocation = if (retryStatus == AiThinkingStatus.CONNECTING_MAPS) {
+                GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
+            } else {
+                null
+            }
             val response = apiService.chatWithGtsacmAi(
                 AiChatRequestDto(
                     message = pendingMsg.text,
@@ -427,7 +466,11 @@ class GtsacmAiViewModel(
                     clientLocalDateTime = clock.second,
                     clientDayOfWeek = clock.third,
                     languageMode = if (aiLang.isAuto) "auto" else "fixed",
-                    targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName
+                    targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName,
+                    clientLatitude = deviceLocation?.latitude,
+                    clientLongitude = deviceLocation?.longitude,
+                    clientLocationLabel = deviceLocation?.addressLabel,
+                    clientLocationAccuracyM = deviceLocation?.accuracyMeters?.toInt()
                 )
             )
             val mappedSources = response.sources
@@ -464,6 +507,8 @@ class GtsacmAiViewModel(
             )
         } finally {
             _isSending.value = false
+            _isSearchingWeb.value = false
+            _thinkingStatus.value = AiThinkingStatus.PREPARING
         }
     }
 
@@ -518,6 +563,11 @@ class GtsacmAiViewModel(
 
             val clock = buildClientClock()
             val aiLang = _selectedAiLanguage.value
+            val deviceLocation = if (cleanedSpeech.isNotBlank() && isLikelyMapsOrLocationQuery(cleanedSpeech)) {
+                GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
+            } else {
+                null
+            }
             val response = apiService.chatWithGtsacmAi(
                 AiChatRequestDto(
                     message = effectiveMessage,
@@ -529,7 +579,11 @@ class GtsacmAiViewModel(
                     clientLocalDateTime = clock.second,
                     clientDayOfWeek = clock.third,
                     languageMode = if (aiLang.isAuto) "auto" else "fixed",
-                    targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName
+                    targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName,
+                    clientLatitude = deviceLocation?.latitude,
+                    clientLongitude = deviceLocation?.longitude,
+                    clientLocationLabel = deviceLocation?.addressLabel,
+                    clientLocationAccuracyM = deviceLocation?.accuracyMeters?.toInt()
                 )
             )
 
@@ -668,5 +722,58 @@ class GtsacmAiViewModel(
             timeZone = tz
         }
         return Triple(tz.id, dateTimeFmt.format(now), dayFmt.format(now))
+    }
+
+    private fun classifyThinkingStatus(raw: String): AiThinkingStatus {
+        return when {
+            isLikelyMapsOrLocationQuery(raw) -> AiThinkingStatus.CONNECTING_MAPS
+            isLikelyWebQuery(raw) -> AiThinkingStatus.SEARCHING_WEB
+            else -> AiThinkingStatus.PREPARING
+        }
+    }
+
+    private fun isLikelyMapsOrLocationQuery(raw: String): Boolean {
+        val lower = raw.lowercase(Locale.ROOT).trim()
+        if (lower.isEmpty()) return false
+        return MAPS_LOCATION_KEYWORDS.any { lower.contains(it) }
+    }
+
+    private fun isLikelyWebQuery(raw: String): Boolean {
+        val lower = raw.lowercase(Locale.ROOT).trim()
+        if (lower.isEmpty()) return false
+        if (URL_OR_DOMAIN_REGEX.containsMatchIn(lower)) return true
+        return WEB_KEYWORDS.any { lower.contains(it) }
+    }
+
+    companion object {
+        private val URL_OR_DOMAIN_REGEX = Regex(
+            "(https?://|www\\.|\\.[a-z]{2,6}(/|$|\\s))"
+        )
+        private val MAPS_LOCATION_KEYWORDS = listOf(
+            // English maps/location/GPS terms
+            "map", "maps", "google map", "location", "my location", "where am i", "where is",
+            "direction", "directions", "route", "distance", "near me", "nearby", "address",
+            "gps", "navigate", "navigation", "how far", "closest", "nearest",
+            "mosque", "hospital", "restaurant", "hotel", "pharmacy", "station", "airport", "market",
+            // Bengali maps/location/GPS terms
+            "ম্যাপ", "গুগল ম্যাপ", "লোকেশন", "অবস্থান", "ঠিকানা", "কোথায়", "কোথায়",
+            "আমি কোথায়", "আমি কোথায়", "রাস্তা", "দূরত্ব", "দিকনির্দেশ", "কত দূর", "কতদূর",
+            "নিকটস্থ", "কাছাকাছি", "কাছের", "জিপিএস", "এলাকা", "মসজিদ", "হাসপাতাল",
+            "রেস্টুরেন্ট", "হোটেল", "ফার্মেসি", "স্টেশন", "এয়ারপোর্ট", "এয়ারপোর্ট", "বাজার",
+            // Hindi / Urdu maps/location terms
+            "नक्शा", "मैप", "लोकेशन", "रास्ता", "कहाँ", "दूरी", "पता", "पास", "नज़दीक", "نقشہ", "لوکیشن"
+        )
+        private val WEB_KEYWORDS = listOf(
+            // English web/live terms
+            "search", "google", "website", "web ", "browse", "link", "url",
+            "news", "latest", "weather", "forecast", "temperature", "score", "match live",
+            "price", "rate", "stock", "dollar", "gold price", "result", "breaking",
+            // Bengali web/live terms
+            "সার্চ", "খুঁজ", "ওয়েবসাইট", "ওয়েবসাইট", "গুগল", "লিংক", "সাইট",
+            "খবর", "নিউজ", "আবহাওয়া", "আবহাওয়া", "তাপমাত্রা", "বৃষ্টি", "স্কোর", "খেলা",
+            "দাম", "রেট", "ডলার", "স্বর্ণের দাম", "সোনা", "রেজাল্ট", "ফলাফল", "সর্বশেষ", "আপডেট",
+            // Hindi / Urdu web terms
+            "खोज", "वेबसाइट", "मौसम", "खबर", "सर्च"
+        )
     }
 }

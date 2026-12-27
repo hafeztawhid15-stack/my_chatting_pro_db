@@ -21,20 +21,22 @@ data class AiLanguageOption(
 
     companion object {
         const val CODE_AUTO = "auto"
+        const val DEFAULT_BENGALI_CALL_GREETING =
+            "আসসালামু আলাইকুম, আমি GTSACM AI। বলুন, কীভাবে সাহায্য করতে পারি?"
 
         val AUTO = AiLanguageOption(
             code = CODE_AUTO,
             nativeName = "Auto",
-            englishName = "Auto Detect & Mirror Style",
-            countryName = "All Languages",
+            englishName = "Auto (Bengali)",
+            countryName = "Bangladesh",
             flagEmoji = "🌐",
-            speechLocaleTag = "",
-            callGreeting = ""
+            speechLocaleTag = "bn-BD",
+            callGreeting = DEFAULT_BENGALI_CALL_GREETING
         )
 
         /** 25 selectable spoken & chat languages with native names and country flags */
         val LANGUAGES: List<AiLanguageOption> = listOf(
-            AiLanguageOption("bn", "বাংলা", "Bengali", "Bangladesh", "🇧🇩", "bn-BD", "আসসালামু আলাইকুম! আমি GTSACM AI। বলুন, কীভাবে সাহায্য করতে পারি?"),
+            AiLanguageOption("bn", "বাংলা", "Bengali", "Bangladesh", "🇧🇩", "bn-BD", DEFAULT_BENGALI_CALL_GREETING),
             AiLanguageOption("en", "English", "English", "United States", "🇺🇸", "en-US", "Assalamu Alaikum! I am GTSACM AI. Tell me, how can I help you?"),
             AiLanguageOption("ar", "العربية", "Arabic", "Saudi Arabia", "🇸🇦", "ar", "السلام عليكم! أنا GTSACM AI. تفضل، كيف يمكنني مساعدتك؟"),
             AiLanguageOption("hi", "हिन्दी", "Hindi", "India", "🇮🇳", "hi-IN", "अस्सलामु अलैकुम! मैं GTSACM AI हूँ। बताइए, मैं आपकी क्या मदद कर सकता हूँ?"),
