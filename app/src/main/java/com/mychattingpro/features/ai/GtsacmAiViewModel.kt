@@ -258,6 +258,7 @@ class GtsacmAiViewModel(
 
                 val currentMessages = _messages.value
                 val historySnapshot = currentMessages
+                    .filterNot { it.isUser && (it.deliveryStatus == "FAILED" || it.deliveryStatus == "SENDING") }
                     .takeLast(12)
                     .map { msg ->
                         AiChatHistoryItemDto(
@@ -359,9 +360,13 @@ class GtsacmAiViewModel(
                     .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
                     .map { AiWebSource(title = it.title.ifBlank { it.url }, url = it.url) }
 
+                val replyText = response.reply.trim()
+                if (replyText.isBlank()) {
+                    throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
+                }
                 val aiMsg = AiChatMessage(
                     isUser = false,
-                    text = response.reply.trim(),
+                    text = replyText,
                     sources = mappedSources
                 )
                 val targetSession = _sessions.value.firstOrNull { it.id == sessionId }
@@ -450,7 +455,10 @@ class GtsacmAiViewModel(
         _errorMessage.value = null
         try {
             val historySnapshot = session.messages
-                .filterNot { it.id == pendingMsg.id }
+                .filterNot {
+                    it.id == pendingMsg.id ||
+                        (it.isUser && (it.deliveryStatus == "FAILED" || it.deliveryStatus == "SENDING"))
+                }
                 .takeLast(12)
                 .map { msg ->
                     AiChatHistoryItemDto(
@@ -489,9 +497,13 @@ class GtsacmAiViewModel(
             val mappedSources = response.sources
                 .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
                 .map { AiWebSource(title = it.title.ifBlank { it.url }, url = it.url) }
+            val retryReplyText = response.reply.trim()
+            if (retryReplyText.isBlank()) {
+                throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
+            }
             val aiMsg = AiChatMessage(
                 isUser = false,
-                text = response.reply.trim(),
+                text = retryReplyText,
                 sources = mappedSources
             )
             val latestSession = _sessions.value.firstOrNull { it.id == sessionId } ?: session
@@ -531,7 +543,6 @@ class GtsacmAiViewModel(
         isVideo: Boolean,
         sharedPhotoBase64: String? = null
     ): Result<String> {
-        val startedAtMs = System.currentTimeMillis()
         val cleanedSpeech = spokenText.trim()
         return runCatching {
             val attachments = buildList {
@@ -602,6 +613,9 @@ class GtsacmAiViewModel(
             )
 
             val reply = response.reply.trim()
+            if (reply.isBlank()) {
+                throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
+            }
             val historyUserText = when {
                 cleanedSpeech.isNotBlank() -> cleanedSpeech
                 !sharedPhotoBase64.isNullOrBlank() -> "[Shared a photo during the call]"

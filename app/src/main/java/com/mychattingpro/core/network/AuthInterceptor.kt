@@ -53,7 +53,7 @@ class AuthInterceptor(
             if (peek?.contains("private_chat_locked") == true) {
                 privateChatLockManager?.lock()
             }
-        } else if (response.code == 503 && !path.contains("/v1/owner/")) {
+        } else if (response.code == 503 && !path.contains("/v1/owner/") && !path.contains("/v1/auth/")) {
             val peek = runCatching { response.peekBody(512).string() }.getOrNull()
             if (peek?.contains("maintenance_mode") == true) {
                 onMaintenanceMode?.invoke()

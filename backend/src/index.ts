@@ -89,13 +89,18 @@ app.get('/v1/system/status', async (c) => {
 
 app.use('/v1/*', async (c, next) => {
   const path = c.req.path;
-  // Always keep status check, Owner Monitor controls, and Owner login/refresh accessible
+  // Always keep status check, Owner Monitor controls, and Owner login/refresh/logout/PIN-reset accessible
   if (
     path === '/v1/system/status' ||
     path.startsWith('/v1/owner') ||
+    path === '/v1/auth/check-phone' ||
     path === '/v1/auth/login' ||
     path === '/v1/auth/refresh' ||
-    path === '/v1/auth/logout'
+    path === '/v1/auth/logout' ||
+    path === '/v1/auth/pin/reset' ||
+    path === '/v1/auth/pin/reset/request-otp' ||
+    path === '/v1/auth/pin/reset/verify-otp' ||
+    path === '/v1/auth/pin/reset/confirm'
   ) {
     await next();
     return;

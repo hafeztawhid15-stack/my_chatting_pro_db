@@ -538,15 +538,10 @@ fun CallScreen(
                             .background(Brush.linearGradient(activeStyle.swatchColors))
                     )
                     Text(
-                        text = "${stringResource(activeStyle.labelResId)} • ${activeStyle.ordinal + 1}/${RingLightStyle.entries.size}",
+                        text = stringResource(activeStyle.labelResId),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
-                    )
-                    Text(
-                        text = stringResource(R.string.call_ring_light_swipe_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.72f)
                     )
                 }
             }
@@ -1066,19 +1061,13 @@ private fun VideoEffectsTray(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = stringResource(R.string.call_ring_light_section_title),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White.copy(alpha = 0.88f)
-                )
-                Text(
-                    text = stringResource(R.string.call_ring_light_swipe_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF9DF2E3).copy(alpha = 0.82f)
                 )
             }
 

@@ -228,28 +228,26 @@ fun MaintenanceScreen(
                     },
                     modifier = Modifier.testTag("maintenance_menu_language")
                 )
-                if (isLoggedIn) {
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        text = {
-                            Text(
-                                text = stringResource(R.string.action_logout),
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            showLogoutDialog = true
-                        },
-                        modifier = Modifier.testTag("maintenance_menu_logout")
-                    )
-                }
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.action_logout),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        showLogoutDialog = true
+                    },
+                    modifier = Modifier.testTag("maintenance_menu_logout")
+                )
             }
         }
 

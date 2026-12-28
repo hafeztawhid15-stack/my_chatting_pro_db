@@ -179,8 +179,9 @@ class AuthViewModel(
                 }
                 .onFailure { throwable ->
                     val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
-                    if (appErr is AppError.DuplicateAccount) {
-                        // Phone already has an account -> allow proceeding to 5-digit PIN entry
+                    if (appErr is AppError.DuplicateAccount || appErr is AppError.MaintenanceMode) {
+                        // Phone already has an account (or server is in maintenance mode where
+                        // /v1/auth/login still lets Owner sign back in) -> proceed to 5-digit PIN entry
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
                             loginStep = 2,

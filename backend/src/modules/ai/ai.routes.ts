@@ -62,6 +62,7 @@ interface GeminiApiResponse {
     content?: {
       parts?: Array<{
         text?: string;
+        thought?: boolean;
       }>;
     };
     groundingMetadata?: {
@@ -561,15 +562,23 @@ aiRoutes.post(
     }
 
     const contents: GeminiContent[] = [];
+    const appendContentTurn = (role: 'user' | 'model', parts: GeminiPart[]) => {
+      if (parts.length === 0) return;
+      const last = contents[contents.length - 1];
+      if (last && last.role === role) {
+        last.parts.push(...parts);
+      } else {
+        contents.push({ role, parts: [...parts] });
+      }
+    };
     const rawHistory = Array.isArray(body.history) ? body.history.slice(-MAX_HISTORY_ITEMS) : [];
     for (const item of rawHistory) {
       const text = typeof item?.text === 'string' ? item.text.trim().slice(0, MAX_HISTORY_ITEM_CHARS) : '';
       if (!text) continue;
       const role: 'user' | 'model' = item?.role === 'model' ? 'model' : 'user';
-      contents.push({
-        role,
-        parts: [{ text }],
-      });
+      // Gemini strict history expects alternating turns starting with user
+      if (contents.length === 0 && role === 'model') continue;
+      appendContentTurn(role, [{ text }]);
     }
 
     const userParts: GeminiPart[] = [];
@@ -629,10 +638,7 @@ aiRoutes.post(
       });
     }
 
-    contents.push({
-      role: 'user',
-      parts: userParts,
-    });
+    appendContentTurn('user', userParts);
 
     const ALLOWED_GEMINI_MODELS = [
       'gemini-3.8-flash',
@@ -680,26 +686,30 @@ aiRoutes.post(
         'कोड', 'गणित', 'समीकरण', 'हल', 'प्रोग्राम',
       ].some((kw) => msgLower.includes(kw));
 
+    const systemInstructionObj = {
+      parts: [
+        {
+          text: buildSystemInstruction(
+            mode,
+            localeHint,
+            liveTimeContext,
+            languageMode,
+            targetLanguageName
+          ),
+        },
+      ],
+    };
+
+    // Gemini 3.x/4.x share maxOutputTokens across internal thinking + visible reply.
+    // Give generous budgets so thinking never starves the visible answer into an empty response.
+    const outputTokenBudget =
+      mode === 'chat' ? (isComplexReasoning ? 8192 : 4096) : 2048;
+
     const baseRequestBody = {
-      system_instruction: {
-        parts: [
-          {
-            text: buildSystemInstruction(
-              mode,
-              localeHint,
-              liveTimeContext,
-              languageMode,
-              targetLanguageName
-            ),
-          },
-        ],
-      },
+      system_instruction: systemInstructionObj,
       contents,
       generationConfig: {
-        temperature: mode === 'video_call' ? 0.72 : mode === 'audio_call' ? 0.78 : 0.45,
-        // Keep output budgets snappy while leaving headroom for Gemini 3.x/4.x internal thinking
-        maxOutputTokens:
-          mode === 'chat' ? (isComplexReasoning ? 4096 : 2048) : mode === 'video_call' ? 640 : 512,
+        maxOutputTokens: outputTokenBudget,
       },
     };
 
@@ -708,9 +718,10 @@ aiRoutes.post(
         return {
           ...baseRequestBody,
           generationConfig: {
-            ...baseRequestBody.generationConfig,
+            maxOutputTokens: outputTokenBudget,
             thinkingConfig: {
               thinkingLevel: mode === 'chat' && isComplexReasoning ? 'LOW' : 'MINIMAL',
+              includeThoughts: false,
             },
           },
         };
@@ -723,13 +734,14 @@ aiRoutes.post(
         model === 'gemini-4-hydrogen'
       ) {
         // NOTE: gemini-3.8-flash and gemini-4-hydrogen reject MINIMAL and legacy thinkingBudget with HTTP 400.
-        // Always use LOW so every model responds fast without HIGH-thinking stalls.
+        // Omit custom temperature on 3.6+/4.x models and use LOW thinkingLevel for fast, reliable replies.
         return {
           ...baseRequestBody,
           generationConfig: {
-            ...baseRequestBody.generationConfig,
+            maxOutputTokens: outputTokenBudget,
             thinkingConfig: {
               thinkingLevel: 'LOW',
+              includeThoughts: false,
             },
           },
         };
@@ -765,7 +777,7 @@ aiRoutes.post(
     let lastStatus = 502;
     let lastErrorMessage = 'AI service is temporarily unavailable.';
     let firstModelError = '';
-    const requestDeadlineMs = Date.now() + 24_000;
+    const requestDeadlineMs = Date.now() + 38_000;
 
     for (const model of candidateModels) {
       if (Date.now() >= requestDeadlineMs - 1_500) break;
@@ -811,12 +823,12 @@ aiRoutes.post(
         usedSearchAttempt = attempt.isSearch;
         const controller = new AbortController();
         const targetTimeoutMs = attempt.isSearch
-          ? 7_500
+          ? 10_000
           : isCallMode
-            ? 6_500
+            ? 9_000
             : isComplexReasoning
-              ? 14_000
-              : 8_500;
+              ? 18_000
+              : 11_000;
         const timeoutMs = Math.min(targetTimeoutMs, remainingMs);
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
@@ -842,7 +854,9 @@ aiRoutes.post(
 
         if (res.ok) {
           const parsed = (await res.json()) as GeminiApiResponse;
-          const candidateText = (parsed.candidates?.[0]?.content?.parts ?? [])
+          const candidate = parsed.candidates?.[0];
+          const candidateText = (candidate?.content?.parts ?? [])
+            .filter((p) => !p?.thought)
             .map((p) => (typeof p?.text === 'string' ? p.text : ''))
             .join('')
             .trim();
@@ -853,7 +867,8 @@ aiRoutes.post(
           }
           // Empty reply (e.g. thinking consumed tokens or search conflict) — try next safer payload
           lastStatus = 502;
-          lastErrorMessage = 'No response text was generated for this request.';
+          const finishReason = candidate?.finishReason ? ` (${candidate.finishReason})` : '';
+          lastErrorMessage = `No response text was generated for this request${finishReason}.`;
           continue;
         }
 
@@ -906,15 +921,18 @@ aiRoutes.post(
           errLower.includes('not supported') ||
           errLower.includes('model'));
 
-      // Stop immediately on invalid API key (401/403) except model/quota/search issues
+      // Stop immediately on invalid API key (401/403). On 400/404/429/5xx or empty text, try next healthy model.
+      const isAuthFailure = lastStatus === 401 || lastStatus === 403;
       const retryNextModel =
-        lastStatus === 404 ||
-        lastStatus === 429 ||
-        lastStatus === 500 ||
-        lastStatus === 502 ||
-        lastStatus === 503 ||
-        modelRejected ||
-        lastErrorMessage === 'No response text was generated for this request.';
+        !isAuthFailure &&
+        (lastStatus === 400 ||
+          lastStatus === 404 ||
+          lastStatus === 429 ||
+          lastStatus === 500 ||
+          lastStatus === 502 ||
+          lastStatus === 503 ||
+          modelRejected ||
+          lastErrorMessage.startsWith('No response text was generated'));
       if (!retryNextModel) {
         break;
       }

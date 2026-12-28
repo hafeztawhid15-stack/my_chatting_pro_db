@@ -338,7 +338,9 @@ private fun MyChattingProNavRoot(
     val navController = rememberNavController()
     val context = LocalContext.current
     val incomingCall by container.incomingCall.collectAsStateWithLifecycle()
-    val session by container.tokenStore.sessionFlow.collectAsStateWithLifecycle(initialValue = null)
+    val session by container.tokenStore.sessionFlow.collectAsStateWithLifecycle(
+        initialValue = container.tokenStore.currentSessionOrNull()
+    )
     val hasSavedOwnerKey by container.tokenStore.hasOwnerKeyFlow.collectAsStateWithLifecycle(initialValue = false)
     val isOwnerSession by container.isOwnerSession.collectAsStateWithLifecycle()
     val isMaintenanceMode by container.isMaintenanceMode.collectAsStateWithLifecycle()
@@ -366,6 +368,7 @@ private fun MyChattingProNavRoot(
 
     LaunchedEffect(session?.userId) {
         if (session != null) {
+            container.checkSystemStatus()
             allowAuthAfterLogout = false
         }
     }
@@ -1210,9 +1213,10 @@ private fun MyChattingProNavRoot(
         }
 
         val isCurrentUserOwner = session != null && (isOwnerSession || hasSavedOwnerKey)
-        val onAuthAfterLogout = session == null && allowAuthAfterLogout && (
+        val onAuthAfterLogout = allowAuthAfterLogout && (
             currentDestination?.hasRoute<AppRoute.Welcome>() == true ||
-                currentDestination?.hasRoute<AppRoute.Login>() == true
+                currentDestination?.hasRoute<AppRoute.Login>() == true ||
+                currentDestination?.hasRoute<AppRoute.ForgotLoginPin>() == true
             )
         val onOwnerAllowedRoute = isCurrentUserOwner && (
             currentDestination?.hasRoute<AppRoute.OwnerActivity>() == true ||

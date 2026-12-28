@@ -590,7 +590,6 @@ class CallViewModel(
         if (!_uiState.value.isVideo) return
         val next = !_uiState.value.isRingLightOn
         _uiState.value = _uiState.value.copy(isRingLightOn = next)
-        webRtcManager.setLowLightBoost(next)
     }
 
     fun selectRingLightStyle(style: RingLightStyle) {
@@ -599,7 +598,6 @@ class CallViewModel(
             isRingLightOn = true,
             ringLightStyle = style
         )
-        webRtcManager.setLowLightBoost(true)
     }
 
     fun nextRingLightStyle() {
