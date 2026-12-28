@@ -343,5 +343,23 @@ interface CloudflareApiService {
     // --- GTSACM AI ---
     @POST("v1/ai/chat")
     suspend fun chatWithGtsacmAi(@Body body: AiChatRequestDto): AiChatResponseDto
+
+    // --- Official Tawhid Sheikh Warning Chat ---
+    @GET("v1/warnings")
+    suspend fun getOfficialWarnings(): OfficialWarningsResponseDto
+
+    @POST("v1/warnings/read")
+    suspend fun markOfficialWarningsRead()
+
+    @POST("v1/warnings/{warningId}/reply")
+    suspend fun replyOfficialWarning(
+        @Path("warningId") warningId: String,
+        @Body body: ReplyOfficialWarningRequestDto
+    ): ReplyOfficialWarningResponseDto
+
+    @GET("v1/owner/warnings")
+    suspend fun getOwnerWarnings(
+        @Header("X-Owner-Key") ownerKey: String
+    ): OwnerWarningsResponseDto
 }
 

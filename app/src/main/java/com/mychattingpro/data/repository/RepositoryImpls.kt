@@ -1597,6 +1597,12 @@ class OwnerRepositoryImpl(
         Unit
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
+    override suspend fun fetchOwnerWarnings(
+        ownerKey: String
+    ): Result<List<com.mychattingpro.core.network.OwnerWarningItemDto>> = runCatching {
+        api.getOwnerWarnings(ownerKey).warnings
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
     override suspend fun suspendUser(
         ownerKey: String,
         targetUserId: String,

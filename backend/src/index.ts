@@ -18,6 +18,7 @@ import { profilesRoutes } from './modules/profiles/profiles.routes';
 import { reportsRoutes } from './modules/reports/reports.routes';
 import { runScheduledRetentionCleanup } from './modules/retention/retention.service';
 import { usersRoutes } from './modules/users/users.routes';
+import { warningsRoutes } from './modules/warnings/warnings.routes';
 import { verifyJwt } from './security/jwt';
 import { isBackblazeConfigured } from './storage/backblazeStorage';
 import { extractCloudflareApproxGeo } from './utils/geo';
@@ -135,6 +136,7 @@ app.route('/v1/notifications', notificationsRoutes);
 app.route('/v1/owner', ownerRoutes);
 app.route('/v1/private-chat', privateChatRoutes);
 app.route('/v1/ai', aiRoutes);
+app.route('/v1/warnings', warningsRoutes);
 
 /**
  * Authenticated WebSocket entry point routed to per-user Durable Object.

@@ -379,12 +379,25 @@ ownerRoutes.post(
       'Official warning: A safety report was reviewed against your account. Repeated violations will permanently suspend and block your phone number.';
     const reportId = sanitizeOwnerNote(body.reportId, 80);
 
+    const warningId = crypto.randomUUID();
+    const nowMs = Date.now();
+
+    await db.insertOfficialWarning({
+      id: warningId,
+      userId: target.id,
+      warnedByUserId: auth.userId,
+      reportId,
+      message: warningMessage,
+      createdAtMs: nowMs,
+    });
+
     await recordAuditLog(db, {
       userId: target.id,
       eventType: 'owner.user_warned',
       outcome: 'success',
       ip: clientIp,
       meta: {
+        warningId,
         warningMessage,
         warnedByUserId: auth.userId,
         reportId: reportId ?? '',
@@ -398,21 +411,90 @@ ownerRoutes.post(
           status: 'reviewed',
           adminUserId: auth.userId,
           note: `Warning sent: ${warningMessage}`.slice(0, 240),
-          nowMs: Date.now(),
+          nowMs,
         })
         .catch(() => undefined);
     }
 
-    await dispatchSecurityAlert(c.env, db, target.id, 'account_warning', {
-      warningMessage,
-      deviceName: warningMessage,
-    });
+    // Push realtime WS-only event to user's official "Tawhid Sheikh" chat (NO system notification)
+    try {
+      const stub = c.env.USER_COORDINATOR.get(
+        c.env.USER_COORDINATOR.idFromName(target.id)
+      );
+      const pushPromise = stub.fetch('https://do.internal/internal/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventId: crypto.randomUUID(),
+          type: 'official.warning',
+          timestampMs: nowMs,
+          payload: {
+            warningId,
+            message: warningMessage,
+            createdAtMs: nowMs,
+          },
+        }),
+      });
+      try {
+        c.executionCtx.waitUntil(pushPromise.catch(() => undefined));
+      } catch {
+        await pushPromise.catch(() => undefined);
+      }
+    } catch {
+      // Warning is already persisted in Supabase; user will see it on refresh/open
+    }
 
     return c.json({
       ok: true,
+      warningId,
       userId: target.id,
       warningMessage,
+      createdAtMs: nowMs,
     });
+  }
+);
+
+ownerRoutes.get(
+  '/warnings',
+  authMiddleware,
+  rateLimitMiddleware({
+    prefix: 'owner_list_warnings',
+    maxRequests: 60,
+    windowMs: 60_000,
+    blockMs: 120_000,
+    keyScope: 'ip_and_user',
+  }),
+  async (c) => {
+    const { db } = await assertOwnerAuthorized(c, 'owner.warnings');
+    const rows = await db.listAllOfficialWarningsForOwner(120);
+    const warnings = rows.map((row) => {
+      const profileRaw = row.users?.user_profiles;
+      const profile = Array.isArray(profileRaw) ? profileRaw[0] : profileRaw;
+      const displayName =
+        profile?.display_name && profile.display_name.trim().length > 0
+          ? profile.display_name.trim()
+          : 'User';
+      return {
+        id: row.id,
+        userId: row.user_id,
+        userDisplayName: displayName,
+        userMaskedPhone: maskPhone(row.users?.phone_e164 ?? ''),
+        userAvatarMediaId: profile?.avatar_media_id ?? null,
+        reportId: row.report_id ?? null,
+        message: row.message,
+        createdAtMs: Number(row.created_at_ms ?? 0),
+        readAtMs:
+          row.read_at_ms !== null && row.read_at_ms !== undefined ? Number(row.read_at_ms) : null,
+        replyText: row.reply_text ?? null,
+        replyImageBase64: row.reply_image_base64 ?? null,
+        replyImageMime: row.reply_image_mime ?? null,
+        repliedAtMs:
+          row.replied_at_ms !== null && row.replied_at_ms !== undefined
+            ? Number(row.replied_at_ms)
+            : null,
+      };
+    });
+    return c.json({ warnings });
   }
 );
 

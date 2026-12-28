@@ -169,6 +169,40 @@ class AppContainer(context: Context) {
     private val _externalCallAccept = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val externalCallAccept: SharedFlow<String> = _externalCallAccept.asSharedFlow()
 
+    private val _officialWarningUnreadCount = MutableStateFlow(0)
+    val officialWarningUnreadCount: StateFlow<Int> = _officialWarningUnreadCount.asStateFlow()
+
+    private val _officialWarningLatestPreview = MutableStateFlow<String?>(null)
+    val officialWarningLatestPreview: StateFlow<String?> = _officialWarningLatestPreview.asStateFlow()
+
+    private val _officialWarningLatestAtMs = MutableStateFlow(0L)
+    val officialWarningLatestAtMs: StateFlow<Long> = _officialWarningLatestAtMs.asStateFlow()
+
+    private val _officialWarningEvents = MutableSharedFlow<RealtimeEvent.OfficialWarningReceived>(extraBufferCapacity = 16)
+    val officialWarningEvents: SharedFlow<RealtimeEvent.OfficialWarningReceived> = _officialWarningEvents.asSharedFlow()
+
+    fun refreshOfficialWarningsSummary() {
+        appScope.launch {
+            if (tokenStore.getSession() == null) {
+                _officialWarningUnreadCount.value = 0
+                _officialWarningLatestPreview.value = null
+                _officialWarningLatestAtMs.value = 0L
+                return@launch
+            }
+            runCatching {
+                val resp = networkModule.apiService.getOfficialWarnings()
+                _officialWarningUnreadCount.value = resp.unreadCount
+                val latest = resp.warnings.firstOrNull()
+                _officialWarningLatestPreview.value = latest?.message
+                _officialWarningLatestAtMs.value = latest?.createdAtMs ?: 0L
+            }
+        }
+    }
+
+    fun clearOfficialWarningsUnreadLocal() {
+        _officialWarningUnreadCount.value = 0
+    }
+
     @Volatile
     var activeConversationId: String? = null
 
@@ -446,6 +480,12 @@ class AppContainer(context: Context) {
                                 )
                             }
 
+                            // Warnings go strictly to the official "Tawhid Sheikh" chat, never system notifications
+                            if (event.alertType == "account_warning") {
+                                refreshOfficialWarningsSummary()
+                                return@collect
+                            }
+
                             notificationManager.showSecurityAlertNotification(
                                 title = formatted.title,
                                 body = formatted.body,
@@ -454,12 +494,6 @@ class AppContainer(context: Context) {
                                 eventId = event.eventId,
                                 isAppForeground = isAppInForeground
                             )
-
-                            if (event.alertType == "account_warning") {
-                                _securityAlerts.tryEmit(
-                                    event.copy(title = formatted.title, body = formatted.body)
-                                )
-                            }
                         } else {
                             _securityAlerts.tryEmit(
                                 event.copy(title = formatted.title, body = formatted.body)
@@ -487,6 +521,13 @@ class AppContainer(context: Context) {
                     }
                     is RealtimeEvent.SystemMaintenance -> {
                         setMaintenanceMode(isOffline = !event.isOnline, updatedAtMs = event.updatedAtMs)
+                    }
+                    is RealtimeEvent.OfficialWarningReceived -> {
+                        _officialWarningLatestPreview.value = event.message
+                        _officialWarningLatestAtMs.value = event.createdAtMs
+                        _officialWarningUnreadCount.value = _officialWarningUnreadCount.value + 1
+                        _officialWarningEvents.tryEmit(event)
+                        refreshOfficialWarningsSummary()
                     }
                     else -> Unit
                 }
@@ -530,14 +571,13 @@ class AppContainer(context: Context) {
         }
 
         val newlyInserted = result.getOrNull().orEmpty()
-        val warningAlerts = newlyInserted.filter { it.alertType == "account_warning" }
         val otherUrgentAlerts = newlyInserted.filter {
             it.alertType == "new_login" ||
                 it.alertType == "suspicious_login_attempt" ||
                 it.alertType == "login_pin_reset"
         }.take(2)
 
-        (warningAlerts + otherUrgentAlerts).forEach { alert ->
+        otherUrgentAlerts.forEach { alert ->
             val formatted = SecurityAlertFormatter.format(appContext, alert, prefs.language)
             notificationManager.showSecurityAlertNotification(
                 title = formatted.title,
@@ -546,22 +586,6 @@ class AppContainer(context: Context) {
                 prefs = prefs,
                 eventId = alert.id,
                 isAppForeground = isAppInForeground
-            )
-        }
-
-        if (warningAlerts.isNotEmpty() && isAppInForeground) {
-            val latest = warningAlerts.first()
-            val formatted = SecurityAlertFormatter.format(appContext, latest, prefs.language)
-            _securityAlerts.tryEmit(
-                RealtimeEvent.SecurityAlert(
-                    alertType = latest.alertType,
-                    title = formatted.title,
-                    body = formatted.body,
-                    eventId = latest.id,
-                    deviceName = latest.deviceName,
-                    sessionId = latest.sessionId,
-                    atMs = latest.createdAtMs
-                )
             )
         }
     }
@@ -726,34 +750,8 @@ class AppContainer(context: Context) {
                             isAppForeground = isAppInForeground
                         )
                     } else if (parsed.alertType == "account_warning") {
-                        val formatted = SecurityAlertFormatter.formatRaw(
-                            context = appContext,
-                            alertType = parsed.alertType,
-                            deviceName = parsed.deviceName,
-                            atMs = atMs,
-                            language = prefs.language
-                        )
-                        notificationManager.showSecurityAlertNotification(
-                            title = formatted.title,
-                            body = formatted.body,
-                            alertType = parsed.alertType,
-                            prefs = prefs,
-                            eventId = parsed.eventId,
-                            isAppForeground = isAppInForeground
-                        )
-                        if (isAppInForeground) {
-                            _securityAlerts.tryEmit(
-                                RealtimeEvent.SecurityAlert(
-                                    alertType = parsed.alertType,
-                                    title = formatted.title,
-                                    body = formatted.body,
-                                    eventId = parsed.eventId,
-                                    deviceName = parsed.deviceName,
-                                    atMs = atMs
-                                )
-                            )
-                        }
-                        runCatching { authRepository.refreshSecurityAlerts() }
+                        // Warnings now belong inside the official "Tawhid Sheikh" chat, not system notifications
+                        refreshOfficialWarningsSummary()
                     } else {
                         runCatching { refreshSecurityAlertsAndNotify() }
                     }

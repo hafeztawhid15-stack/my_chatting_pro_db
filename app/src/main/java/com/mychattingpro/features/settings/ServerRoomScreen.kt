@@ -176,18 +176,20 @@ fun ServerRoomScreen(
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Minimal icon-only top bar (no extra header text)
+            // Minimal icon-only top bar (high-contrast pill buttons stay visible over dark/strobe backdrop)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 460.dp),
+                    .widthIn(max = 460.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = palette.panel.copy(alpha = if (palette.isDark) 0.70f else 0.88f),
-                    border = BorderStroke(1.dp, palette.panelBorder)
+                    color = Color(0xE60F172A),
+                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.45f)),
+                    shadowElevation = 6.dp
                 ) {
                     IconButton(
                         onClick = onBack,
@@ -196,15 +198,16 @@ fun ServerRoomScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.action_back),
-                            tint = palette.textPrimary
+                            tint = Color.White
                         )
                     }
                 }
 
                 Surface(
                     shape = CircleShape,
-                    color = palette.panel.copy(alpha = if (palette.isDark) 0.70f else 0.88f),
-                    border = BorderStroke(1.dp, palette.panelBorder)
+                    color = Color(0xE60F172A),
+                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.45f)),
+                    shadowElevation = 6.dp
                 ) {
                     IconButton(
                         onClick = { viewModel.loadServerStatus() },
@@ -215,13 +218,13 @@ fun ServerRoomScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = statusTextColor
+                                color = Color.White
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = stringResource(R.string.action_retry),
-                                tint = palette.textPrimary
+                                tint = Color.White
                             )
                         }
                     }
@@ -393,47 +396,58 @@ fun ServerRoomScreen(
 
                                         Spacer(modifier = Modifier.height(10.dp))
 
-                                        // 4 Live Equalizer Node Telemetry Tiles inside the box
-                                        Row(
+                                        // 4 Live Equalizer Node Telemetry Tiles in a spacious 2x2 grid so Bengali labels read crisply
+                                        val darkCabinetPalette = remember { serverRoomPalette(isDark = true) }
+                                        Column(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            TelemetryNodeTile(
-                                                title = stringResource(R.string.server_room_node_api),
-                                                isOnline = isOnline,
-                                                phaseOffset = 0.0f,
-                                                accentColor = accentColor,
-                                                secondaryAccent = secondaryAccent,
-                                                palette = serverRoomPalette(isDark = true),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            TelemetryNodeTile(
-                                                title = stringResource(R.string.server_room_node_db),
-                                                isOnline = isOnline,
-                                                phaseOffset = 1.1f,
-                                                accentColor = accentColor,
-                                                secondaryAccent = secondaryAccent,
-                                                palette = serverRoomPalette(isDark = true),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            TelemetryNodeTile(
-                                                title = stringResource(R.string.server_room_node_rt),
-                                                isOnline = isOnline,
-                                                phaseOffset = 2.2f,
-                                                accentColor = accentColor,
-                                                secondaryAccent = secondaryAccent,
-                                                palette = serverRoomPalette(isDark = true),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            TelemetryNodeTile(
-                                                title = stringResource(R.string.server_room_node_media),
-                                                isOnline = isOnline,
-                                                phaseOffset = 3.3f,
-                                                accentColor = accentColor,
-                                                secondaryAccent = secondaryAccent,
-                                                palette = serverRoomPalette(isDark = true),
-                                                modifier = Modifier.weight(1f)
-                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                TelemetryNodeTile(
+                                                    title = stringResource(R.string.server_room_node_api),
+                                                    isOnline = isOnline,
+                                                    phaseOffset = 0.0f,
+                                                    accentColor = accentColor,
+                                                    secondaryAccent = secondaryAccent,
+                                                    palette = darkCabinetPalette,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TelemetryNodeTile(
+                                                    title = stringResource(R.string.server_room_node_db),
+                                                    isOnline = isOnline,
+                                                    phaseOffset = 1.1f,
+                                                    accentColor = accentColor,
+                                                    secondaryAccent = secondaryAccent,
+                                                    palette = darkCabinetPalette,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                TelemetryNodeTile(
+                                                    title = stringResource(R.string.server_room_node_rt),
+                                                    isOnline = isOnline,
+                                                    phaseOffset = 2.2f,
+                                                    accentColor = accentColor,
+                                                    secondaryAccent = secondaryAccent,
+                                                    palette = darkCabinetPalette,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TelemetryNodeTile(
+                                                    title = stringResource(R.string.server_room_node_media),
+                                                    isOnline = isOnline,
+                                                    phaseOffset = 3.3f,
+                                                    accentColor = accentColor,
+                                                    secondaryAccent = secondaryAccent,
+                                                    palette = darkCabinetPalette,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -650,13 +664,15 @@ private fun TelemetryNodeTile(
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 3.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Canvas(modifier = Modifier.size(width = 20.dp, height = 11.dp)) {
-                val barW = 3.6.dp.toPx()
-                val gap = 3.6.dp.toPx()
+            Canvas(modifier = Modifier.size(width = 24.dp, height = 12.dp)) {
+                val barW = 4.2.dp.toPx()
+                val gap = 4.0.dp.toPx()
                 for (b in 0..2) {
                     val hFrac = if (isOnline) {
                         0.32f + 0.68f * ((kotlin.math.sin(phase + phaseOffset + b * 1.4f) + 1f) * 0.5f)
@@ -676,10 +692,12 @@ private fun TelemetryNodeTile(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.textPrimary,
+                color = Color.White,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
-                fontSize = 8.5.sp
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = stringResource(
@@ -689,8 +707,9 @@ private fun TelemetryNodeTile(
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isOnline) palette.onlineText else palette.offlineText,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 8.sp,
-                maxLines = 1
+                fontSize = 10.sp,
+                maxLines = 1,
+                textAlign = TextAlign.Center
             )
         }
     }

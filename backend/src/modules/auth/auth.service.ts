@@ -661,10 +661,6 @@ export class AuthService {
       } else if (row.event_type === 'auth.login_pin_reset_success') {
         if (row.created_at_ms <= lastLogoutAllMs) continue;
         alertType = 'login_pin_reset';
-      } else if (row.event_type === 'owner.user_warned') {
-        alertType = 'account_warning';
-        const warningMessage = typeof meta.warningMessage === 'string' ? meta.warningMessage.trim() : '';
-        deviceName = warningMessage.length > 0 ? warningMessage : null;
       } else {
         // Do not keep session_revoked / logout_all_devices as lingering alerts after logging out
         continue;

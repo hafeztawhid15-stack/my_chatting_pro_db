@@ -2418,7 +2418,6 @@ export class SupabaseDatabase implements DatabaseClient {
       'auth.recovery_code_failed',
       'auth.session_revoked',
       'auth.logout_all_devices',
-      'owner.user_warned',
     ].join(',');
     return this.requestJson(
       `/audit_logs?select=id,event_type,outcome,meta_json,created_at_ms&user_id=eq.${this.enc(userId)}&event_type=in.(${events})&order=created_at_ms.desc&limit=${safeLimit}`,
@@ -2481,6 +2480,159 @@ export class SupabaseDatabase implements DatabaseClient {
       }),
     });
     return { is_online: isOnline, updated_at_ms: nowMs };
+  }
+
+  async insertOfficialWarning(input: {
+    id: string;
+    userId: string;
+    warnedByUserId: string | null;
+    reportId: string | null;
+    message: string;
+    createdAtMs: number;
+  }): Promise<void> {
+    await this.requestJson<unknown>('/official_warnings', {
+      method: 'POST',
+      headers: this.headers({ Prefer: 'return=minimal' }),
+      body: JSON.stringify({
+        id: input.id,
+        user_id: input.userId,
+        warned_by_user_id: input.warnedByUserId,
+        report_id: input.reportId,
+        message: input.message,
+        created_at_ms: input.createdAtMs,
+      }),
+    });
+  }
+
+  async listOfficialWarningsForUser(
+    userId: string,
+    limit = 100
+  ): Promise<
+    Array<{
+      id: string;
+      user_id: string;
+      warned_by_user_id: string | null;
+      report_id: string | null;
+      message: string;
+      created_at_ms: number;
+      read_at_ms: number | null;
+      reply_text: string | null;
+      reply_image_base64: string | null;
+      reply_image_mime: string | null;
+      replied_at_ms: number | null;
+    }>
+  > {
+    const safeLimit = Math.max(1, Math.min(limit, 200));
+    return this.requestJson(
+      `/official_warnings?select=id,user_id,warned_by_user_id,report_id,message,created_at_ms,read_at_ms,reply_text,reply_image_base64,reply_image_mime,replied_at_ms&user_id=eq.${this.enc(userId)}&order=created_at_ms.desc&limit=${safeLimit}`,
+      { method: 'GET', headers: this.headers() }
+    );
+  }
+
+  async markOfficialWarningsReadForUser(userId: string, nowMs: number): Promise<void> {
+    await this.requestJson<unknown>(
+      `/official_warnings?user_id=eq.${this.enc(userId)}&read_at_ms=is.null`,
+      {
+        method: 'PATCH',
+        headers: this.headers({ Prefer: 'return=minimal' }),
+        body: JSON.stringify({ read_at_ms: nowMs }),
+      }
+    );
+  }
+
+  async submitOfficialWarningReply(input: {
+    warningId: string;
+    userId: string;
+    replyText: string | null;
+    replyImageBase64: string | null;
+    replyImageMime: string | null;
+    repliedAtMs: number;
+  }): Promise<
+    | {
+        status: 'ok';
+        row: {
+          id: string;
+          user_id: string;
+          message: string;
+          created_at_ms: number;
+          read_at_ms: number | null;
+          reply_text: string | null;
+          reply_image_base64: string | null;
+          reply_image_mime: string | null;
+          replied_at_ms: number | null;
+        };
+      }
+    | { status: 'not_found' }
+    | { status: 'already_replied' }
+  > {
+    const updated = await this.requestJson<
+      Array<{
+        id: string;
+        user_id: string;
+        message: string;
+        created_at_ms: number;
+        read_at_ms: number | null;
+        reply_text: string | null;
+        reply_image_base64: string | null;
+        reply_image_mime: string | null;
+        replied_at_ms: number | null;
+      }>
+    >(
+      `/official_warnings?id=eq.${this.enc(input.warningId)}&user_id=eq.${this.enc(input.userId)}&replied_at_ms=is.null`,
+      {
+        method: 'PATCH',
+        headers: this.headers({ Prefer: 'return=representation' }),
+        body: JSON.stringify({
+          reply_text: input.replyText,
+          reply_image_base64: input.replyImageBase64,
+          reply_image_mime: input.replyImageMime,
+          replied_at_ms: input.repliedAtMs,
+          read_at_ms: input.repliedAtMs,
+        }),
+      }
+    );
+
+    if (updated[0]) {
+      return { status: 'ok', row: updated[0] };
+    }
+
+    const existing = await this.requestJson<Array<{ id: string; replied_at_ms: number | null }>>(
+      `/official_warnings?select=id,replied_at_ms&id=eq.${this.enc(input.warningId)}&user_id=eq.${this.enc(input.userId)}&limit=1`,
+      { method: 'GET', headers: this.headers() }
+    );
+    if (!existing[0]) {
+      return { status: 'not_found' };
+    }
+    return { status: 'already_replied' };
+  }
+
+  async listAllOfficialWarningsForOwner(limit = 100): Promise<
+    Array<{
+      id: string;
+      user_id: string;
+      report_id: string | null;
+      message: string;
+      created_at_ms: number;
+      read_at_ms: number | null;
+      reply_text: string | null;
+      reply_image_base64: string | null;
+      reply_image_mime: string | null;
+      replied_at_ms: number | null;
+      users?: {
+        id: string;
+        phone_e164: string | null;
+        user_profiles?:
+          | { display_name: string | null; avatar_media_id: string | null }
+          | Array<{ display_name: string | null; avatar_media_id: string | null }>
+          | null;
+      } | null;
+    }>
+  > {
+    const safeLimit = Math.max(1, Math.min(limit, 200));
+    return this.requestJson(
+      `/official_warnings?select=id,user_id,report_id,message,created_at_ms,read_at_ms,reply_text,reply_image_base64,reply_image_mime,replied_at_ms,users(id,phone_e164,user_profiles(display_name,avatar_media_id))&order=created_at_ms.desc&limit=${safeLimit}`,
+      { method: 'GET', headers: this.headers() }
+    );
   }
 }
 

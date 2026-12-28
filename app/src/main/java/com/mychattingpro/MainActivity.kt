@@ -8,6 +8,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
@@ -355,9 +357,11 @@ private fun MyChattingProNavRoot(
     val currentDestination = backStackEntry?.destination
     val currentRoute = currentDestination?.route.orEmpty()
     var activeCallScreenId by remember { mutableStateOf<String?>(null) }
-    var activeWarningAlert by remember { mutableStateOf<RealtimeEvent.SecurityAlert?>(null) }
     var ownerRecoveryBypass by remember { mutableStateOf(false) }
     var allowAuthAfterLogout by remember { mutableStateOf(false) }
+    val officialWarningUnreadCount by container.officialWarningUnreadCount.collectAsStateWithLifecycle()
+    val officialWarningLatestPreview by container.officialWarningLatestPreview.collectAsStateWithLifecycle()
+    val officialWarningLatestAtMs by container.officialWarningLatestAtMs.collectAsStateWithLifecycle()
 
     LaunchedEffect(isMaintenanceMode) {
         if (!isMaintenanceMode) {
@@ -369,6 +373,7 @@ private fun MyChattingProNavRoot(
     LaunchedEffect(session?.userId) {
         if (session != null) {
             container.checkSystemStatus()
+            container.refreshOfficialWarningsSummary()
             allowAuthAfterLogout = false
         }
     }
@@ -461,8 +466,6 @@ private fun MyChattingProNavRoot(
                 navController.navigate(AppRoute.Welcome) {
                     popUpTo(0) { inclusive = true }
                 }
-            } else if (alert.alertType == "account_warning") {
-                activeWarningAlert = alert
             }
         }
     }
@@ -674,6 +677,10 @@ private fun MyChattingProNavRoot(
                 onOpenChangeLoginPin = { navController.navigate(AppRoute.ChangeLoginPin) },
                 onOpenRecoveryCode = { navController.navigate(AppRoute.RecoveryCode) },
                 onOpenForgotLoginPin = { navController.navigate(AppRoute.ForgotLoginPin) },
+                officialWarningUnreadCount = officialWarningUnreadCount,
+                officialWarningPreview = officialWarningLatestPreview,
+                officialWarningAtMs = officialWarningLatestAtMs,
+                onOpenOfficialWarningsChat = { navController.navigate(AppRoute.OfficialWarningsChat) },
                 onLoggedOutOrDeleted = {
                     navController.navigate(AppRoute.Welcome) {
                         popUpTo(0) { inclusive = true }
@@ -946,7 +953,12 @@ private fun MyChattingProNavRoot(
             )
         }
 
-        composable<AppRoute.OwnerActivity> { backStackEntry ->
+        composable<AppRoute.OwnerActivity>(
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None }
+        ) { backStackEntry ->
             val route = backStackEntry.toRoute<AppRoute.OwnerActivity>()
             val settingsVm = rememberSettingsVm(container)
             OwnerActivityScreen(
@@ -985,7 +997,12 @@ private fun MyChattingProNavRoot(
             )
         }
 
-        composable<AppRoute.OwnerServerRoom> { backStackEntry ->
+        composable<AppRoute.OwnerServerRoom>(
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None }
+        ) { backStackEntry ->
             val ownerEntry = remember(backStackEntry) {
                 runCatching { navController.getBackStackEntry<AppRoute.OwnerActivity>() }.getOrNull()
             }
@@ -1155,6 +1172,16 @@ private fun MyChattingProNavRoot(
                 onExitCall = { navController.popBackStack() }
             )
         }
+
+        composable<AppRoute.OfficialWarningsChat> {
+            com.mychattingpro.features.warnings.OfficialWarningsChatScreen(
+                apiService = container.networkModule.apiService,
+                incomingEvents = container.officialWarningEvents,
+                language = appPrefs.language,
+                onReadCleared = { container.clearOfficialWarningsUnreadLocal() },
+                onBack = { navController.popBackStack() }
+            )
+        }
     }
 
         val activeShare = pendingIncomingShare
@@ -1183,30 +1210,6 @@ private fun MyChattingProNavRoot(
                         )
                     ) {
                         launchSingleTop = true
-                    }
-                }
-            )
-        }
-
-        activeWarningAlert?.let { warning ->
-            AlertDialog(
-                onDismissRequest = { activeWarningAlert = null },
-                icon = {
-                    Icon(
-                        imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                },
-                title = {
-                    Text(warning.title.ifBlank { stringResource(R.string.security_account_warning_title) })
-                },
-                text = {
-                    Text(warning.body.ifBlank { stringResource(R.string.security_account_warning_body) })
-                },
-                confirmButton = {
-                    Button(onClick = { activeWarningAlert = null }) {
-                        Text(stringResource(R.string.security_warning_acknowledge))
                     }
                 }
             )

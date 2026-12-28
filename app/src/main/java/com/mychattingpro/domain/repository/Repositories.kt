@@ -108,6 +108,10 @@ interface OwnerRepository {
         reportId: String? = null
     ): Result<Unit> = Result.success(Unit)
 
+    suspend fun fetchOwnerWarnings(
+        ownerKey: String
+    ): Result<List<com.mychattingpro.core.network.OwnerWarningItemDto>> = Result.success(emptyList())
+
     suspend fun suspendUser(
         ownerKey: String,
         targetUserId: String,

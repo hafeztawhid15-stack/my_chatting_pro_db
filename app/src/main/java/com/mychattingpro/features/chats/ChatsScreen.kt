@@ -130,7 +130,11 @@ fun ChatsScreen(
     onOpenGtsacmAi: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenCallHistory: () -> Unit = {},
-    onOpenNotificationSettings: () -> Unit = {}
+    onOpenNotificationSettings: () -> Unit = {},
+    officialWarningUnreadCount: Int = 0,
+    officialWarningPreview: String? = null,
+    officialWarningAtMs: Long = 0L,
+    onOpenOfficialWarningsChat: () -> Unit = {}
 ) {
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val lastMessageStatuses by viewModel.lastMessageStatuses.collectAsStateWithLifecycle()
@@ -400,7 +404,7 @@ fun ChatsScreen(
 
     val activeConversations = remember(conversations) { conversations.filterNot { it.isArchived } }
     val archivedConversations = remember(conversations) { conversations.filter { it.isArchived } }
-    val mergedActiveEntries = remember(activeConversations, aiListPreview.lastActivityAtMs) {
+    val mergedActiveEntries = remember(activeConversations, aiListPreview.lastActivityAtMs, officialWarningAtMs) {
         val pinned = activeConversations
             .filter { it.isPinned }
             .sortedByDescending { it.lastMessageAtMs ?: 0L }
@@ -409,10 +413,12 @@ fun ChatsScreen(
             activeConversations
                 .filterNot { it.isPinned }
                 .forEach { add(ChatsListEntry.Peer(it)) }
+            add(ChatsListEntry.OfficialTawhid)
             add(ChatsListEntry.GtsacmAi)
         }.sortedByDescending { entry ->
             when (entry) {
                 is ChatsListEntry.Peer -> entry.conversation.lastMessageAtMs ?: 0L
+                ChatsListEntry.OfficialTawhid -> officialWarningAtMs
                 ChatsListEntry.GtsacmAi -> aiListPreview.lastActivityAtMs
             }
         }
@@ -730,6 +736,7 @@ fun ChatsScreen(
                 key = { entry ->
                     when (entry) {
                         is ChatsListEntry.Peer -> entry.conversation.id
+                        ChatsListEntry.OfficialTawhid -> "official_tawhid_sheikh_row"
                         ChatsListEntry.GtsacmAi -> "gtsacm_ai_row"
                     }
                 }
@@ -747,6 +754,15 @@ fun ChatsScreen(
                             menuController = menuController,
                             menuCallbacks = conversationCallbacks,
                             onClick = { onOpenConversation(conv) }
+                        )
+                    }
+                    ChatsListEntry.OfficialTawhid -> {
+                        OfficialTawhidChatListRow(
+                            previewText = officialWarningPreview,
+                            lastAtMs = officialWarningAtMs,
+                            unreadCount = officialWarningUnreadCount,
+                            language = language,
+                            onClick = onOpenOfficialWarningsChat
                         )
                     }
                     ChatsListEntry.GtsacmAi -> {
@@ -1074,7 +1090,126 @@ private fun ConversationRow(
 
 private sealed interface ChatsListEntry {
     data class Peer(val conversation: Conversation) : ChatsListEntry
+    data object OfficialTawhid : ChatsListEntry
     data object GtsacmAi : ChatsListEntry
+}
+
+@Composable
+private fun OfficialTawhidChatListRow(
+    previewText: String?,
+    lastAtMs: Long,
+    unreadCount: Int,
+    language: AppLanguage,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val timeText = remember(lastAtMs, language) {
+        if (lastAtMs > 0L) {
+            DateTimeFormatters.formatChatListTime(context, lastAtMs, language)
+        } else {
+            ""
+        }
+    }
+    val hasUnread = unreadCount > 0
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("chat_item_official_tawhid"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_art_clean),
+            contentDescription = stringResource(R.string.official_chat_title),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape)
+        )
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.official_chat_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = stringResource(R.string.official_chat_verified_cd),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                if (timeText.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = timeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (hasUnread) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = previewText?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.official_chat_empty_preview),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (hasUnread) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = if (hasUnread) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasUnread) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.error
+                    ) {
+                        Text(
+                            text = unreadCount.coerceAtMost(99).toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onError,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

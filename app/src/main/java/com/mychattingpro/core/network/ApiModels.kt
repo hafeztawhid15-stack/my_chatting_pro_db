@@ -763,3 +763,56 @@ data class ServerStatusResultDto(
     val isOnline: Boolean = true,
     val updatedAtMs: Long = 0L
 )
+
+@JsonClass(generateAdapter = true)
+data class OfficialWarningDto(
+    val id: String,
+    val message: String,
+    val createdAtMs: Long = 0L,
+    val readAtMs: Long? = null,
+    val replyText: String? = null,
+    val replyImageBase64: String? = null,
+    val replyImageMime: String? = null,
+    val repliedAtMs: Long? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class OfficialWarningsResponseDto(
+    val warnings: List<OfficialWarningDto> = emptyList(),
+    val unreadCount: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class ReplyOfficialWarningRequestDto(
+    val text: String? = null,
+    val imageBase64: String? = null,
+    val imageMime: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ReplyOfficialWarningResponseDto(
+    val ok: Boolean = true,
+    val warning: OfficialWarningDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerWarningItemDto(
+    val id: String,
+    val userId: String,
+    val userDisplayName: String = "User",
+    val userMaskedPhone: String = "",
+    val userAvatarMediaId: String? = null,
+    val reportId: String? = null,
+    val message: String = "",
+    val createdAtMs: Long = 0L,
+    val readAtMs: Long? = null,
+    val replyText: String? = null,
+    val replyImageBase64: String? = null,
+    val replyImageMime: String? = null,
+    val repliedAtMs: Long? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class OwnerWarningsResponseDto(
+    val warnings: List<OwnerWarningItemDto> = emptyList()
+)

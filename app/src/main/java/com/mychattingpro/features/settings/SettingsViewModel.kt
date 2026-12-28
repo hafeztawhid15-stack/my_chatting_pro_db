@@ -63,6 +63,8 @@ data class SettingsUiState(
     val ownerReportsSnapshot: OwnerReportsSnapshot? = null,
     val isLoadingOwnerReports: Boolean = false,
     val isLoadingMoreOwnerReports: Boolean = false,
+    val ownerWarnings: List<com.mychattingpro.core.network.OwnerWarningItemDto> = emptyList(),
+    val isLoadingOwnerWarnings: Boolean = false,
     val ownerBannedPhonesSnapshot: OwnerBannedPhonesSnapshot? = null,
     val isLoadingBannedPhones: Boolean = false,
     val isLoadingMoreBannedPhones: Boolean = false,
@@ -732,7 +734,7 @@ class SettingsViewModel(
     }
 
     fun initOwnerMonitor(initialTab: Int = 0) {
-        val normalizedTab = if (initialTab == 1) 1 else 0
+        val normalizedTab = if (initialTab in 0..2) initialTab else 0
         _uiState.value = _uiState.value.copy(ownerActiveTab = normalizedTab)
         viewModelScope.launch {
             val savedKey = resolveOwnerKey()
@@ -750,6 +752,8 @@ class SettingsViewModel(
                 }
                 if (normalizedTab == 1) {
                     fetchOwnerReportsInternal(savedKey, page = 1, append = false)
+                } else if (normalizedTab == 2) {
+                    fetchOwnerWarningsInternal(savedKey)
                 }
             } else {
                 _uiState.value = _uiState.value.copy(hasSavedOwnerKey = false, ownerActivity = null)
@@ -1063,11 +1067,46 @@ class SettingsViewModel(
     }
 
     fun selectOwnerTab(tab: Int) {
-        val normalized = if (tab == 1) 1 else 0
+        val normalized = if (tab in 0..2) tab else 0
         _uiState.value = _uiState.value.copy(ownerActiveTab = normalized)
-        if (normalized == 1) {
-            refreshOwnerReports()
+        when (normalized) {
+            1 -> refreshOwnerReports()
+            2 -> refreshOwnerWarnings()
         }
+    }
+
+    fun refreshOwnerWarnings() {
+        viewModelScope.launch {
+            val key = resolveOwnerKey() ?: run {
+                _uiState.value = _uiState.value.copy(
+                    hasSavedOwnerKey = false,
+                    isLoadingOwnerWarnings = false,
+                    ownerError = AppError.InvalidOwnerKey
+                )
+                return@launch
+            }
+            fetchOwnerWarningsInternal(key)
+        }
+    }
+
+    private suspend fun fetchOwnerWarningsInternal(ownerKey: String) {
+        _uiState.value = _uiState.value.copy(isLoadingOwnerWarnings = true, ownerError = null)
+        ownerRepository.fetchOwnerWarnings(ownerKey)
+            .onSuccess { list ->
+                _uiState.value = _uiState.value.copy(
+                    isLoadingOwnerWarnings = false,
+                    ownerWarnings = list,
+                    ownerError = null
+                )
+            }
+            .onFailure { err ->
+                val appErr = (err as? AppException)?.appError ?: AppError.ServerError()
+                if (handleOwnerKeyFailure(appErr)) return@onFailure
+                _uiState.value = _uiState.value.copy(
+                    isLoadingOwnerWarnings = false,
+                    ownerError = appErr
+                )
+            }
     }
 
     fun updateOwnerReportsFilter(filter: String) {
@@ -1181,6 +1220,9 @@ class SettingsViewModel(
                     fetchOwnerActivity(key, page = 1, append = false)
                     if (_uiState.value.ownerReportsSnapshot != null || _uiState.value.ownerActiveTab == 1) {
                         fetchOwnerReportsInternal(key, page = 1, append = false)
+                    }
+                    if (_uiState.value.ownerWarnings.isNotEmpty() || _uiState.value.ownerActiveTab == 2) {
+                        fetchOwnerWarningsInternal(key)
                     }
                 }
                 .onFailure { throwable ->

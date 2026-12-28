@@ -61,6 +61,10 @@ fun MainTabsScreen(
     onOpenChangeLoginPin: () -> Unit = {},
     onOpenRecoveryCode: () -> Unit = {},
     onOpenForgotLoginPin: () -> Unit = {},
+    officialWarningUnreadCount: Int = 0,
+    officialWarningPreview: String? = null,
+    officialWarningAtMs: Long = 0L,
+    onOpenOfficialWarningsChat: () -> Unit = {},
     onLoggedOutOrDeleted: () -> Unit
 ) {
     // Strictly ONLY 3 options: 1. Chats, 2. Add Chat, 3. Settings
@@ -154,7 +158,11 @@ fun MainTabsScreen(
                         onOpenGtsacmAi = onOpenGtsacmAi,
                         onOpenNotifications = onOpenNotifications,
                         onOpenCallHistory = onOpenCallHistory,
-                        onOpenNotificationSettings = onOpenNotificationSettings
+                        onOpenNotificationSettings = onOpenNotificationSettings,
+                        officialWarningUnreadCount = officialWarningUnreadCount,
+                        officialWarningPreview = officialWarningPreview,
+                        officialWarningAtMs = officialWarningAtMs,
+                        onOpenOfficialWarningsChat = onOpenOfficialWarningsChat
                     )
                     1 -> AddChatScreen(
                         viewModel = chatsViewModel,

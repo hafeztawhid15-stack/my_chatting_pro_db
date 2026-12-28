@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Report
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Home
@@ -89,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.mychattingpro.features.warnings.FullScreenBitmapPreviewDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,6 +113,7 @@ fun OwnerActivityScreen(
     var suspendTarget by remember { mutableStateOf<SuspendTarget?>(null) }
     var unsuspendTarget by remember { mutableStateOf<UnsuspendTarget?>(null) }
     var unbanPhoneTarget by remember { mutableStateOf<UnbanPhoneTarget?>(null) }
+    var previewWarningBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 
     var hasInitialized by rememberSaveable { mutableStateOf(false) }
 
@@ -251,8 +254,11 @@ fun OwnerActivityScreen(
                                 if (uiState.ownerActiveTab == 1 || uiState.ownerReportsSnapshot != null) {
                                     viewModel.refreshOwnerReports()
                                 }
+                                if (uiState.ownerActiveTab == 2 || uiState.ownerWarnings.isNotEmpty()) {
+                                    viewModel.refreshOwnerWarnings()
+                                }
                             },
-                            enabled = !uiState.isLoadingOwnerActivity && !uiState.isLoadingOwnerReports,
+                            enabled = !uiState.isLoadingOwnerActivity && !uiState.isLoadingOwnerReports && !uiState.isLoadingOwnerWarnings,
                             modifier = Modifier.testTag("owner_refresh_button")
                         ) {
                             Icon(
@@ -384,6 +390,7 @@ fun OwnerActivityScreen(
 
                 val isAnyBusy = uiState.isLoadingOwnerActivity ||
                     uiState.isLoadingOwnerReports ||
+                    uiState.isLoadingOwnerWarnings ||
                     uiState.isLoadingBannedPhones ||
                     uiState.isModeratingUserId != null ||
                     uiState.isUnbanningKey != null
@@ -480,7 +487,7 @@ fun OwnerActivityScreen(
                             Tab(
                                 selected = uiState.ownerActiveTab == 1,
                                 onClick = { viewModel.selectOwnerTab(1) },
-                                text = { Text(stringResource(R.string.owner_tab_reports, openReportsCount)) },
+                                text = { Text(stringResource(R.string.owner_tab_reports, openReportsCount), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 icon = {
                                     Icon(
                                         imageVector = Icons.Outlined.Report,
@@ -489,6 +496,19 @@ fun OwnerActivityScreen(
                                     )
                                 },
                                 modifier = Modifier.testTag("owner_tab_reports")
+                            )
+                            Tab(
+                                selected = uiState.ownerActiveTab == 2,
+                                onClick = { viewModel.selectOwnerTab(2) },
+                                text = { Text(stringResource(R.string.owner_tab_warnings), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.WarningAmber,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("owner_tab_warnings")
                             )
                         }
                     }
@@ -747,7 +767,7 @@ fun OwnerActivityScreen(
                                 }
                             }
                         }
-                    } else {
+                    } else if (uiState.ownerActiveTab == 1) {
                         item {
                             Row(
                                 modifier = Modifier
@@ -887,6 +907,37 @@ fun OwnerActivityScreen(
                                 }
                             }
                         }
+                    } else if (uiState.ownerActiveTab == 2) {
+                        if (uiState.isLoadingOwnerWarnings && uiState.ownerWarnings.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 32.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        } else if (uiState.ownerWarnings.isEmpty()) {
+                            item {
+                                OwnerEmptyStateCard(
+                                    icon = Icons.Outlined.WarningAmber,
+                                    message = stringResource(R.string.owner_warnings_empty_body)
+                                )
+                            }
+                        } else {
+                            items(
+                                items = uiState.ownerWarnings,
+                                key = { "warning_${it.id}" }
+                            ) { warningItem ->
+                                OwnerWarningReplyCard(
+                                    item = warningItem,
+                                    language = language,
+                                    onOpenPhoto = { bmp -> previewWarningBitmap = bmp }
+                                )
+                            }
+                        }
                     }
 
                         item {
@@ -951,4 +1002,11 @@ fun OwnerActivityScreen(
             unbanPhoneTarget = null
         }
     )
+
+    previewWarningBitmap?.let { bmp ->
+        FullScreenBitmapPreviewDialog(
+            bitmap = bmp,
+            onDismiss = { previewWarningBitmap = null }
+        )
+    }
 }

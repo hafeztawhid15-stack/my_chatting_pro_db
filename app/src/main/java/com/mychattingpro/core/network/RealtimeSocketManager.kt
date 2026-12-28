@@ -90,6 +90,11 @@ sealed interface RealtimeEvent {
         val isOnline: Boolean,
         val updatedAtMs: Long
     ) : RealtimeEvent
+    data class OfficialWarningReceived(
+        val warningId: String,
+        val message: String,
+        val createdAtMs: Long
+    ) : RealtimeEvent
 }
 
 class RealtimeSocketManager(
@@ -580,6 +585,15 @@ class RealtimeSocketManager(
                         RealtimeEvent.SystemMaintenance(
                             isOnline = payload.optBoolean("isOnline", true),
                             updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis())
+                        )
+                    )
+                }
+                "official.warning" -> {
+                    _events.tryEmit(
+                        RealtimeEvent.OfficialWarningReceived(
+                            warningId = payload.optString("warningId"),
+                            message = payload.optString("message"),
+                            createdAtMs = payload.optLong("createdAtMs", System.currentTimeMillis())
                         )
                     )
                 }

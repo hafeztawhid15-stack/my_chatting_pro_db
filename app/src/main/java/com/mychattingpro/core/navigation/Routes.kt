@@ -96,5 +96,8 @@ sealed interface AppRoute {
 
     @Serializable
     data class GtsacmAiCall(val isVideo: Boolean = false) : AppRoute
+
+    @Serializable
+    data object OfficialWarningsChat : AppRoute
 }
 
