@@ -52,6 +52,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -259,17 +260,14 @@ fun OwnerActivityScreen(
                                 contentDescription = stringResource(R.string.action_retry)
                             )
                         }
-                        TextButton(
+                        IconButton(
                             onClick = { viewModel.lockOwnerMonitor() },
                             modifier = Modifier.testTag("owner_lock_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                contentDescription = stringResource(R.string.owner_lock_btn)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.owner_lock_btn))
                         }
                     }
                 }
@@ -384,61 +382,85 @@ fun OwnerActivityScreen(
                 val reportsSnapshot = uiState.ownerReportsSnapshot
                 val openReportsCount = reportsSnapshot?.openCount ?: snapshot.summary.openReportsCount
 
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    val notice = uiState.ownerNotice
-                    val error = uiState.ownerError
+                val isAnyBusy = uiState.isLoadingOwnerActivity ||
+                    uiState.isLoadingOwnerReports ||
+                    uiState.isLoadingBannedPhones ||
+                    uiState.isModeratingUserId != null ||
+                    uiState.isUnbanningKey != null
+                val notice = uiState.ownerNotice
+                val error = uiState.ownerError
+
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (isAnyBusy) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("owner_progress_indicator")
+                        )
+                    }
                     if (!notice.isNullOrBlank() || error != null) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (error != null) {
-                                    MaterialTheme.colorScheme.errorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                },
-                                modifier = Modifier.fillMaxWidth()
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (error != null) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .testTag("owner_status_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Text(
+                                    text = error?.toLocalizedMessage(context) ?: notice.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (error != null) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { viewModel.clearOwnerNotice() },
+                                    modifier = Modifier.testTag("owner_notice_dismiss_button")
                                 ) {
-                                    Text(
-                                        text = error?.toLocalizedMessage(context) ?: notice.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (error != null) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        },
-                                        modifier = Modifier.weight(1f)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.action_cancel),
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    IconButton(onClick = { viewModel.clearOwnerNotice() }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = stringResource(R.string.action_cancel),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
                                 }
                             }
                         }
                     }
 
-                    item {
-                        OwnerDashboardSummaryGrid(
-                            summary = snapshot.summary,
-                            openReportsCount = openReportsCount,
-                            language = language,
-                            onSuspendedClick = { viewModel.openSuspendedMonitor() },
-                            onOpenReportsClick = { viewModel.selectOwnerTab(1) }
-                        )
-                    }
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        item {
+                            OwnerDashboardSummaryGrid(
+                                summary = snapshot.summary,
+                                openReportsCount = openReportsCount,
+                                language = language,
+                                onTotalUsersClick = { viewModel.openOwnerUsersMonitor("all") },
+                                onOnlineNowClick = { viewModel.openOwnerUsersMonitor("online") },
+                                onActive24hClick = { viewModel.openOwnerUsersMonitor("all") },
+                                onSessionsClick = { viewModel.openOwnerUsersMonitor("online") },
+                                onSuspendedClick = { viewModel.openSuspendedMonitor() },
+                                onOpenReportsClick = { viewModel.selectOwnerTab(1) }
+                            )
+                        }
 
                     item {
                         PrimaryTabRow(selectedTabIndex = uiState.ownerActiveTab) {
@@ -867,8 +889,9 @@ fun OwnerActivityScreen(
                         }
                     }
 
-                    item {
-                        Spacer(modifier = Modifier.height(16.dp))
+                        item {
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
                     }
                 }
             } else {

@@ -656,9 +656,9 @@ aiRoutes.post(
       new Set(
         [
           requestedModel,
+          'gemini-3.5-flash-lite',
           configuredModel,
           'gemini-3.8-flash',
-          'gemini-3.5-flash-lite',
           'gemini-flash-latest',
           'gemini-3.7-flash',
           'gemini-3.6-flash',
@@ -697,9 +697,9 @@ aiRoutes.post(
       contents,
       generationConfig: {
         temperature: mode === 'video_call' ? 0.72 : mode === 'audio_call' ? 0.78 : 0.45,
-        // Gemini 3.x & 4.x count internal thinking tokens toward maxOutputTokens
+        // Keep output budgets snappy while leaving headroom for Gemini 3.x/4.x internal thinking
         maxOutputTokens:
-          mode === 'chat' ? (isComplexReasoning ? 6144 : 4096) : mode === 'video_call' ? 1024 : 900,
+          mode === 'chat' ? (isComplexReasoning ? 4096 : 2048) : mode === 'video_call' ? 640 : 512,
       },
     };
 
@@ -710,7 +710,7 @@ aiRoutes.post(
           generationConfig: {
             ...baseRequestBody.generationConfig,
             thinkingConfig: {
-              thinkingLevel: mode === 'chat' && isComplexReasoning ? 'MEDIUM' : 'MINIMAL',
+              thinkingLevel: mode === 'chat' && isComplexReasoning ? 'LOW' : 'MINIMAL',
             },
           },
         };
@@ -722,13 +722,14 @@ aiRoutes.post(
         model === 'gemini-flash-latest' ||
         model === 'gemini-4-hydrogen'
       ) {
-        // NOTE: gemini-3.8-flash and gemini-4-hydrogen reject MINIMAL and legacy thinkingBudget with HTTP 400
+        // NOTE: gemini-3.8-flash and gemini-4-hydrogen reject MINIMAL and legacy thinkingBudget with HTTP 400.
+        // Always use LOW so every model responds fast without HIGH-thinking stalls.
         return {
           ...baseRequestBody,
           generationConfig: {
             ...baseRequestBody.generationConfig,
             thinkingConfig: {
-              thinkingLevel: mode === 'chat' && isComplexReasoning ? 'HIGH' : 'LOW',
+              thinkingLevel: 'LOW',
             },
           },
         };
@@ -741,12 +742,13 @@ aiRoutes.post(
       (
         /(https?:\/\/|www\.|\.[a-z]{2,6}(\/|$|\s))/.test(msgLower) ||
         [
-          'search', 'google', 'website', 'news', 'latest', 'weather', 'temperature', 'score',
-          'price', 'rate', 'dollar', 'gold', 'result', 'update', 'today', 'who won', 'current',
-          'map', 'maps', 'location', 'direction', 'route', 'distance', 'near', 'where is', 'where am i',
-          'address', 'mosque', 'hospital', 'restaurant', 'hotel', 'pharmacy', 'station', 'airport',
+          'search', 'google', 'website', 'news', 'latest', 'weather', 'temperature', 'forecast',
+          'live score', 'match score', 'dollar rate', 'gold price', 'exchange rate', 'who won',
+          'map', 'maps', 'google map', 'location', 'direction', 'route', 'distance', 'near me',
+          'nearby', 'where is', 'where am i', 'address', 'mosque', 'hospital', 'restaurant',
+          'hotel', 'pharmacy', 'station', 'airport',
           'সার্চ', 'খুঁজ', 'ওয়েবসাইট', 'ওয়েবসাইট', 'গুগল', 'খবর', 'নিউজ', 'আবহাওয়া', 'আবহাওয়া',
-          'তাপমাত্রা', 'বৃষ্টি', 'স্কোর', 'দাম', 'রেট', 'ডলার', 'স্বর্ণ', 'রেজাল্ট', 'সর্বশেষ',
+          'তাপমাত্রা', 'বৃষ্টি', 'স্কোর', 'ডলার', 'স্বর্ণ', 'রেজাল্ট', 'সর্বশেষ',
           'ম্যাপ', 'লোকেশন', 'ঠিকানা', 'কোথায়', 'কোথায়', 'রাস্তা', 'দূরত্ব', 'নিকটস্থ', 'কাছাকাছি',
           'মসজিদ', 'হাসপাতাল', 'রেস্টুরেন্ট', 'হোটেল', 'ফার্মেসি', 'স্টেশন', 'এয়ারপোর্ট', 'এয়ারপোর্ট',
           'খোজ', 'मौसम', 'खबर', 'नक्शा', 'लोकेशन', 'रास्ता', 'कहाँ', 'दूरी', 'सर्च',
@@ -763,8 +765,10 @@ aiRoutes.post(
     let lastStatus = 502;
     let lastErrorMessage = 'AI service is temporarily unavailable.';
     let firstModelError = '';
+    const requestDeadlineMs = Date.now() + 24_000;
 
     for (const model of candidateModels) {
+      if (Date.now() >= requestDeadlineMs - 1_500) break;
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         model
       )}:generateContent`;
@@ -788,9 +792,6 @@ aiRoutes.post(
             ? [
                 { payload: searchBody, isSearch: true, isThinking: hasDistinctFastBody },
                 { payload: fastBaseBody, isSearch: false, isThinking: hasDistinctFastBody },
-                ...(hasDistinctFastBody
-                  ? [{ payload: baseRequestBody, isSearch: false, isThinking: false }]
-                  : []),
               ]
             : hasDistinctFastBody
               ? [
@@ -805,9 +806,18 @@ aiRoutes.post(
       let replyText = '';
 
       for (const attempt of attemptPayloads) {
+        const remainingMs = requestDeadlineMs - Date.now();
+        if (remainingMs < 1_500) break;
         usedSearchAttempt = attempt.isSearch;
         const controller = new AbortController();
-        const timeoutMs = attempt.isSearch ? 12_000 : isComplexReasoning ? 22_000 : 14_000;
+        const targetTimeoutMs = attempt.isSearch
+          ? 7_500
+          : isCallMode
+            ? 6_500
+            : isComplexReasoning
+              ? 14_000
+              : 8_500;
+        const timeoutMs = Math.min(targetTimeoutMs, remainingMs);
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
           res = await fetch(endpoint, {
@@ -823,7 +833,9 @@ aiRoutes.post(
           res = null;
           lastStatus = 502;
           lastErrorMessage = 'AI upstream timed out or could not be reached.';
-          continue;
+          // On a search timeout, try non-search on the same model; otherwise jump straight to the next fast model.
+          if (attempt.isSearch) continue;
+          break;
         } finally {
           clearTimeout(timer);
         }

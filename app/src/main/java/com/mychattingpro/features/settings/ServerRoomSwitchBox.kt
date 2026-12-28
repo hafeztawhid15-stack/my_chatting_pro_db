@@ -99,16 +99,16 @@ internal fun BoxOpenLatchButton(
                 onClick = onClick
             )
             .testTag("server_room_box_open_button"),
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.BottomCenter
     ) {
         Surface(
-            shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
+            shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 2.dp, bottomEnd = 2.dp),
             color = chipBg,
             border = BorderStroke(1.2.dp, borderCol),
             shadowElevation = 6.dp
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
@@ -125,9 +125,296 @@ internal fun BoxOpenLatchButton(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFFF1FDF5),
-                    letterSpacing = 0.6.sp
+                    letterSpacing = 0.6.sp,
+                    maxLines = 1
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun EmergencyBeaconLight(
+    isOnline: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "emergency_beacon")
+    val strobePulse by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "strobe_pulse"
+    )
+    val sweepAngle by infinite.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "strobe_sweep"
+    )
+    val ripplePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "alert_ripple"
+    )
+    val beaconDesc = stringResource(
+        if (isOnline) R.string.server_room_power_on else R.string.server_room_power_off
+    )
+
+    Box(
+        modifier = modifier
+            .size(width = 72.dp, height = 56.dp)
+            .semantics { contentDescription = beaconDesc }
+            .testTag("server_room_emergency_beacon"),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+
+            // Heavy steel pedestal base bolted flush onto the top rim of the green switch box
+            val baseH = 13.dp.toPx()
+            val baseW = 48.dp.toPx()
+            val baseTop = h - baseH
+            val domeW = 36.dp.toPx()
+            val domeH = 34.dp.toPx()
+            val domeCenterY = baseTop - domeH * 0.44f
+            val bulbCenter = Offset(cx, domeCenterY + 2.dp.toPx())
+
+            // Active emergency red strobe beams & room-wide alert halo when server is OFF
+            if (!isOnline) {
+                val intensity = 0.45f + 0.55f * strobePulse
+                val beamLen = 148.dp.toPx()
+                val beamHalfSpread = 22.dp.toPx()
+                val swing = sweepAngle * 18.dp.toPx()
+
+                // Left & right sweeping strobe light cones rising across the dark ceiling
+                val leftBeam = Path().apply {
+                    moveTo(bulbCenter.x, bulbCenter.y)
+                    lineTo(bulbCenter.x - beamLen + swing, bulbCenter.y - beamLen * 0.52f - beamHalfSpread)
+                    lineTo(bulbCenter.x - beamLen + swing, bulbCenter.y - beamLen * 0.14f + beamHalfSpread)
+                    close()
+                }
+                val rightBeam = Path().apply {
+                    moveTo(bulbCenter.x, bulbCenter.y)
+                    lineTo(bulbCenter.x + beamLen + swing, bulbCenter.y - beamLen * 0.52f - beamHalfSpread)
+                    lineTo(bulbCenter.x + beamLen + swing, bulbCenter.y - beamLen * 0.14f + beamHalfSpread)
+                    close()
+                }
+                drawPath(
+                    path = leftBeam,
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFF2D2D).copy(alpha = 0.42f * intensity),
+                            Color(0xFFEF4444).copy(alpha = 0.14f * intensity),
+                            Color.Transparent
+                        ),
+                        center = bulbCenter,
+                        radius = beamLen
+                    )
+                )
+                drawPath(
+                    path = rightBeam,
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFF2D2D).copy(alpha = 0.42f * intensity),
+                            Color(0xFFEF4444).copy(alpha = 0.14f * intensity),
+                            Color.Transparent
+                        ),
+                        center = bulbCenter,
+                        radius = beamLen
+                    )
+                )
+
+                // Large pulsing atmospheric red spill illuminating the top of the box
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFF3B30).copy(alpha = 0.68f * intensity),
+                            Color(0xFFEF4444).copy(alpha = 0.28f * intensity),
+                            Color(0xFF991B1B).copy(alpha = 0.08f * intensity),
+                            Color.Transparent
+                        ),
+                        center = bulbCenter,
+                        radius = 78.dp.toPx()
+                    ),
+                    radius = 78.dp.toPx(),
+                    center = bulbCenter
+                )
+
+                // Expanding concentric warning ripple ring
+                val ringRadius = 18.dp.toPx() + 42.dp.toPx() * ripplePhase
+                drawCircle(
+                    color = Color(0xFFFF453A).copy(alpha = (1f - ripplePhase) * 0.65f),
+                    radius = ringRadius,
+                    center = bulbCenter,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            }
+
+            // Glass warning dome path (rounded industrial strobe cap)
+            val domeLeft = cx - domeW / 2f
+            val domeTop = baseTop - domeH + 2.dp.toPx()
+            val domePath = Path().apply {
+                moveTo(domeLeft, baseTop + 1.dp.toPx())
+                lineTo(domeLeft, domeTop + domeW * 0.50f)
+                cubicTo(
+                    domeLeft, domeTop - 2.dp.toPx(),
+                    domeLeft + domeW, domeTop - 2.dp.toPx(),
+                    domeLeft + domeW, domeTop + domeW * 0.50f
+                )
+                lineTo(domeLeft + domeW, baseTop + 1.dp.toPx())
+                close()
+            }
+
+            // Dome tinted glass fill
+            drawPath(
+                path = domePath,
+                brush = if (!isOnline) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFF8A80).copy(alpha = 0.78f + 0.20f * strobePulse),
+                            Color(0xFFEF4444).copy(alpha = 0.85f + 0.15f * strobePulse),
+                            Color(0xFF991B1B)
+                        ),
+                        startY = domeTop,
+                        endY = baseTop
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF7F1D1D).copy(alpha = 0.52f),
+                            Color(0xFF450A0A).copy(alpha = 0.68f),
+                            Color(0xFF270707).copy(alpha = 0.84f)
+                        ),
+                        startY = domeTop,
+                        endY = baseTop
+                    )
+                }
+            )
+
+            // Fresnel horizontal glass lens ridges inside dome
+            for (r in 1..3) {
+                val ry = domeTop + domeH * (0.28f + r * 0.19f)
+                drawLine(
+                    color = if (!isOnline) {
+                        Color.White.copy(alpha = 0.28f + 0.22f * strobePulse)
+                    } else {
+                        Color(0xFFFCA5A5).copy(alpha = 0.14f)
+                    },
+                    start = Offset(domeLeft + 3.dp.toPx(), ry),
+                    end = Offset(domeLeft + domeW - 3.dp.toPx(), ry),
+                    strokeWidth = 1.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Inner bulb / reflector core
+            if (!isOnline) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.95f * (0.5f + 0.5f * strobePulse)),
+                            Color(0xFFFFD166).copy(alpha = 0.78f * (0.4f + 0.6f * strobePulse)),
+                            Color(0xFFFF2D2D).copy(alpha = 0.45f),
+                            Color.Transparent
+                        ),
+                        center = bulbCenter,
+                        radius = 16.dp.toPx()
+                    ),
+                    radius = 16.dp.toPx(),
+                    center = bulbCenter
+                )
+            } else {
+                drawCircle(
+                    color = Color(0xFF991B1B).copy(alpha = 0.55f),
+                    radius = 6.dp.toPx(),
+                    center = bulbCenter
+                )
+                drawCircle(
+                    color = Color(0xFFFCA5A5).copy(alpha = 0.22f),
+                    radius = 2.5.dp.toPx(),
+                    center = bulbCenter
+                )
+            }
+
+            // Curved specular glass reflection along left edge of dome
+            val shinePath = Path().apply {
+                moveTo(domeLeft + 5.5.dp.toPx(), baseTop - 5.dp.toPx())
+                quadraticTo(
+                    domeLeft + 4.dp.toPx(), domeTop + 10.dp.toPx(),
+                    cx - 4.dp.toPx(), domeTop + 4.dp.toPx()
+                )
+            }
+            drawPath(
+                path = shinePath,
+                color = Color.White.copy(alpha = if (!isOnline) 0.75f else 0.34f),
+                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // Crisp dome outline
+            drawPath(
+                path = domePath,
+                color = if (!isOnline) Color(0xFFFFB4AB).copy(alpha = 0.85f) else Color(0xFF64748B).copy(alpha = 0.55f),
+                style = Stroke(width = 1.3.dp.toPx(), join = StrokeJoin.Round)
+            )
+
+            // Heavy metallic mounting flange collar bolted flush onto the box top rim
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF0F172A), Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A)),
+                    startX = cx - baseW / 2f,
+                    endX = cx + baseW / 2f
+                ),
+                topLeft = Offset(cx - baseW / 2f, baseTop),
+                size = Size(baseW, baseH),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            )
+            // Chrome top bezel ring where glass dome seats
+            drawRoundRect(
+                color = Color(0xFF94A3B8).copy(alpha = 0.65f),
+                topLeft = Offset(cx - baseW / 2f + 3.dp.toPx(), baseTop),
+                size = Size(baseW - 6.dp.toPx(), 2.8.dp.toPx()),
+                cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+            )
+            // Status micro-LED + mounting bolts on pedestal base
+            drawCircle(
+                color = Color(0xFF94A3B8),
+                radius = 1.8.dp.toPx(),
+                center = Offset(cx - baseW / 2f + 7.dp.toPx(), baseTop + baseH * 0.62f)
+            )
+            drawCircle(
+                color = Color(0xFF94A3B8),
+                radius = 1.8.dp.toPx(),
+                center = Offset(cx + baseW / 2f - 7.dp.toPx(), baseTop + baseH * 0.62f)
+            )
+            drawCircle(
+                color = if (!isOnline) {
+                    Color(0xFFFF453A).copy(alpha = 0.65f + 0.35f * strobePulse)
+                } else {
+                    Color(0xFF4ADE80).copy(alpha = 0.85f)
+                },
+                radius = 2.6.dp.toPx(),
+                center = Offset(cx, baseTop + baseH * 0.62f)
+            )
+            // Base rim highlight
+            drawRoundRect(
+                color = if (!isOnline) Color(0xFFEF4444).copy(alpha = 0.55f) else Color(0xFF475569).copy(alpha = 0.65f),
+                topLeft = Offset(cx - baseW / 2f, baseTop),
+                size = Size(baseW, baseH),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                style = Stroke(width = 1.dp.toPx())
+            )
         }
     }
 }
@@ -156,15 +443,17 @@ internal fun IndustrialConduitWires(
         val h = size.height
         val cx = w / 2f
 
-        val cableXs = listOf(cx - 28.dp.toPx(), cx - 6.dp.toPx(), cx + 22.dp.toPx())
+        val spacing = (w * 0.22f).coerceIn(16.dp.toPx(), 26.dp.toPx())
+        val cableXs = listOf(cx - spacing, cx, cx + spacing)
         val baseColors = listOf(Color(0xFF1F2937), Color(0xFF991B1B), Color(0xFF1E293B))
         val rimColors = listOf(Color(0xFF475569), Color(0xFFDC2626), Color(0xFF334155))
 
         cableXs.forEachIndexed { idx, x ->
+            val maxDrift = if (w < 120.dp.toPx()) 9.dp.toPx() else 18.dp.toPx()
             val drift = when (idx) {
-                0 -> if (isTop) -14.dp.toPx() else -18.dp.toPx()
-                1 -> if (isTop) 6.dp.toPx() else -4.dp.toPx()
-                else -> if (isTop) 20.dp.toPx() else 24.dp.toPx()
+                0 -> if (isTop) -maxDrift * 0.72f else -maxDrift
+                1 -> if (isTop) maxDrift * 0.25f else -maxDrift * 0.20f
+                else -> if (isTop) maxDrift * 0.88f else maxDrift
             }
             val startX = if (isTop) x + drift else x
             val startY = 0f
@@ -198,8 +487,8 @@ internal fun IndustrialConduitWires(
                 style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // Rubber grommet bushing at box entry edge
-            val grommetX = if (isTop) x else x
+            // Rubber grommet bushing bolted flush at box entry edge (zero gap!)
+            val grommetX = x
             val grommetY = if (isTop) h - 2.dp.toPx() else 2.dp.toPx()
             drawRoundRect(
                 color = Color(0xFF0F172A),
@@ -718,16 +1007,31 @@ internal fun SideRedLeverSwitch(
             )
             .pointerInput(isOnline, isBusy) {
                 if (isBusy) return@pointerInput
+                var dragTriggered = false
                 detectVerticalDragGestures(
-                    onDragStart = { dragAccum = 0f },
+                    onDragStart = {
+                        dragAccum = 0f
+                        dragTriggered = false
+                    },
+                    onDragEnd = {
+                        dragAccum = 0f
+                        dragTriggered = false
+                    },
+                    onDragCancel = {
+                        dragAccum = 0f
+                        dragTriggered = false
+                    },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
+                        if (dragTriggered) return@detectVerticalDragGestures
                         dragAccum += dragAmount
                         if (isOnline && dragAccum > 58f) {
                             dragAccum = 0f
+                            dragTriggered = true
                             onTogglePower()
                         } else if (!isOnline && dragAccum < -58f) {
                             dragAccum = 0f
+                            dragTriggered = true
                             onTogglePower()
                         }
                     }

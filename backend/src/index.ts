@@ -22,6 +22,7 @@ import { verifyJwt } from './security/jwt';
 import { isBackblazeConfigured } from './storage/backblazeStorage';
 import { extractCloudflareApproxGeo } from './utils/geo';
 import { getSystemServerStatus } from './modules/system/systemStatus';
+import { getEmailConfigStatus } from './modules/auth/email.service';
 
 export { UserRealtimeCoordinator } from './durable-objects/UserRealtimeCoordinator';
 export { ConversationCoordinator } from './durable-objects/ConversationCoordinator';
@@ -53,6 +54,7 @@ app.get('/health', (c) => {
       ? 'backblaze-b2-with-supabase-fallback'
       : 'supabase-private-storage',
     ai: c.env.GEMINI_API_KEY?.trim() ? 'gtsacm-ai-ready' : 'missing-gemini-key',
+    emailOtp: getEmailConfigStatus(c.env),
     environment: c.env.ENVIRONMENT,
     timestampMs: Date.now(),
   });

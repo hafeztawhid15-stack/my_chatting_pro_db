@@ -9,6 +9,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,10 +27,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -37,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,14 +63,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.mychattingpro.core.localization.AppLanguage
+import com.mychattingpro.core.localization.LanguagePickerDialog
 import kotlinx.coroutines.delay
 
 @Composable
 fun MaintenanceScreen(
     isOwner: Boolean,
+    isLoggedIn: Boolean,
+    selectedLanguage: AppLanguage,
+    onLanguageSelected: (AppLanguage) -> Unit,
     onCheckStatus: suspend () -> Boolean,
-    onOpenOwnerMonitor: () -> Unit,
     onOpenServerRoom: () -> Unit,
+    onLogout: () -> Unit,
     onExitApp: () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -75,7 +85,9 @@ fun MaintenanceScreen(
     val safetyRed = if (isDark) Color(0xFFEF4444) else Color(0xFFDC2626)
     val safetyText = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
 
-    var ownerMenuExpanded by remember { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onExitApp)
 
@@ -108,6 +120,44 @@ fun MaintenanceScreen(
         label = "glow_alpha"
     )
 
+    if (showLanguageDialog) {
+        LanguagePickerDialog(
+            selectedLanguage = selectedLanguage,
+            onLanguageSelected = onLanguageSelected,
+            onDismiss = { showLanguageDialog = false }
+        )
+    }
+
+    if (showLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutDialog = false },
+            title = { Text(stringResource(R.string.action_logout)) },
+            text = { Text(stringResource(R.string.app_tagline)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutDialog = false
+                        onLogout()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("maintenance_logout_confirm_button")
+                ) {
+                    Text(stringResource(R.string.action_logout))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLogoutDialog = false },
+                    modifier = Modifier.testTag("maintenance_logout_cancel_button")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -116,45 +166,37 @@ fun MaintenanceScreen(
                     colors = listOf(bgTop, bgBottom, bgTop)
                 )
             )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("maintenance_screen")
     ) {
-        // Show ONLY the 3-dot menu for the verified Owner account; regular users see zero menus or controls
-        if (isOwner) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
+        // 3-dot menu:
+        // - Owner: Server Room, Change Language, Logout
+        // - Regular users: Change Language, Logout ONLY
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+        ) {
+            IconButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.testTag("maintenance_owner_menu_button")
             ) {
-                IconButton(
-                    onClick = { ownerMenuExpanded = true },
-                    modifier = Modifier.testTag("maintenance_owner_menu_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = stringResource(R.string.menu_label),
-                        tint = safetyText
-                    )
-                }
-                DropdownMenu(
-                    expanded = ownerMenuExpanded,
-                    onDismissRequest = { ownerMenuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        text = { Text(stringResource(R.string.settings_owner_monitor)) },
-                        onClick = {
-                            ownerMenuExpanded = false
-                            onOpenOwnerMonitor()
-                        },
-                        modifier = Modifier.testTag("maintenance_menu_owner_monitor")
-                    )
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = stringResource(R.string.menu_label),
+                    tint = safetyText
+                )
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false }
+            ) {
+                if (isOwner) {
                     DropdownMenuItem(
                         leadingIcon = {
                             Icon(
@@ -165,10 +207,47 @@ fun MaintenanceScreen(
                         },
                         text = { Text(stringResource(R.string.server_room_title)) },
                         onClick = {
-                            ownerMenuExpanded = false
+                            menuExpanded = false
                             onOpenServerRoom()
                         },
                         modifier = Modifier.testTag("maintenance_menu_server_room")
+                    )
+                }
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    text = { Text(stringResource(R.string.settings_language)) },
+                    onClick = {
+                        menuExpanded = false
+                        showLanguageDialog = true
+                    },
+                    modifier = Modifier.testTag("maintenance_menu_language")
+                )
+                if (isLoggedIn) {
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = stringResource(R.string.action_logout),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            showLogoutDialog = true
+                        },
+                        modifier = Modifier.testTag("maintenance_menu_logout")
                     )
                 }
             }

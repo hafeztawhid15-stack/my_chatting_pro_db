@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -108,7 +109,15 @@ fun UserAvatar(
     }
 
     Box(
-        modifier = modifier.size(size),
+        modifier = modifier
+            .then(
+                if (effectiveOnClick != null) {
+                    Modifier.minimumInteractiveComponentSize()
+                } else {
+                    Modifier
+                }
+            )
+            .size(size),
         contentAlignment = Alignment.Center
     ) {
         Box(

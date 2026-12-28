@@ -601,13 +601,6 @@ class GtsacmAiViewModel(
                 )
             )
 
-            // Fast natural pacing without unnecessary sluggish delay.
-            val elapsedMs = System.currentTimeMillis() - startedAtMs
-            val minThoughtfulPauseMs = if (isVideo) 350L else 450L
-            if (elapsedMs < minThoughtfulPauseMs) {
-                delay(minThoughtfulPauseMs - elapsedMs)
-            }
-
             val reply = response.reply.trim()
             val historyUserText = when {
                 cleanedSpeech.isNotBlank() -> cleanedSpeech

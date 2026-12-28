@@ -742,21 +742,23 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { if (!uiState.isLoggingOutAllDevices) showLogoutAllDialog = false },
             title = { Text(stringResource(R.string.logout_all_devices_title)) },
-            text = { Text(stringResource(R.string.logout_all_devices_desc)) },
-            confirmButton = {
-                TextButton(
-                    enabled = !uiState.isLoggingOutAllDevices,
-                    onClick = {
-                        showLogoutAllDialog = false
-                        viewModel.logoutAllDevices(keepCurrent = true)
-                    },
-                    modifier = Modifier.testTag("settings_confirm_logout_other_devices")
-                ) {
-                    Text(stringResource(R.string.logout_other_devices_btn))
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.logout_all_devices_desc))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    TextButton(
+                        enabled = !uiState.isLoggingOutAllDevices,
+                        onClick = {
+                            showLogoutAllDialog = false
+                            viewModel.logoutAllDevices(keepCurrent = true)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_confirm_logout_other_devices")
+                    ) {
+                        Text(stringResource(R.string.logout_other_devices_btn))
+                    }
                     TextButton(
                         enabled = !uiState.isLoggingOutAllDevices,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -764,13 +766,22 @@ fun SettingsScreen(
                             showLogoutAllDialog = false
                             viewModel.logoutAllDevices(keepCurrent = false, onAllLoggedOut = onLoggedOutOrDeleted)
                         },
-                        modifier = Modifier.testTag("settings_confirm_logout_all_devices")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_confirm_logout_all_devices")
                     ) {
                         Text(stringResource(R.string.logout_all_devices_including_this))
                     }
-                    TextButton(onClick = { showLogoutAllDialog = false }) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { showLogoutAllDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )

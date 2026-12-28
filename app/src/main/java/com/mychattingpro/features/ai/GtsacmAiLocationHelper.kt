@@ -66,8 +66,10 @@ object GtsacmAiLocationHelper {
             fresh ?: cached
         } ?: return null
 
-        val addressLabel = withContext(Dispatchers.IO) {
-            resolveAddressLabel(appContext, chosenLocation.latitude, chosenLocation.longitude)
+        val addressLabel = withTimeoutOrNull(900L) {
+            withContext(Dispatchers.IO) {
+                resolveAddressLabel(appContext, chosenLocation.latitude, chosenLocation.longitude)
+            }
         }
 
         return AiDeviceLocation(

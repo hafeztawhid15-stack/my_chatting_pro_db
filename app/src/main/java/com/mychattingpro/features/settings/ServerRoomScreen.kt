@@ -78,11 +78,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.mychattingpro.core.common.AppError
 
 @Composable
 fun ServerRoomScreen(
     viewModel: SettingsViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenOwnerMonitor: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -171,7 +173,7 @@ fun ServerRoomScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Minimal icon-only top bar (no extra header text)
@@ -236,32 +238,59 @@ fun ServerRoomScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 420.dp),
+                        .widthIn(max = 430.dp)
+                        .padding(start = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Top industrial power cables leading into box
-                    IndustrialConduitWires(
-                        isOnline = isOnline,
-                        powerFraction = powerFraction,
-                        accentGlow = accentGlow,
-                        isTop = true,
+                    // Flush top-rim deck: Power conduits (left) + Emergency Beacon Light (center) + Latch (right)
+                    // Non-overlapping Row keeps every touch target clear on narrow screens and large font scales
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(end = 54.dp)
-                            .height(42.dp)
-                    )
+                            .height(56.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(56.dp),
+                            contentAlignment = Alignment.BottomStart
+                        ) {
+                            IndustrialConduitWires(
+                                isOnline = isOnline,
+                                powerFraction = powerFraction,
+                                accentGlow = accentGlow,
+                                isTop = true,
+                                modifier = Modifier
+                                    .padding(start = 10.dp)
+                                    .width(68.dp)
+                                    .height(54.dp)
+                            )
+                        }
 
-                    // Small "Open" / "Close" latch button directly on top of the box
-                    BoxOpenLatchButton(
-                        isOpen = isBoxOpen,
-                        accentGlow = accentGlow,
-                        isOnline = isOnline,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            isBoxOpen = !isBoxOpen
-                        },
-                        modifier = Modifier.padding(end = 54.dp)
-                    )
+                        EmergencyBeaconLight(
+                            isOnline = isOnline
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(56.dp),
+                            contentAlignment = Alignment.BottomEnd
+                        ) {
+                            BoxOpenLatchButton(
+                                isOpen = isBoxOpen,
+                                accentGlow = accentGlow,
+                                isOnline = isOnline,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    isBoxOpen = !isBoxOpen
+                                },
+                                modifier = Modifier.padding(end = 6.dp)
+                            )
+                        }
+                    }
 
                     // Switch Box Body + Right Side Red Lever Switch
                     val boxHeight = 420.dp
@@ -480,6 +509,9 @@ fun ServerRoomScreen(
             }
 
             uiState.ownerError?.let { err ->
+                val needsUnlock = err is AppError.InvalidOwnerKey ||
+                    err is AppError.OwnerAccessDenied ||
+                    !uiState.hasSavedOwnerKey
                 Spacer(modifier = Modifier.height(6.dp))
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -489,13 +521,32 @@ fun ServerRoomScreen(
                         .fillMaxWidth()
                         .widthIn(max = 460.dp)
                 ) {
-                    Text(
-                        text = err.toLocalizedMessage(context),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.offlineText,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = err.toLocalizedMessage(context),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.offlineText,
+                            textAlign = TextAlign.Center
+                        )
+                        if (needsUnlock) {
+                            TextButton(
+                                onClick = onOpenOwnerMonitor,
+                                modifier = Modifier.testTag("server_room_unlock_key_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.owner_unlock_btn),
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

@@ -756,7 +756,6 @@ fun ForgotLoginPinScreen(
                                         },
                                         enabled = !isExpired && !uiState.isPinSecurityBusy,
                                         label = { Text(stringResource(R.string.pin_reset_otp_input_label)) },
-                                        placeholder = { Text("123456") },
                                         textStyle = MaterialTheme.typography.headlineSmall.copy(
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Bold,

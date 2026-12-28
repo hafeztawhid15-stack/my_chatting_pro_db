@@ -108,6 +108,10 @@ internal fun OwnerDashboardSummaryGrid(
     summary: OwnerActivitySummary,
     openReportsCount: Int,
     language: AppLanguage,
+    onTotalUsersClick: () -> Unit = {},
+    onOnlineNowClick: () -> Unit = {},
+    onActive24hClick: () -> Unit = {},
+    onSessionsClick: () -> Unit = {},
     onSuspendedClick: () -> Unit,
     onOpenReportsClick: () -> Unit
 ) {
@@ -131,7 +135,8 @@ internal fun OwnerDashboardSummaryGrid(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.VerifiedUser,
@@ -143,16 +148,21 @@ internal fun OwnerDashboardSummaryGrid(
                         text = stringResource(R.string.owner_dashboard_subtitle),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = stringResource(
                         R.string.owner_last_updated,
                         DateTimeFormatters.formatChatListTime(context, summary.generatedAtMs, language)
                     ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -166,7 +176,10 @@ internal fun OwnerDashboardSummaryGrid(
                     value = summary.totalRegisteredUsers.toString(),
                     accent = MaterialTheme.colorScheme.primary,
                     containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    modifier = Modifier.weight(1f)
+                    onClick = onTotalUsersClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("owner_stat_total_users")
                 )
                 OwnerCompactStatTile(
                     icon = Icons.Rounded.Circle,
@@ -175,7 +188,10 @@ internal fun OwnerDashboardSummaryGrid(
                     accent = OnlineGreen,
                     containerColor = OnlineGreen.copy(alpha = 0.12f),
                     iconSize = 10.dp,
-                    modifier = Modifier.weight(1f)
+                    onClick = onOnlineNowClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("owner_stat_online_now")
                 )
                 OwnerCompactStatTile(
                     icon = Icons.Outlined.Schedule,
@@ -183,7 +199,10 @@ internal fun OwnerDashboardSummaryGrid(
                     value = summary.activeLast24hUsers.toString(),
                     accent = MaterialTheme.colorScheme.secondary,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                    modifier = Modifier.weight(1f)
+                    onClick = onActive24hClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("owner_stat_active_24h")
                 )
             }
 
@@ -197,7 +216,10 @@ internal fun OwnerDashboardSummaryGrid(
                     value = summary.activeSessionsCount.toString(),
                     accent = MaterialTheme.colorScheme.tertiary,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
-                    modifier = Modifier.weight(1f)
+                    onClick = onSessionsClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("owner_stat_sessions")
                 )
                 OwnerCompactStatTile(
                     icon = Icons.Outlined.Block,

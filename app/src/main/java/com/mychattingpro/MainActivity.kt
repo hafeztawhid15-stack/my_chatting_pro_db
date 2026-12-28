@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.mychattingpro.core.network.RealtimeEvent
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -340,15 +342,31 @@ private fun MyChattingProNavRoot(
     val hasSavedOwnerKey by container.tokenStore.hasOwnerKeyFlow.collectAsStateWithLifecycle(initialValue = false)
     val isOwnerSession by container.isOwnerSession.collectAsStateWithLifecycle()
     val isMaintenanceMode by container.isMaintenanceMode.collectAsStateWithLifecycle()
+    val appPrefs by container.prefsStore.preferencesFlow.collectAsStateWithLifecycle(
+        initialValue = AppPreferences(
+            language = container.prefsStore.latestLanguage,
+            themePreference = container.prefsStore.latestThemePreference
+        )
+    )
+    val coroutineScope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route.orEmpty()
+    val currentDestination = backStackEntry?.destination
+    val currentRoute = currentDestination?.route.orEmpty()
     var activeCallScreenId by remember { mutableStateOf<String?>(null) }
     var activeWarningAlert by remember { mutableStateOf<RealtimeEvent.SecurityAlert?>(null) }
     var ownerRecoveryBypass by remember { mutableStateOf(false) }
+    var allowAuthAfterLogout by remember { mutableStateOf(false) }
 
     LaunchedEffect(isMaintenanceMode) {
         if (!isMaintenanceMode) {
             ownerRecoveryBypass = false
+            allowAuthAfterLogout = false
+        }
+    }
+
+    LaunchedEffect(session?.userId) {
+        if (session != null) {
+            allowAuthAfterLogout = false
         }
     }
 
@@ -980,6 +998,12 @@ private fun MyChattingProNavRoot(
                             }
                         }
                     }
+                },
+                onOpenOwnerMonitor = {
+                    ownerRecoveryBypass = true
+                    navController.navigate(AppRoute.OwnerActivity(initialTab = 0)) {
+                        launchSingleTop = true
+                    }
                 }
             )
         }
@@ -1186,26 +1210,44 @@ private fun MyChattingProNavRoot(
         }
 
         val isCurrentUserOwner = session != null && (isOwnerSession || hasSavedOwnerKey)
-        val onOwnerAllowedRoute = isCurrentUserOwner && (
-            currentRoute.contains("OwnerActivity") ||
-                currentRoute.contains("OwnerServerRoom") ||
-                currentRoute.contains("OwnerWorldMap") ||
-                (ownerRecoveryBypass && currentRoute.contains("Login"))
+        val onAuthAfterLogout = session == null && allowAuthAfterLogout && (
+            currentDestination?.hasRoute<AppRoute.Welcome>() == true ||
+                currentDestination?.hasRoute<AppRoute.Login>() == true
             )
-        if (isMaintenanceMode && !onOwnerAllowedRoute) {
+        val onOwnerAllowedRoute = isCurrentUserOwner && (
+            currentDestination?.hasRoute<AppRoute.OwnerActivity>() == true ||
+                currentDestination?.hasRoute<AppRoute.OwnerServerRoom>() == true ||
+                currentDestination?.hasRoute<AppRoute.OwnerWorldMap>() == true ||
+                (ownerRecoveryBypass && currentDestination?.hasRoute<AppRoute.Login>() == true)
+            )
+        if (isMaintenanceMode && !onOwnerAllowedRoute && !onAuthAfterLogout) {
             MaintenanceScreen(
                 isOwner = isCurrentUserOwner,
+                isLoggedIn = session != null,
+                selectedLanguage = appPrefs.language,
+                onLanguageSelected = { lang ->
+                    coroutineScope.launch { container.prefsStore.setLanguage(lang) }
+                },
                 onCheckStatus = { container.checkSystemStatus() },
-                onOpenOwnerMonitor = {
+                onOpenServerRoom = {
                     ownerRecoveryBypass = true
-                    navController.navigate(AppRoute.OwnerActivity(initialTab = 0)) {
+                    val target = if (hasSavedOwnerKey) {
+                        AppRoute.OwnerServerRoom
+                    } else {
+                        AppRoute.OwnerActivity(initialTab = 0)
+                    }
+                    navController.navigate(target) {
                         launchSingleTop = true
                     }
                 },
-                onOpenServerRoom = {
-                    ownerRecoveryBypass = true
-                    navController.navigate(AppRoute.OwnerServerRoom) {
-                        launchSingleTop = true
+                onLogout = {
+                    coroutineScope.launch {
+                        ownerRecoveryBypass = false
+                        allowAuthAfterLogout = true
+                        container.authRepository.logout()
+                        navController.navigate(AppRoute.Welcome) {
+                            popUpTo(0) { inclusive = true }
+                        }
                     }
                 },
                 onExitApp = {

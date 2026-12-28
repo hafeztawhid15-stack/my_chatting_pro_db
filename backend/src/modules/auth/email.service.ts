@@ -8,11 +8,34 @@ export interface EmailDeliveryConfig {
   fromName: string;
 }
 
+function cleanEnvVal(raw: string | undefined): string {
+  return (raw ?? '').trim().replace(/^["']|["']$/g, '').trim();
+}
+
+export type EmailConfigStatus =
+  | 'brevo-ready'
+  | 'resend-ready'
+  | 'missing-email-from'
+  | 'missing-email-api-key'
+  | 'missing-both';
+
+export function getEmailConfigStatus(env: Env): EmailConfigStatus {
+  const brevoKey = cleanEnvVal(env.BREVO_API_KEY);
+  const resendKey = cleanEnvVal(env.RESEND_API_KEY);
+  const explicitFrom = cleanEnvVal(env.EMAIL_FROM);
+
+  if (brevoKey && explicitFrom) return 'brevo-ready';
+  if (brevoKey && !explicitFrom) return 'missing-email-from';
+  if (resendKey) return 'resend-ready';
+  if (explicitFrom) return 'missing-email-api-key';
+  return 'missing-both';
+}
+
 export function resolveEmailDeliveryConfig(env: Env): EmailDeliveryConfig | null {
-  const fromName = (env.EMAIL_FROM_NAME ?? 'MY CHATTING PRO').trim() || 'MY CHATTING PRO';
-  const brevoKey = env.BREVO_API_KEY?.trim();
-  const resendKey = env.RESEND_API_KEY?.trim();
-  const explicitFrom = env.EMAIL_FROM?.trim();
+  const fromName = cleanEnvVal(env.EMAIL_FROM_NAME) || 'MY CHATTING PRO';
+  const brevoKey = cleanEnvVal(env.BREVO_API_KEY);
+  const resendKey = cleanEnvVal(env.RESEND_API_KEY);
+  const explicitFrom = cleanEnvVal(env.EMAIL_FROM);
 
   if (brevoKey) {
     if (!explicitFrom) {

@@ -782,38 +782,57 @@ class SettingsViewModel(
             "suspended" -> "suspended"
             else -> "all"
         }
-        if (_uiState.value.ownerUsersFilter == clean && _uiState.value.ownerActivity != null) {
-            if (clean == "suspended" && _uiState.value.ownerBannedPhonesSnapshot == null) {
-                refreshBannedPhones()
-            }
-            return
-        }
-        _uiState.value = _uiState.value.copy(ownerUsersFilter = clean)
+        _uiState.value = _uiState.value.copy(
+            ownerActiveTab = 0,
+            ownerUsersFilter = clean,
+            ownerError = null
+        )
         viewModelScope.launch {
             val key = resolveOwnerKey() ?: run {
                 _uiState.value = _uiState.value.copy(
                     hasSavedOwnerKey = false,
+                    isLoadingOwnerActivity = false,
                     ownerError = AppError.InvalidOwnerKey
                 )
                 return@launch
             }
-            fetchOwnerActivity(key, page = 1, append = false)
+            launch { fetchOwnerActivity(key, page = 1, append = false) }
             if (clean == "suspended") {
-                fetchBannedPhonesInternal(key, page = 1, append = false)
+                launch { fetchBannedPhonesInternal(key, page = 1, append = false) }
+            }
+        }
+    }
+
+    fun openOwnerUsersMonitor(filter: String = "all") {
+        val clean = when (filter) {
+            "online" -> "online"
+            "suspended" -> "suspended"
+            else -> "all"
+        }
+        _uiState.value = _uiState.value.copy(
+            ownerActiveTab = 0,
+            ownerUsersFilter = clean,
+            ownerError = null,
+            ownerNotice = null
+        )
+        viewModelScope.launch {
+            val key = resolveOwnerKey() ?: run {
+                _uiState.value = _uiState.value.copy(
+                    hasSavedOwnerKey = false,
+                    isLoadingOwnerActivity = false,
+                    ownerError = AppError.InvalidOwnerKey
+                )
+                return@launch
+            }
+            launch { fetchOwnerActivity(key, page = 1, append = false) }
+            if (clean == "suspended") {
+                launch { fetchBannedPhonesInternal(key, page = 1, append = false) }
             }
         }
     }
 
     fun openSuspendedMonitor() {
-        _uiState.value = _uiState.value.copy(
-            ownerActiveTab = 0,
-            ownerUsersFilter = "suspended"
-        )
-        viewModelScope.launch {
-            val key = resolveOwnerKey() ?: return@launch
-            fetchOwnerActivity(key, page = 1, append = false)
-            fetchBannedPhonesInternal(key, page = 1, append = false)
-        }
+        openOwnerUsersMonitor("suspended")
     }
 
     fun searchOwnerUsers() {
@@ -826,9 +845,9 @@ class SettingsViewModel(
                 )
                 return@launch
             }
-            fetchOwnerActivity(key, page = 1, append = false)
+            launch { fetchOwnerActivity(key, page = 1, append = false) }
             if (_uiState.value.ownerUsersFilter == "suspended" || _uiState.value.ownerBannedPhonesSnapshot != null) {
-                fetchBannedPhonesInternal(key, page = 1, append = false)
+                launch { fetchBannedPhonesInternal(key, page = 1, append = false) }
             }
         }
     }
@@ -843,9 +862,18 @@ class SettingsViewModel(
                 )
                 return@launch
             }
-            fetchOwnerActivity(key, page = 1, append = false)
+            launch { fetchOwnerActivity(key, page = 1, append = false) }
+            launch {
+                ownerRepository.fetchServerStatus(key).onSuccess { status ->
+                    _uiState.value = _uiState.value.copy(
+                        serverIsOnline = status.isOnline,
+                        serverStatusUpdatedAtMs = status.updatedAtMs
+                    )
+                    onServerStatusChanged?.invoke(status.isOnline, status.updatedAtMs)
+                }
+            }
             if (_uiState.value.ownerUsersFilter == "suspended" || _uiState.value.ownerBannedPhonesSnapshot != null) {
-                fetchBannedPhonesInternal(key, page = 1, append = false)
+                launch { fetchBannedPhonesInternal(key, page = 1, append = false) }
             }
         }
     }
@@ -925,7 +953,13 @@ class SettingsViewModel(
             }
             .onFailure { throwable ->
                 val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                val shouldClearSavedKey = appErr is AppError.InvalidOwnerKey || appErr is AppError.OwnerAccessDenied
+                if (shouldClearSavedKey) {
+                    activeOwnerKey = null
+                    tokenStore.saveOwnerKey(null)
+                }
                 _uiState.value = _uiState.value.copy(
+                    hasSavedOwnerKey = !shouldClearSavedKey && _uiState.value.hasSavedOwnerKey,
                     isLoadingBannedPhones = false,
                     isLoadingMoreBannedPhones = false,
                     ownerError = appErr
@@ -960,7 +994,9 @@ class SettingsViewModel(
                 }
                 .onFailure { throwable ->
                     val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                    val cleared = handleOwnerKeyFailure(appErr)
                     _uiState.value = _uiState.value.copy(
+                        hasSavedOwnerKey = !cleared && _uiState.value.hasSavedOwnerKey,
                         isUnbanningKey = null,
                         ownerError = appErr
                     )
@@ -1102,7 +1138,13 @@ class SettingsViewModel(
             }
             .onFailure { throwable ->
                 val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                val shouldClearSavedKey = appErr is AppError.InvalidOwnerKey || appErr is AppError.OwnerAccessDenied
+                if (shouldClearSavedKey) {
+                    activeOwnerKey = null
+                    tokenStore.saveOwnerKey(null)
+                }
                 _uiState.value = _uiState.value.copy(
+                    hasSavedOwnerKey = !shouldClearSavedKey && _uiState.value.hasSavedOwnerKey,
                     isLoadingOwnerReports = false,
                     isLoadingMoreOwnerReports = false,
                     ownerError = appErr
@@ -1143,7 +1185,9 @@ class SettingsViewModel(
                 }
                 .onFailure { throwable ->
                     val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                    val cleared = handleOwnerKeyFailure(appErr)
                     _uiState.value = _uiState.value.copy(
+                        hasSavedOwnerKey = !cleared && _uiState.value.hasSavedOwnerKey,
                         isModeratingUserId = null,
                         ownerError = appErr
                     )
@@ -1187,7 +1231,9 @@ class SettingsViewModel(
                 }
                 .onFailure { throwable ->
                     val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                    val cleared = handleOwnerKeyFailure(appErr)
                     _uiState.value = _uiState.value.copy(
+                        hasSavedOwnerKey = !cleared && _uiState.value.hasSavedOwnerKey,
                         isModeratingUserId = null,
                         ownerError = appErr
                     )
@@ -1223,7 +1269,9 @@ class SettingsViewModel(
                 }
                 .onFailure { throwable ->
                     val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                    val cleared = handleOwnerKeyFailure(appErr)
                     _uiState.value = _uiState.value.copy(
+                        hasSavedOwnerKey = !cleared && _uiState.value.hasSavedOwnerKey,
                         isModeratingUserId = null,
                         ownerError = appErr
                     )
@@ -1254,7 +1302,9 @@ class SettingsViewModel(
                 }
                 .onFailure { throwable ->
                     val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                    val cleared = handleOwnerKeyFailure(appErr)
                     _uiState.value = _uiState.value.copy(
+                        hasSavedOwnerKey = !cleared && _uiState.value.hasSavedOwnerKey,
                         isModeratingUserId = null,
                         ownerError = appErr
                     )
@@ -1424,7 +1474,9 @@ class SettingsViewModel(
                 }
                 .onFailure { throwable ->
                     val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                    val cleared = handleOwnerKeyFailure(appErr)
                     _uiState.value = _uiState.value.copy(
+                        hasSavedOwnerKey = !cleared && _uiState.value.hasSavedOwnerKey,
                         isLoadingServerStatus = false,
                         ownerError = appErr
                     )
@@ -1465,12 +1517,23 @@ class SettingsViewModel(
                 }
                 .onFailure { throwable ->
                     val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                    val cleared = handleOwnerKeyFailure(appErr)
                     _uiState.value = _uiState.value.copy(
+                        hasSavedOwnerKey = !cleared && _uiState.value.hasSavedOwnerKey,
                         isTogglingServerStatus = false,
                         ownerError = appErr
                     )
                 }
         }
+    }
+
+    private suspend fun handleOwnerKeyFailure(appErr: AppError): Boolean {
+        val shouldClear = appErr is AppError.InvalidOwnerKey || appErr is AppError.OwnerAccessDenied
+        if (shouldClear) {
+            activeOwnerKey = null
+            tokenStore.saveOwnerKey(null)
+        }
+        return shouldClear
     }
 
     fun clearError() {
