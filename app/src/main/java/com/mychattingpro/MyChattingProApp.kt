@@ -191,8 +191,13 @@ class AppContainer(context: Context) {
             }
             runCatching {
                 val resp = networkModule.apiService.getOfficialWarnings()
-                _officialWarningUnreadCount.value = resp.unreadCount
-                val latest = resp.warnings.firstOrNull()
+                val cutoffMs = System.currentTimeMillis() - OFFICIAL_WARNING_RETENTION_MS
+                val activeWarnings = resp.warnings.filter { warning ->
+                    val effectiveTimestampMs = warning.repliedAtMs ?: warning.createdAtMs
+                    effectiveTimestampMs > cutoffMs
+                }
+                _officialWarningUnreadCount.value = activeWarnings.count { it.readAtMs == null }
+                val latest = activeWarnings.maxByOrNull { it.repliedAtMs ?: it.createdAtMs }
                 _officialWarningLatestPreview.value = latest?.message
                 _officialWarningLatestAtMs.value = latest?.createdAtMs ?: 0L
             }
@@ -880,3 +885,6 @@ class MyChattingProApp : Application(), ImageLoaderFactory {
         }
     }
 }
+
+internal const val OFFICIAL_WARNING_RETENTION_MS: Long = 3L * 24L * 60L * 60L * 1000L
+

@@ -2504,9 +2504,21 @@ export class SupabaseDatabase implements DatabaseClient {
     });
   }
 
+  async purgeExpiredOfficialWarnings(nowMs = Date.now()): Promise<void> {
+    const cutoffMs = Math.max(0, Math.trunc(nowMs - OFFICIAL_WARNING_RETENTION_MS));
+    await this.requestJson<unknown>(
+      `/official_warnings?or=(and(replied_at_ms.is.null,created_at_ms.lte.${cutoffMs}),replied_at_ms.lte.${cutoffMs})`,
+      {
+        method: 'DELETE',
+        headers: this.headers({ Prefer: 'return=minimal' }),
+      }
+    );
+  }
+
   async listOfficialWarningsForUser(
     userId: string,
-    limit = 100
+    limit = 100,
+    nowMs = Date.now()
   ): Promise<
     Array<{
       id: string;
@@ -2523,10 +2535,25 @@ export class SupabaseDatabase implements DatabaseClient {
     }>
   > {
     const safeLimit = Math.max(1, Math.min(limit, 200));
-    return this.requestJson(
+    const rows = await this.requestJson<
+      Array<{
+        id: string;
+        user_id: string;
+        warned_by_user_id: string | null;
+        report_id: string | null;
+        message: string;
+        created_at_ms: number;
+        read_at_ms: number | null;
+        reply_text: string | null;
+        reply_image_base64: string | null;
+        reply_image_mime: string | null;
+        replied_at_ms: number | null;
+      }>
+    >(
       `/official_warnings?select=id,user_id,warned_by_user_id,report_id,message,created_at_ms,read_at_ms,reply_text,reply_image_base64,reply_image_mime,replied_at_ms&user_id=eq.${this.enc(userId)}&order=created_at_ms.desc&limit=${safeLimit}`,
       { method: 'GET', headers: this.headers() }
     );
+    return rows.filter((row) => !isOfficialWarningExpired(row, nowMs));
   }
 
   async markOfficialWarningsReadForUser(userId: string, nowMs: number): Promise<void> {
@@ -2565,6 +2592,7 @@ export class SupabaseDatabase implements DatabaseClient {
     | { status: 'not_found' }
     | { status: 'already_replied' }
   > {
+    const cutoffMs = Math.max(0, Math.trunc(input.repliedAtMs - OFFICIAL_WARNING_RETENTION_MS));
     const updated = await this.requestJson<
       Array<{
         id: string;
@@ -2578,7 +2606,7 @@ export class SupabaseDatabase implements DatabaseClient {
         replied_at_ms: number | null;
       }>
     >(
-      `/official_warnings?id=eq.${this.enc(input.warningId)}&user_id=eq.${this.enc(input.userId)}&replied_at_ms=is.null`,
+      `/official_warnings?id=eq.${this.enc(input.warningId)}&user_id=eq.${this.enc(input.userId)}&replied_at_ms=is.null&created_at_ms=gt.${cutoffMs}`,
       {
         method: 'PATCH',
         headers: this.headers({ Prefer: 'return=representation' }),
@@ -2596,17 +2624,22 @@ export class SupabaseDatabase implements DatabaseClient {
       return { status: 'ok', row: updated[0] };
     }
 
-    const existing = await this.requestJson<Array<{ id: string; replied_at_ms: number | null }>>(
-      `/official_warnings?select=id,replied_at_ms&id=eq.${this.enc(input.warningId)}&user_id=eq.${this.enc(input.userId)}&limit=1`,
+    const existing = await this.requestJson<
+      Array<{ id: string; created_at_ms: number; replied_at_ms: number | null }>
+    >(
+      `/official_warnings?select=id,created_at_ms,replied_at_ms&id=eq.${this.enc(input.warningId)}&user_id=eq.${this.enc(input.userId)}&limit=1`,
       { method: 'GET', headers: this.headers() }
     );
-    if (!existing[0]) {
+    if (!existing[0] || isOfficialWarningExpired(existing[0], input.repliedAtMs)) {
       return { status: 'not_found' };
     }
     return { status: 'already_replied' };
   }
 
-  async listAllOfficialWarningsForOwner(limit = 100): Promise<
+  async listAllOfficialWarningsForOwner(
+    limit = 100,
+    nowMs = Date.now()
+  ): Promise<
     Array<{
       id: string;
       user_id: string;
@@ -2629,11 +2662,47 @@ export class SupabaseDatabase implements DatabaseClient {
     }>
   > {
     const safeLimit = Math.max(1, Math.min(limit, 200));
-    return this.requestJson(
+    const rows = await this.requestJson<
+      Array<{
+        id: string;
+        user_id: string;
+        report_id: string | null;
+        message: string;
+        created_at_ms: number;
+        read_at_ms: number | null;
+        reply_text: string | null;
+        reply_image_base64: string | null;
+        reply_image_mime: string | null;
+        replied_at_ms: number | null;
+        users?: {
+          id: string;
+          phone_e164: string | null;
+          user_profiles?:
+            | { display_name: string | null; avatar_media_id: string | null }
+            | Array<{ display_name: string | null; avatar_media_id: string | null }>
+            | null;
+        } | null;
+      }>
+    >(
       `/official_warnings?select=id,user_id,report_id,message,created_at_ms,read_at_ms,reply_text,reply_image_base64,reply_image_mime,replied_at_ms,users(id,phone_e164,user_profiles(display_name,avatar_media_id))&order=created_at_ms.desc&limit=${safeLimit}`,
       { method: 'GET', headers: this.headers() }
     );
+    return rows.filter((row) => !isOfficialWarningExpired(row, nowMs));
   }
+}
+
+export const OFFICIAL_WARNING_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
+
+export function isOfficialWarningExpired(
+  row: { created_at_ms: number; replied_at_ms: number | null },
+  nowMs = Date.now()
+): boolean {
+  const cutoffMs = nowMs - OFFICIAL_WARNING_RETENTION_MS;
+  const effectiveTimestampMs =
+    row.replied_at_ms !== null && row.replied_at_ms !== undefined
+      ? Number(row.replied_at_ms)
+      : Number(row.created_at_ms ?? 0);
+  return effectiveTimestampMs <= cutoffMs;
 }
 
 export function createSupabaseDb(env: Env): SupabaseDatabase {

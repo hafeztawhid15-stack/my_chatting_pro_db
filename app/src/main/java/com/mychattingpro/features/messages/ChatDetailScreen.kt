@@ -1017,11 +1017,13 @@ fun ChatDetailScreen(
                             ) {
                                 Icon(Icons.Rounded.AttachFile, contentDescription = stringResource(R.string.attach_file))
                             }
-                            DropdownMenu(
+                            com.mychattingpro.features.common.ReliableMenuDialog(
                                 expanded = showAttachmentMenu,
-                                onDismissRequest = { showAttachmentMenu = false }
+                                onDismissRequest = { showAttachmentMenu = false },
+                                alignment = Alignment.BottomStart,
+                                outerPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 76.dp, top = 48.dp)
                             ) {
-                                DropdownMenuItem(
+                                com.mychattingpro.features.common.ReliableMenuItem(
                                     leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
                                     text = { Text(stringResource(R.string.attach_image)) },
                                     onClick = {
@@ -1031,7 +1033,7 @@ fun ChatDetailScreen(
                                         )
                                     }
                                 )
-                                DropdownMenuItem(
+                                com.mychattingpro.features.common.ReliableMenuItem(
                                     leadingIcon = { Icon(Icons.Rounded.Videocam, contentDescription = null) },
                                     text = { Text(stringResource(R.string.attach_video)) },
                                     onClick = {
@@ -1041,7 +1043,7 @@ fun ChatDetailScreen(
                                         )
                                     }
                                 )
-                                DropdownMenuItem(
+                                com.mychattingpro.features.common.ReliableMenuItem(
                                     leadingIcon = { Icon(Icons.Rounded.InsertDriveFile, contentDescription = null) },
                                     text = { Text(stringResource(R.string.attach_file)) },
                                     onClick = {
@@ -1049,7 +1051,7 @@ fun ChatDetailScreen(
                                         filePicker.launch(arrayOf("*/*"))
                                     }
                                 )
-                                DropdownMenuItem(
+                                com.mychattingpro.features.common.ReliableMenuItem(
                                     leadingIcon = { Icon(Icons.Rounded.Android, contentDescription = null) },
                                     text = { Text(stringResource(R.string.attach_apk)) },
                                     onClick = {

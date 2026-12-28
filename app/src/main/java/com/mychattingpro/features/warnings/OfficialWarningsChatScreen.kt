@@ -122,8 +122,13 @@ fun OfficialWarningsChatScreen(
         errorMessage = null
         try {
             val resp = apiService.getOfficialWarnings()
-            warnings = resp.warnings.sortedBy { it.createdAtMs }
-            if (markRead && resp.unreadCount > 0) {
+            val nowMs = System.currentTimeMillis()
+            val activeWarnings = resp.warnings
+                .filter { isOfficialWarningActive(it, nowMs) }
+                .sortedBy { it.createdAtMs }
+            warnings = activeWarnings
+            val activeUnreadCount = activeWarnings.count { it.readAtMs == null }
+            if (markRead && activeUnreadCount > 0) {
                 runCatching { apiService.markOfficialWarningsRead() }
                 onReadCleared()
             }
@@ -913,3 +918,9 @@ private fun compressImageToBase64Jpeg(context: Context, uri: Uri): Pair<String, 
         base64 to preview
     }.getOrNull()
 }
+
+private fun isOfficialWarningActive(warning: OfficialWarningDto, nowMs: Long): Boolean {
+    val effectiveTimestampMs = warning.repliedAtMs ?: warning.createdAtMs
+    return effectiveTimestampMs > nowMs - com.mychattingpro.OFFICIAL_WARNING_RETENTION_MS
+}
+

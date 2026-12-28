@@ -112,12 +112,14 @@ fun ConversationActionsDropdownMenu(
     val isMuted = conversation.isMutedNow()
     val hasUnread = conversation.unreadCount > 0 || conversation.markedUnread
 
-    DropdownMenu(
+    ReliableMenuDialog(
         expanded = expanded,
-        onDismissRequest = onDismiss
+        onDismissRequest = onDismiss,
+        alignment = Alignment.Center,
+        outerPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp, vertical = 48.dp)
     ) {
         // 1. View Profile
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
             text = { Text(stringResource(R.string.chat_menu_view_profile)) },
             onClick = {
@@ -127,7 +129,7 @@ fun ConversationActionsDropdownMenu(
             modifier = Modifier.testTag("chat_action_view_profile")
         )
         // 2. Mute / Unmute Notifications
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = {
                 Icon(
                     if (isMuted) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff,
@@ -151,7 +153,7 @@ fun ConversationActionsDropdownMenu(
             modifier = Modifier.testTag("chat_action_mute")
         )
         // 3. Custom Notification Sound
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = { Icon(Icons.Outlined.MusicNote, contentDescription = null) },
             text = {
                 Column {
@@ -172,7 +174,7 @@ fun ConversationActionsDropdownMenu(
             modifier = Modifier.testTag("chat_action_custom_sound")
         )
         // 4. Pin / Unpin Chat
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = { Icon(Icons.Outlined.PushPin, contentDescription = null) },
             text = {
                 Text(
@@ -187,7 +189,7 @@ fun ConversationActionsDropdownMenu(
             modifier = Modifier.testTag("chat_action_pin")
         )
         // 5. Mark as Unread / Read
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = {
                 Icon(
                     if (hasUnread) Icons.Outlined.MarkChatRead else Icons.Outlined.MarkChatUnread,
@@ -207,7 +209,7 @@ fun ConversationActionsDropdownMenu(
             modifier = Modifier.testTag("chat_action_mark_unread")
         )
         // 6. Archive / Unarchive Chat
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = {
                 Icon(
                     if (conversation.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
@@ -228,7 +230,7 @@ fun ConversationActionsDropdownMenu(
         )
         // 6b. Move to Private Chat / Move back to Regular Chats
         if (!isPrivate && callbacks.onMoveToPrivateChat != null) {
-            DropdownMenuItem(
+            ReliableMenuItem(
                 leadingIcon = {
                     Icon(
                         Icons.Outlined.Lock,
@@ -244,7 +246,7 @@ fun ConversationActionsDropdownMenu(
                 modifier = Modifier.testTag("chat_action_move_to_private")
             )
         } else if (isPrivate && callbacks.onMoveToRegularChat != null) {
-            DropdownMenuItem(
+            ReliableMenuItem(
                 leadingIcon = {
                     Icon(
                         Icons.Outlined.LockOpen,
@@ -262,7 +264,7 @@ fun ConversationActionsDropdownMenu(
         }
         HorizontalDivider()
         // 7. Clear Chat
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = { Icon(Icons.Outlined.CleaningServices, contentDescription = null) },
             text = { Text(stringResource(R.string.chat_menu_clear_chat)) },
             onClick = {
@@ -272,7 +274,7 @@ fun ConversationActionsDropdownMenu(
             modifier = Modifier.testTag("chat_action_clear")
         )
         // 8. Block / Unblock User
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = {
                 Icon(
                     Icons.Outlined.Block,
@@ -293,7 +295,7 @@ fun ConversationActionsDropdownMenu(
             modifier = Modifier.testTag("chat_action_block")
         )
         // 9. Report User
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             text = { Text(stringResource(R.string.action_report_user)) },
             onClick = {
@@ -303,7 +305,7 @@ fun ConversationActionsDropdownMenu(
             modifier = Modifier.testTag("chat_action_report")
         )
         // 10. Delete Chat
-        DropdownMenuItem(
+        ReliableMenuItem(
             leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             text = {
                 Text(

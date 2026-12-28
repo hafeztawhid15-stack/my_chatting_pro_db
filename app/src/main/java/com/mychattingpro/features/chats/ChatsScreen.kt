@@ -495,11 +495,12 @@ fun ChatsScreen(
                         )
                     }
                     // Top-right 3-dot Menu: Clear Cache, Details, Private Chat, App Usage Monitor (Owner)
-                    DropdownMenu(
+                    com.mychattingpro.features.common.ReliableMenuDialog(
                         expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
+                        onDismissRequest = { menuExpanded = false },
+                        alignment = Alignment.TopEnd
                     ) {
-                        DropdownMenuItem(
+                        com.mychattingpro.features.common.ReliableMenuItem(
                             leadingIcon = {
                                 GtsacmAiOrb(size = 24.dp, pulsing = false)
                             },
@@ -510,7 +511,7 @@ fun ChatsScreen(
                             },
                             modifier = Modifier.testTag("menu_gtsacm_ai")
                         )
-                        DropdownMenuItem(
+                        com.mychattingpro.features.common.ReliableMenuItem(
                             text = { Text(stringResource(R.string.menu_clear_cache)) },
                             onClick = {
                                 menuExpanded = false
@@ -518,7 +519,7 @@ fun ChatsScreen(
                             },
                             modifier = Modifier.testTag("menu_clear_cache")
                         )
-                        DropdownMenuItem(
+                        com.mychattingpro.features.common.ReliableMenuItem(
                             text = { Text(stringResource(R.string.menu_website)) },
                             onClick = {
                                 menuExpanded = false
@@ -537,7 +538,7 @@ fun ChatsScreen(
                             },
                             modifier = Modifier.testTag("menu_website")
                         )
-                        DropdownMenuItem(
+                        com.mychattingpro.features.common.ReliableMenuItem(
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.History,
@@ -552,7 +553,7 @@ fun ChatsScreen(
                             },
                             modifier = Modifier.testTag("menu_call_history")
                         )
-                        DropdownMenuItem(
+                        com.mychattingpro.features.common.ReliableMenuItem(
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,
@@ -567,7 +568,7 @@ fun ChatsScreen(
                             },
                             modifier = Modifier.testTag("menu_private_chat")
                         )
-                        DropdownMenuItem(
+                        com.mychattingpro.features.common.ReliableMenuItem(
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Shield,

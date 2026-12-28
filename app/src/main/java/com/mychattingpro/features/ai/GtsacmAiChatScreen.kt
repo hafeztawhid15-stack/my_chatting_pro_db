@@ -445,12 +445,13 @@ fun GtsacmAiChatScreen(
                                 contentDescription = stringResource(R.string.gtsacm_ai_menu_cd)
                             )
                         }
-                        DropdownMenu(
+                        com.mychattingpro.features.common.ReliableMenuDialog(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
+                            alignment = Alignment.TopEnd,
                             modifier = Modifier.testTag("gtsacm_ai_dropdown_menu")
                         ) {
-                            DropdownMenuItem(
+                            com.mychattingpro.features.common.ReliableMenuItem(
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Rounded.AddComment,
@@ -473,7 +474,7 @@ fun GtsacmAiChatScreen(
                                 },
                                 modifier = Modifier.testTag("gtsacm_ai_menu_new_chat")
                             )
-                            DropdownMenuItem(
+                            com.mychattingpro.features.common.ReliableMenuItem(
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Rounded.History,
@@ -495,7 +496,7 @@ fun GtsacmAiChatScreen(
                                 },
                                 modifier = Modifier.testTag("gtsacm_ai_menu_history")
                             )
-                            DropdownMenuItem(
+                            com.mychattingpro.features.common.ReliableMenuItem(
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Rounded.Tune,
@@ -531,7 +532,7 @@ fun GtsacmAiChatScreen(
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                             }
                             if (messages.isNotEmpty()) {
-                                DropdownMenuItem(
+                                com.mychattingpro.features.common.ReliableMenuItem(
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Outlined.DeleteOutline,
@@ -547,7 +548,7 @@ fun GtsacmAiChatScreen(
                                 )
                             }
                             if (sessions.isNotEmpty()) {
-                                DropdownMenuItem(
+                                com.mychattingpro.features.common.ReliableMenuItem(
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Outlined.DeleteSweep,
@@ -807,14 +808,17 @@ fun GtsacmAiChatScreen(
                                 )
                             }
                         }
-                        DropdownMenu(
+                        com.mychattingpro.features.common.ReliableMenuDialog(
                             expanded = modelMenuExpanded,
                             onDismissRequest = { modelMenuExpanded = false },
+                            alignment = Alignment.BottomStart,
+                            outerPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 76.dp, top = 48.dp),
+                            minWidth = 240.dp,
                             modifier = Modifier.testTag("gtsacm_ai_model_menu")
                         ) {
                             AiModelOption.ALL_MODELS.forEach { option ->
                                 val isActive = option.id == selectedModel.id
-                                DropdownMenuItem(
+                                com.mychattingpro.features.common.ReliableMenuItem(
                                     text = {
                                         Column {
                                             Text(

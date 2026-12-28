@@ -22,7 +22,9 @@ function sanitizeReplyText(raw: unknown): string | null {
 warningsRoutes.get('/', authMiddleware, async (c) => {
   const auth = c.get('auth');
   const db = c.get('db');
-  const rows = await db.listOfficialWarningsForUser(auth.userId, 100);
+  const nowMs = Date.now();
+  await db.purgeExpiredOfficialWarnings(nowMs).catch(() => undefined);
+  const rows = await db.listOfficialWarningsForUser(auth.userId, 100, nowMs);
   const warnings = rows.map((row) => ({
     id: row.id,
     message: row.message,

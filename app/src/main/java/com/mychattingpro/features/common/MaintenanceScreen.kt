@@ -192,12 +192,13 @@ fun MaintenanceScreen(
                     tint = safetyText
                 )
             }
-            DropdownMenu(
+            ReliableMenuDialog(
                 expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false }
+                onDismissRequest = { menuExpanded = false },
+                alignment = Alignment.TopEnd
             ) {
                 if (isOwner) {
-                    DropdownMenuItem(
+                    ReliableMenuItem(
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Dns,
@@ -213,7 +214,7 @@ fun MaintenanceScreen(
                         modifier = Modifier.testTag("maintenance_menu_server_room")
                     )
                 }
-                DropdownMenuItem(
+                ReliableMenuItem(
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Language,
@@ -228,7 +229,7 @@ fun MaintenanceScreen(
                     },
                     modifier = Modifier.testTag("maintenance_menu_language")
                 )
-                DropdownMenuItem(
+                ReliableMenuItem(
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Logout,

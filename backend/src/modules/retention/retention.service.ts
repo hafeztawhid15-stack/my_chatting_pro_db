@@ -1,5 +1,5 @@
 import { Env } from '../../config/env';
-import { DatabaseClient } from '../../database/supabase';
+import { createSupabaseDb, DatabaseClient } from '../../database/supabase';
 import { StorageClient } from '../../storage/supabaseStorage';
 
 export interface RetentionCleanupResult {
@@ -16,6 +16,7 @@ export function computeRetentionCutoffMs(nowMs = Date.now()): number {
 /**
  * Automatic 20-day deletion of user messages, media, and calls has been removed.
  * Data is retained until the user explicitly deletes it.
+ * Exception: official "Tawhid Sheikh" warning chat messages/replies/photos auto-delete after 3 days.
  */
 export async function runRetentionCleanup(
   _db: Pick<DatabaseClient, 'listExpiredNonProfileMediaObjects' | 'purgeExpiredRetentionData'>,
@@ -32,9 +33,14 @@ export async function runRetentionCleanup(
 }
 
 export async function runScheduledRetentionCleanup(
-  _env: Env,
-  _nowMs = Date.now()
+  env: Env,
+  nowMs = Date.now()
 ): Promise<RetentionCleanupResult> {
+  try {
+    await createSupabaseDb(env).purgeExpiredOfficialWarnings(nowMs);
+  } catch {
+    // Best-effort cleanup; next scheduled run or warnings endpoint fetch will retry.
+  }
   return {
     deletedStorageFiles: 0,
     deletedMessages: 0,

@@ -390,6 +390,12 @@ ownerRoutes.post(
       message: warningMessage,
       createdAtMs: nowMs,
     });
+    const purgePromise = db.purgeExpiredOfficialWarnings(nowMs).catch(() => undefined);
+    try {
+      c.executionCtx.waitUntil(purgePromise);
+    } catch {
+      void purgePromise;
+    }
 
     await recordAuditLog(db, {
       userId: target.id,
@@ -466,7 +472,9 @@ ownerRoutes.get(
   }),
   async (c) => {
     const { db } = await assertOwnerAuthorized(c, 'owner.warnings');
-    const rows = await db.listAllOfficialWarningsForOwner(120);
+    const nowMs = Date.now();
+    await db.purgeExpiredOfficialWarnings(nowMs).catch(() => undefined);
+    const rows = await db.listAllOfficialWarningsForOwner(120, nowMs);
     const warnings = rows.map((row) => {
       const profileRaw = row.users?.user_profiles;
       const profile = Array.isArray(profileRaw) ? profileRaw[0] : profileRaw;

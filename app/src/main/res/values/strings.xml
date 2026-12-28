@@ -876,8 +876,8 @@
     <string name="official_chat_subtitle">Official account</string>
     <string name="official_chat_verified_cd">Verified official account</string>
     <string name="official_chat_empty_preview">Official messages appear here</string>
-    <string name="official_chat_empty_title">No warnings yet</string>
-    <string name="official_chat_empty_body">Any official warning from Tawhid Sheikh will appear here instead of notifications.</string>
+    <string name="official_chat_empty_title">No messages yet</string>
+    <string name="official_chat_empty_body">Any important message or official warning from Tawhid Sheikh will appear here.</string>
     <string name="official_chat_warning_label">Warning</string>
     <string name="official_chat_tap_to_reply_hint">Tap warning to reply once</string>
     <string name="official_chat_reply_button">Reply</string>
