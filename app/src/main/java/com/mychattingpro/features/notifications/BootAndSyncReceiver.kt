@@ -33,14 +33,17 @@ class BootAndSyncReceiver : BroadcastReceiver() {
                 if (session != null) {
                     val prefs = container.prefsStore.current()
                     BackgroundSyncJobService.schedule(appCtx)
-                    if (FcmPushHelper.isConfigured(appCtx)) {
+                    val fcmConfigured = FcmPushHelper.isConfigured(appCtx)
+                    if (fcmConfigured) {
                         runCatching { container.authRepository.syncNotificationEndpoint() }
                     }
                     if (prefs.backgroundSyncEnabled &&
                         prefs.notificationsEnabled &&
-                        !FcmPushHelper.isFcmActive(appCtx)
+                        !fcmConfigured
                     ) {
                         RealtimeSyncService.start(appCtx)
+                    } else if (fcmConfigured) {
+                        RealtimeSyncService.stop(appCtx)
                     }
                 }
             } finally {

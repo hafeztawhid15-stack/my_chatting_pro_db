@@ -125,6 +125,12 @@ object GtsacmAiMediaHelper {
                     session
                 }
             }
+        if (trimmedSessions.isEmpty()) {
+            runCatching { sessionsFileFor(context, userKey).delete() }
+            runCatching { thumbsDirFor(context, userKey).deleteRecursively() }
+            GtsacmAiSettingsStore(context).clearListPreview(userId)
+            return@withContext
+        }
         val activeId = state.activeSessionId?.takeIf { id ->
             id.isNotBlank() && trimmedSessions.any { it.id == id }
         } ?: state.activeSessionId

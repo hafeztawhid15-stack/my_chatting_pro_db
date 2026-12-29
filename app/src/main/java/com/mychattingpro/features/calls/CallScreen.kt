@@ -2,6 +2,9 @@ package com.mychattingpro.features.calls
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Outline
+import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,14 +32,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -392,9 +398,19 @@ fun CallScreen(
             val pipRenderer = remember {
                 SurfaceViewRenderer(context).apply {
                     init(viewModel.webRtcManager.eglBase.eglBaseContext, null)
-                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                     setEnableHardwareScaler(true)
                     setZOrderMediaOverlay(true)
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: Outline) {
+                            val radiusPx = 18f * view.resources.displayMetrics.density
+                            outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                        }
+                    }
+                    clipToOutline = true
+                    addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                        view.invalidateOutline()
+                    }
                 }
             }
 
@@ -436,11 +452,31 @@ fun CallScreen(
             if (showPipWindow) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val density = LocalDensity.current
-                    val pipWidth = 114.dp
-                    val pipHeight = 160.dp
-                    val edgeMarginPx = with(density) { (if (isRingLightActive) 30.dp else 16.dp).toPx() }
-                    val topClearancePx = with(density) { (if (isRingLightActive) 48.dp else 42.dp).toPx() }
-                    val bottomClearancePx = with(density) { (if (isRingLightActive) 132.dp else 124.dp).toPx() }
+                    val isNarrowScreen = maxWidth < 400.dp
+                    val pipWidth = when {
+                        isRingLightActive && isNarrowScreen -> 90.dp
+                        isRingLightActive -> 102.dp
+                        else -> 108.dp
+                    }
+                    val pipHeight = when {
+                        isRingLightActive && isNarrowScreen -> 126.dp
+                        isRingLightActive -> 142.dp
+                        else -> 150.dp
+                    }
+                    val statusBarTopPx = WindowInsets.statusBars.getTop(density)
+                    val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
+                    val edgeMarginPx = with(density) { (if (isRingLightActive) 42.dp else 16.dp).toPx() }
+                    val topClearancePx = if (isRingLightActive) {
+                        maxOf(
+                            statusBarTopPx + with(density) { 18.dp.toPx() },
+                            with(density) { 62.dp.toPx() }
+                        )
+                    } else {
+                        statusBarTopPx + with(density) { 16.dp.toPx() }
+                    }
+                    val bottomClearancePx = navBarBottomPx + with(density) {
+                        (if (isRingLightActive) 136.dp else 116.dp).toPx()
+                    }
                     val pipWidthPx = with(density) { pipWidth.toPx() }
                     val pipHeightPx = with(density) { pipHeight.toPx() }
                     val maxWidthPx = with(density) { maxWidth.toPx() }
@@ -454,14 +490,14 @@ fun CallScreen(
                     var offsetY by remember { mutableFloatStateOf(Float.NaN) }
                     val resolvedX = (if (offsetX.isNaN()) maxX else offsetX).coerceIn(minX, maxX)
                     val resolvedY = (if (offsetY.isNaN()) minY else offsetY).coerceIn(minY, maxY)
+                    val pipShape = RoundedCornerShape(18.dp)
 
                     Box(
                         modifier = Modifier
                             .offset { IntOffset(resolvedX.roundToInt(), resolvedY.roundToInt()) }
                             .size(width = pipWidth, height = pipHeight)
-                            .clip(RoundedCornerShape(18.dp))
-                            .border(1.5.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                            .background(Color.Black.copy(alpha = 0.6f))
+                            .clip(pipShape)
+                            .background(Color.Black.copy(alpha = 0.72f))
                             .pointerInput(minX, maxX, minY, maxY) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
@@ -481,12 +517,22 @@ fun CallScreen(
                             factory = { pipRenderer },
                             modifier = Modifier.fillMaxSize()
                         )
+                        // Draw border above the video surface so it remains crisp on all devices
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .border(
+                                    width = 1.5.dp,
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    shape = pipShape
+                                )
+                        )
                         Surface(
-                            color = Color.Black.copy(alpha = 0.52f),
+                            color = Color.Black.copy(alpha = 0.56f),
                             shape = CircleShape,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(6.dp)
+                                .padding(7.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SwapHoriz,
@@ -552,7 +598,7 @@ fun CallScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 48.dp, start = 24.dp, end = 24.dp),
+                .padding(top = if (isRingLightActive) 56.dp else 48.dp, start = 24.dp, end = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (!state.isVideo || state.stage != WebRtcConnectionStage.CONNECTED) {
@@ -560,7 +606,7 @@ fun CallScreen(
                     displayName = peerName,
                     avatarMediaId = peerAvatarMediaId,
                     networkModule = networkModule,
-                    size = 96.dp,
+                    size = if (state.isVideo && isRingLightActive) 80.dp else 96.dp,
                     isOnline = state.peerIsOnline == true,
                     showOfflineDot = state.peerIsOnline != null,
                     enablePreviewOnTap = false

@@ -162,14 +162,18 @@ class MainActivity : ComponentActivity() {
                 if (!isSessionLoaded) return@LaunchedEffect
                 cachedHasSession = session != null
                 cachedBackgroundSyncEnabled = prefs.backgroundSyncEnabled
+                val fcmConfigured = FcmPushHelper.isConfigured(applicationContext)
                 if (session != null) {
                     container.networkModule.realtimeSocketManager.start()
+                    if (fcmConfigured) {
+                        runCatching { container.authRepository.syncNotificationEndpoint() }
+                    }
                 } else {
                     container.networkModule.realtimeSocketManager.stop()
                 }
                 val useBackgroundFg = prefs.backgroundSyncEnabled &&
                     session != null &&
-                    !FcmPushHelper.isFcmActive(applicationContext)
+                    !fcmConfigured
                 if (useBackgroundFg) {
                     RealtimeSyncService.start(applicationContext)
                 } else {

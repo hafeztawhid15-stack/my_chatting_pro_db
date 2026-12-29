@@ -202,7 +202,10 @@ class SettingsViewModel(
         viewModelScope.launch {
             prefsStore.setBackgroundSyncEnabled(enabled)
             if (enabled) {
-                if (!FcmPushHelper.isFcmActive(appContext)) {
+                if (FcmPushHelper.isConfigured(appContext)) {
+                    RealtimeSyncService.stop(appContext)
+                    runCatching { authRepository.syncNotificationEndpoint() }
+                } else {
                     RealtimeSyncService.start(appContext)
                 }
                 BackgroundSyncJobService.schedule(appContext)

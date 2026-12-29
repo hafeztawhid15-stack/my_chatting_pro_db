@@ -289,6 +289,7 @@ class AppContainer(context: Context) {
         appScope.launch {
             checkSystemStatus()
             if (tokenStore.getSession() != null) {
+                runCatching { authRepository.syncNotificationEndpoint() }
                 refreshSecurityAlertsAndNotify()
             }
             var wasOnline = networkModule.networkMonitor.isOnline.value

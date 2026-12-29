@@ -90,6 +90,8 @@ class GtsacmAiViewModel(
 
     private val callHistory = mutableListOf<AiChatHistoryItemDto>()
     private var activeCallSessionId: String? = null
+    @Volatile
+    private var historyClearEpoch: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -222,11 +224,15 @@ class GtsacmAiViewModel(
 
         viewModelScope.launch {
             GtsacmAiMediaHelper.deleteThumbnails(thumbsToDelete)
-            GtsacmAiMediaHelper.saveSessionsState(
-                appContext,
-                userId,
-                AiSessionsState(activeSessionId = _activeSessionId.value, sessions = remaining)
-            )
+            if (remaining.isEmpty()) {
+                GtsacmAiMediaHelper.clearAllSessionsAndThumbs(appContext, userId)
+            } else {
+                GtsacmAiMediaHelper.saveSessionsState(
+                    appContext,
+                    userId,
+                    AiSessionsState(activeSessionId = _activeSessionId.value, sessions = remaining)
+                )
+            }
         }
     }
 
@@ -247,11 +253,16 @@ class GtsacmAiViewModel(
         _errorMessage.value = null
         _stagedMedia.value = null
 
+        val requestEpoch = historyClearEpoch
         viewModelScope.launch {
             var activeSessionIdForStatus: String? = null
             var userMsgIdForStatus: String? = null
             try {
                 val prepared = media?.let { GtsacmAiMediaHelper.prepareMedia(appContext, it, userId) }
+                if (requestEpoch != historyClearEpoch) {
+                    prepared?.thumbnailPath?.let { GtsacmAiMediaHelper.deleteThumbnails(listOf(it)) }
+                    return@launch
+                }
                 val userMsg = AiChatMessage(
                     isUser = true,
                     text = text,
@@ -264,13 +275,13 @@ class GtsacmAiViewModel(
                 val currentMessages = _messages.value
                 val historySnapshot = currentMessages
                     .filterNot { it.isUser && (it.deliveryStatus == "FAILED" || it.deliveryStatus == "SENDING") }
-                    .takeLast(12)
+                    .takeLast(8)
                     .map { msg ->
                         AiChatHistoryItemDto(
                             role = if (msg.isUser) "user" else "model",
                             text = msg.text.ifBlank {
                                 if (msg.isVideo) "[Shared a video]" else "[Shared an image]"
-                            }
+                            }.take(1200)
                         )
                     }
 
@@ -375,17 +386,14 @@ class GtsacmAiViewModel(
                     text = replyText,
                     sources = mappedSources
                 )
-                val targetSession = _sessions.value.firstOrNull { it.id == sessionId }
-                val baseMessages = (targetSession?.messages ?: updatedWithUser).map { m ->
+                if (requestEpoch != historyClearEpoch) return@launch
+                val targetSession = _sessions.value.firstOrNull { it.id == sessionId } ?: return@launch
+                val baseMessages = targetSession.messages.map { m ->
                     if (m.id == userMsg.id) m.copy(deliveryStatus = "READ") else m
                 }
                 val finalMessages = baseMessages + aiMsg
                 val finishedMs = System.currentTimeMillis()
-                val updatedFinalSession = (targetSession ?: AiChatSession(
-                    id = sessionId,
-                    title = sessionTitle,
-                    createdAtMs = nowMs
-                )).copy(
+                val updatedFinalSession = targetSession.copy(
                     messages = finalMessages,
                     updatedAtMs = finishedMs
                 )
@@ -402,6 +410,7 @@ class GtsacmAiViewModel(
                     AiSessionsState(activeSessionId = _activeSessionId.value, sessions = finalSessions)
                 )
             } catch (t: Throwable) {
+                if (requestEpoch != historyClearEpoch) return@launch
                 val isOfflineError = t is IOException || networkMonitor?.isOnline?.value == false
                 val targetSessionId = activeSessionIdForStatus
                 val targetMsgId = userMsgIdForStatus
@@ -712,13 +721,16 @@ class GtsacmAiViewModel(
     }
 
     fun clearAllHistory() {
+        historyClearEpoch += 1L
+        callHistory.clear()
+        activeCallSessionId = null
+        _sessions.value = emptyList()
+        _activeSessionId.value = null
+        _activeSessionTitle.value = ""
+        _messages.value = emptyList()
+        _stagedMedia.value = null
+        _errorMessage.value = null
         viewModelScope.launch {
-            _sessions.value = emptyList()
-            _activeSessionId.value = null
-            _activeSessionTitle.value = ""
-            _messages.value = emptyList()
-            _stagedMedia.value = null
-            _errorMessage.value = null
             GtsacmAiMediaHelper.clearAllSessionsAndThumbs(appContext, userId)
         }
     }

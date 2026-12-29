@@ -33,12 +33,18 @@ class BackgroundSyncJobService : JobService() {
                 if (session != null) {
                     val prefs = container.prefsStore.current()
                     val socketManager = container.networkModule.realtimeSocketManager
+                    val fcmConfigured = FcmPushHelper.isConfigured(applicationContext)
+                    if (fcmConfigured && !FcmPushHelper.isFcmActive(applicationContext)) {
+                        runCatching { container.authRepository.syncNotificationEndpoint() }
+                    }
                     if (prefs.backgroundSyncEnabled &&
                         prefs.notificationsEnabled &&
                         !socketManager.isConnected() &&
-                        !FcmPushHelper.isFcmActive(applicationContext)
+                        !fcmConfigured
                     ) {
                         RealtimeSyncService.start(applicationContext)
+                    } else if (fcmConfigured) {
+                        RealtimeSyncService.stop(applicationContext)
                     }
                     runCatching { container.messageRepository.retryAllPendingMessages() }
                     val refreshed = if (!socketManager.isConnected() || container.isAppInForeground) {

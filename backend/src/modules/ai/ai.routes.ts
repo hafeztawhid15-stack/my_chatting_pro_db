@@ -97,12 +97,44 @@ const ALLOWED_AUDIO_MIMES = new Set([
 ]);
 
 const MAX_ATTACHMENTS = 8;
-const MAX_HISTORY_ITEMS = 14;
+const MAX_HISTORY_ITEMS = 10;
 const MAX_MESSAGE_CHARS = 8000;
-const MAX_HISTORY_ITEM_CHARS = 4000;
+const MAX_HISTORY_ITEM_CHARS = 1200;
 const MAX_IMAGE_BASE64_CHARS = 6_000_000; // ~4.5 MB decoded
 const MAX_MEDIA_BASE64_CHARS = 14_000_000; // ~10.5 MB decoded
 const MAX_TOTAL_BASE64_CHARS = 16_000_000;
+
+// Per-isolate model health cooldown cache so dead/slow/rate-limited models are skipped immediately
+const modelCooldownUntilMs = new Map<string, number>();
+
+function isModelCoolingDown(model: string, nowMs: number): boolean {
+  const until = modelCooldownUntilMs.get(model);
+  if (!until) return false;
+  if (nowMs >= until) {
+    modelCooldownUntilMs.delete(model);
+    return false;
+  }
+  return true;
+}
+
+function recordModelFailure(model: string, status: number, errMsg: string, isTimeout: boolean): void {
+  const now = Date.now();
+  const lower = errMsg.toLowerCase();
+  const isPermanentish =
+    status === 404 ||
+    (status === 400 &&
+      (lower.includes('no longer available') ||
+        lower.includes('not found') ||
+        lower.includes('deprecated') ||
+        lower.includes('not supported')));
+  if (isPermanentish) {
+    modelCooldownUntilMs.set(model, now + 10 * 60_000);
+  } else if (status === 429 || status === 503 || status === 500) {
+    modelCooldownUntilMs.set(model, now + 90_000);
+  } else if (isTimeout) {
+    modelCooldownUntilMs.set(model, now + 45_000);
+  }
+}
 
 function normalizeMimeType(raw: string): string {
   const lower = raw.trim().toLowerCase().split(';')[0] ?? '';
@@ -658,20 +690,24 @@ aiRoutes.post(
     const configuredModel = rawConfiguredModel && !isRetiredModel(rawConfiguredModel)
       ? rawConfiguredModel
       : '';
-    const candidateModels = Array.from(
+    const allCandidateModels = Array.from(
       new Set(
         [
           requestedModel,
           'gemini-3.5-flash-lite',
           configuredModel,
-          'gemini-3.8-flash',
           'gemini-flash-latest',
+          'gemini-3.8-flash',
           'gemini-3.7-flash',
           'gemini-3.6-flash',
           'gemini-4-hydrogen',
         ].filter((m): m is string => Boolean(m && m.length > 0))
       )
     );
+    const nowCheckMs = Date.now();
+    const healthyModels = allCandidateModels.filter((m) => !isModelCoolingDown(m, nowCheckMs));
+    const cooledModels = allCandidateModels.filter((m) => isModelCoolingDown(m, nowCheckMs));
+    const candidateModels = [...healthyModels, ...cooledModels];
 
     const msgLower = message.toLowerCase();
     const isComplexReasoning =
@@ -700,10 +736,9 @@ aiRoutes.post(
       ],
     };
 
-    // Gemini 3.x/4.x share maxOutputTokens across internal thinking + visible reply.
-    // Give generous budgets so thinking never starves the visible answer into an empty response.
+    // Lean output budgets keep generation snappy while still leaving generous headroom for thinking + full reply.
     const outputTokenBudget =
-      mode === 'chat' ? (isComplexReasoning ? 8192 : 4096) : 2048;
+      mode === 'chat' ? (isComplexReasoning ? 4096 : 1536) : 512;
 
     const baseRequestBody = {
       system_instruction: systemInstructionObj,
@@ -777,10 +812,28 @@ aiRoutes.post(
     let lastStatus = 502;
     let lastErrorMessage = 'AI service is temporarily unavailable.';
     let firstModelError = '';
-    const requestDeadlineMs = Date.now() + 38_000;
+    const requestDeadlineMs = Date.now() + 20_000;
 
-    for (const model of candidateModels) {
-      if (Date.now() >= requestDeadlineMs - 1_500) break;
+    type ModelAttemptResult =
+      | {
+          ok: true;
+          model: string;
+          replyJson: GeminiApiResponse;
+          replyText: string;
+          usedSearch: boolean;
+        }
+      | {
+          ok: false;
+          model: string;
+          status: number;
+          message: string;
+          isTimeout: boolean;
+        };
+
+    const runModel = async (
+      model: string,
+      externalSignal?: AbortSignal
+    ): Promise<ModelAttemptResult> => {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         model
       )}:generateContent`;
@@ -812,25 +865,38 @@ aiRoutes.post(
                 ]
               : [{ payload: baseRequestBody, isSearch: false, isThinking: false }];
 
-      let res: Response | null = null;
-      let usedSearchAttempt = false;
-      let replyJson: GeminiApiResponse | null = null;
-      let replyText = '';
+      let modelStatus = 502;
+      let modelError = 'AI service is temporarily unavailable.';
+      let modelTimedOut = false;
 
       for (const attempt of attemptPayloads) {
+        if (externalSignal?.aborted) {
+          return { ok: false, model, status: 499, message: 'Superseded by faster model.', isTimeout: false };
+        }
         const remainingMs = requestDeadlineMs - Date.now();
-        if (remainingMs < 1_500) break;
-        usedSearchAttempt = attempt.isSearch;
+        if (remainingMs < 1_000) {
+          modelTimedOut = true;
+          break;
+        }
         const controller = new AbortController();
+        const onExternalAbort = () => controller.abort();
+        externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
         const targetTimeoutMs = attempt.isSearch
-          ? 10_000
+          ? 6_500
           : isCallMode
-            ? 9_000
+            ? 6_000
             : isComplexReasoning
-              ? 18_000
-              : 11_000;
+              ? 13_000
+              : 7_500;
         const timeoutMs = Math.min(targetTimeoutMs, remainingMs);
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        let timedOutThisAttempt = false;
+        const timer = setTimeout(() => {
+          timedOutThisAttempt = true;
+          controller.abort();
+        }, timeoutMs);
+
+        let res: Response | null = null;
         try {
           res = await fetch(endpoint, {
             method: 'POST',
@@ -843,13 +909,17 @@ aiRoutes.post(
           });
         } catch {
           res = null;
-          lastStatus = 502;
-          lastErrorMessage = 'AI upstream timed out or could not be reached.';
-          // On a search timeout, try non-search on the same model; otherwise jump straight to the next fast model.
+          if (externalSignal?.aborted) {
+            return { ok: false, model, status: 499, message: 'Superseded by faster model.', isTimeout: false };
+          }
+          modelStatus = 502;
+          modelError = 'AI upstream timed out or could not be reached.';
+          modelTimedOut = timedOutThisAttempt;
           if (attempt.isSearch) continue;
           break;
         } finally {
           clearTimeout(timer);
+          externalSignal?.removeEventListener('abort', onExternalAbort);
         }
 
         if (res.ok) {
@@ -861,79 +931,162 @@ aiRoutes.post(
             .join('')
             .trim();
           if (candidateText) {
-            replyJson = parsed;
-            replyText = candidateText;
-            break;
+            modelCooldownUntilMs.delete(model);
+            return {
+              ok: true,
+              model,
+              replyJson: parsed,
+              replyText: candidateText,
+              usedSearch: attempt.isSearch,
+            };
           }
-          // Empty reply (e.g. thinking consumed tokens or search conflict) — try next safer payload
-          lastStatus = 502;
+          modelStatus = 502;
           const finishReason = candidate?.finishReason ? ` (${candidate.finishReason})` : '';
-          lastErrorMessage = `No response text was generated for this request${finishReason}.`;
+          modelError = `No response text was generated for this request${finishReason}.`;
           continue;
         }
 
-        lastStatus = res.status;
+        modelStatus = res.status;
         try {
           const errJson = (await res.json()) as GeminiApiResponse;
           if (errJson.error?.message) {
-            lastErrorMessage = sanitizeUpstreamMsg(errJson.error.message);
+            modelError = sanitizeUpstreamMsg(errJson.error.message);
           }
         } catch {
           // Keep generic message
         }
 
-        // Unconditionally fall back from google_search to normal generation on ANY failure
         if (attempt.isSearch) {
           continue;
         }
-
-        // Always fall back to plain baseRequestBody if a thinkingConfig payload returns 400
         if (attempt.isThinking && res.status === 400) {
           continue;
         }
-
         break;
       }
 
-      if (replyJson && replyText) {
-        const sources = mode === 'chat' ? extractWebSources(replyJson, replyText) : [];
-        const queries = replyJson.candidates?.[0]?.groundingMetadata?.webSearchQueries ?? [];
+      recordModelFailure(model, modelStatus, modelError, modelTimedOut);
+      return {
+        ok: false,
+        model,
+        status: modelStatus,
+        message: modelError,
+        isTimeout: modelTimedOut,
+      };
+    };
 
-        return c.json({
-          reply: replyText,
-          model,
-          generatedAtMs: Date.now(),
-          sources,
-          usedWebSearch: usedSearchAttempt && (sources.length > 0 || queries.length > 0),
+    const respondSuccess = (winner: Extract<ModelAttemptResult, { ok: true }>) => {
+      const sources = mode === 'chat' ? extractWebSources(winner.replyJson, winner.replyText) : [];
+      const queries = winner.replyJson.candidates?.[0]?.groundingMetadata?.webSearchQueries ?? [];
+      return c.json({
+        reply: winner.replyText,
+        model: winner.model,
+        generatedAtMs: Date.now(),
+        sources,
+        usedWebSearch: winner.usedSearch && (sources.length > 0 || queries.length > 0),
+      });
+    };
+
+    // Fast staggered hedge race: launch primary model immediately; if it doesn't win quickly,
+    // race the fastest backup (gemini-3.5-flash-lite / next healthy model) in parallel and return first success.
+    const primaryModel = candidateModels[0];
+    const hedgeModel =
+      candidateModels.length > 1
+        ? candidateModels.find((m) => m !== primaryModel && m === 'gemini-3.5-flash-lite') ??
+          candidateModels[1]
+        : undefined;
+    const hedgeDelayMs = isCallMode ? 1_600 : wantsSearchOrMaps || isComplexReasoning ? 2_800 : 1_800;
+
+    const triedModels = new Set<string>();
+    if (primaryModel && hedgeModel) {
+      triedModels.add(primaryModel);
+      triedModels.add(hedgeModel);
+
+      const raceWinner = await new Promise<Extract<ModelAttemptResult, { ok: true }> | null>((resolve) => {
+        const primaryAbort = new AbortController();
+        const hedgeAbort = new AbortController();
+        let finished = false;
+        let pendingCount = 1;
+        let hedgeStarted = false;
+        let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const finishSuccess = (winner: Extract<ModelAttemptResult, { ok: true }>) => {
+          if (finished) return;
+          finished = true;
+          if (hedgeTimer) clearTimeout(hedgeTimer);
+          if (winner.model === primaryModel) {
+            hedgeAbort.abort();
+          } else {
+            primaryAbort.abort();
+          }
+          resolve(winner);
+        };
+
+        const handleFailure = (fail: Extract<ModelAttemptResult, { ok: false }>) => {
+          if (finished) return;
+          if (fail.status !== 499) {
+            lastStatus = fail.status;
+            lastErrorMessage = fail.message;
+            if (!firstModelError) {
+              firstModelError = `${fail.model} (${fail.status}): ${fail.message}`;
+            }
+          }
+          pendingCount -= 1;
+          if (fail.status === 401 || fail.status === 403) {
+            finished = true;
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            primaryAbort.abort();
+            hedgeAbort.abort();
+            resolve(null);
+            return;
+          }
+          if (!hedgeStarted) {
+            startHedge();
+          } else if (pendingCount <= 0) {
+            finished = true;
+            resolve(null);
+          }
+        };
+
+        const startHedge = () => {
+          if (finished || hedgeStarted) return;
+          hedgeStarted = true;
+          if (hedgeTimer) clearTimeout(hedgeTimer);
+          pendingCount += 1;
+          void runModel(hedgeModel, hedgeAbort.signal).then((result) => {
+            if (result.ok) finishSuccess(result);
+            else handleFailure(result);
+          });
+        };
+
+        hedgeTimer = setTimeout(startHedge, hedgeDelayMs);
+        void runModel(primaryModel, primaryAbort.signal).then((result) => {
+          if (result.ok) finishSuccess(result);
+          else handleFailure(result);
         });
-      }
+      });
 
+      if (raceWinner) {
+        return respondSuccess(raceWinner);
+      }
+    }
+
+    // Fallback walk for any remaining candidate models if the initial hedge race did not succeed
+    for (const model of candidateModels) {
+      if (triedModels.has(model)) continue;
+      if (lastStatus === 401 || lastStatus === 403) break;
+      if (Date.now() >= requestDeadlineMs - 1_000) break;
+
+      const result = await runModel(model);
+      if (result.ok) {
+        return respondSuccess(result);
+      }
+      lastStatus = result.status;
+      lastErrorMessage = result.message;
       if (!firstModelError) {
         firstModelError = `${model} (${lastStatus}): ${lastErrorMessage}`;
       }
-
-      const errLower = lastErrorMessage.toLowerCase();
-      const modelRejected =
-        lastStatus === 400 &&
-        (errLower.includes('no longer available') ||
-          errLower.includes('not found') ||
-          errLower.includes('deprecated') ||
-          errLower.includes('not supported') ||
-          errLower.includes('model'));
-
-      // Stop immediately on invalid API key (401/403). On 400/404/429/5xx or empty text, try next healthy model.
-      const isAuthFailure = lastStatus === 401 || lastStatus === 403;
-      const retryNextModel =
-        !isAuthFailure &&
-        (lastStatus === 400 ||
-          lastStatus === 404 ||
-          lastStatus === 429 ||
-          lastStatus === 500 ||
-          lastStatus === 502 ||
-          lastStatus === 503 ||
-          modelRejected ||
-          lastErrorMessage.startsWith('No response text was generated'));
-      if (!retryNextModel) {
+      if (lastStatus === 401 || lastStatus === 403) {
         break;
       }
     }
