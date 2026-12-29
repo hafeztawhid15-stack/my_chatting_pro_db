@@ -506,6 +506,70 @@ ownerRoutes.get(
   }
 );
 
+ownerRoutes.delete(
+  '/warnings/:warningId',
+  authMiddleware,
+  rateLimitMiddleware({
+    prefix: 'owner_delete_warning',
+    maxRequests: 30,
+    windowMs: 60_000,
+    blockMs: 120_000,
+    keyScope: 'ip_and_user',
+  }),
+  async (c) => {
+    const { auth, db, clientIp } = await assertOwnerAuthorized(c, 'owner.warning_delete');
+    const warningId = (c.req.param('warningId') ?? '').trim();
+    if (!warningId) {
+      throw new ApiError(400, 'invalid_warning_id', 'Warning ID is required.');
+    }
+
+    const deleted = await db.deleteOfficialWarningById(warningId);
+    if (!deleted) {
+      throw new ApiError(404, 'warning_not_found', 'Warning not found.');
+    }
+
+    await recordAuditLog(db, {
+      userId: auth.userId,
+      eventType: 'owner.warning_deleted',
+      outcome: 'success',
+      ip: clientIp,
+      meta: {
+        warningId,
+        targetUserId: deleted.user_id,
+      },
+    });
+
+    // Trigger realtime refresh of the target user's official "Tawhid Sheikh" chat
+    try {
+      const stub = c.env.USER_COORDINATOR.get(
+        c.env.USER_COORDINATOR.idFromName(deleted.user_id)
+      );
+      const pushPromise = stub.fetch('https://do.internal/internal/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventId: crypto.randomUUID(),
+          type: 'official.warning',
+          timestampMs: Date.now(),
+          payload: {
+            warningId,
+            deleted: true,
+          },
+        }),
+      });
+      try {
+        c.executionCtx.waitUntil(pushPromise.catch(() => undefined));
+      } catch {
+        await pushPromise.catch(() => undefined);
+      }
+    } catch {
+      // Deletion already succeeded in Supabase
+    }
+
+    return c.json({ ok: true, warningId });
+  }
+);
+
 ownerRoutes.post(
   '/users/:userId/suspend',
   authMiddleware,

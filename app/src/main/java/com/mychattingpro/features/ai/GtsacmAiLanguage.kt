@@ -122,8 +122,35 @@ data class AiModelOption(
     }
 }
 
+internal fun gtsacmUserStorageKey(userId: String): String? {
+    val clean = userId.trim()
+    if (clean.isEmpty()) return null
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(clean.toByteArray(Charsets.UTF_8))
+    return digest.take(12).joinToString("") { "%02x".format(it) }
+}
+
 class GtsacmAiSettingsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        clearLegacyUnscopedListPreview()
+    }
+
+    private fun clearLegacyUnscopedListPreview() {
+        if (prefs.contains(KEY_LAST_ACTIVITY_MS) || prefs.contains(KEY_LAST_PREVIEW) ||
+            prefs.contains(KEY_LAST_IS_CALL) || prefs.contains(KEY_LAST_IS_USER) ||
+            prefs.contains(KEY_LAST_STATUS)
+        ) {
+            prefs.edit()
+                .remove(KEY_LAST_ACTIVITY_MS)
+                .remove(KEY_LAST_PREVIEW)
+                .remove(KEY_LAST_IS_CALL)
+                .remove(KEY_LAST_IS_USER)
+                .remove(KEY_LAST_STATUS)
+                .apply()
+        }
+    }
 
     fun loadLanguageCode(): String {
         return prefs.getString(KEY_AI_LANGUAGE, AiLanguageOption.CODE_AUTO)
@@ -158,39 +185,43 @@ class GtsacmAiSettingsStore(context: Context) {
         prefs.edit().putString(KEY_AI_MODEL_ID, valid).apply()
     }
 
-    fun loadListPreview(): AiListPreview {
+    fun loadListPreview(userId: String): AiListPreview {
+        val userKey = gtsacmUserStorageKey(userId) ?: return AiListPreview()
         return AiListPreview(
-            lastActivityAtMs = prefs.getLong(KEY_LAST_ACTIVITY_MS, 0L),
-            lastMessagePreview = prefs.getString(KEY_LAST_PREVIEW, "").orEmpty(),
-            isCallSession = prefs.getBoolean(KEY_LAST_IS_CALL, false),
-            lastMessageIsUser = prefs.getBoolean(KEY_LAST_IS_USER, false),
-            lastMessageStatus = prefs.getString(KEY_LAST_STATUS, "READ").orEmpty().ifBlank { "READ" }
+            lastActivityAtMs = prefs.getLong("${KEY_LAST_ACTIVITY_MS}_$userKey", 0L),
+            lastMessagePreview = prefs.getString("${KEY_LAST_PREVIEW}_$userKey", "").orEmpty(),
+            isCallSession = prefs.getBoolean("${KEY_LAST_IS_CALL}_$userKey", false),
+            lastMessageIsUser = prefs.getBoolean("${KEY_LAST_IS_USER}_$userKey", false),
+            lastMessageStatus = prefs.getString("${KEY_LAST_STATUS}_$userKey", "READ").orEmpty().ifBlank { "READ" }
         )
     }
 
     fun saveListPreview(
+        userId: String,
         lastActivityAtMs: Long,
         lastMessagePreview: String,
         isCallSession: Boolean,
         lastMessageIsUser: Boolean = false,
         lastMessageStatus: String = "READ"
     ) {
+        val userKey = gtsacmUserStorageKey(userId) ?: return
         prefs.edit()
-            .putLong(KEY_LAST_ACTIVITY_MS, lastActivityAtMs.coerceAtLeast(0L))
-            .putString(KEY_LAST_PREVIEW, lastMessagePreview.take(120))
-            .putBoolean(KEY_LAST_IS_CALL, isCallSession)
-            .putBoolean(KEY_LAST_IS_USER, lastMessageIsUser)
-            .putString(KEY_LAST_STATUS, lastMessageStatus)
+            .putLong("${KEY_LAST_ACTIVITY_MS}_$userKey", lastActivityAtMs.coerceAtLeast(0L))
+            .putString("${KEY_LAST_PREVIEW}_$userKey", lastMessagePreview.take(120))
+            .putBoolean("${KEY_LAST_IS_CALL}_$userKey", isCallSession)
+            .putBoolean("${KEY_LAST_IS_USER}_$userKey", lastMessageIsUser)
+            .putString("${KEY_LAST_STATUS}_$userKey", lastMessageStatus)
             .apply()
     }
 
-    fun clearListPreview() {
+    fun clearListPreview(userId: String) {
+        val userKey = gtsacmUserStorageKey(userId) ?: return
         prefs.edit()
-            .remove(KEY_LAST_ACTIVITY_MS)
-            .remove(KEY_LAST_PREVIEW)
-            .remove(KEY_LAST_IS_CALL)
-            .remove(KEY_LAST_IS_USER)
-            .remove(KEY_LAST_STATUS)
+            .remove("${KEY_LAST_ACTIVITY_MS}_$userKey")
+            .remove("${KEY_LAST_PREVIEW}_$userKey")
+            .remove("${KEY_LAST_IS_CALL}_$userKey")
+            .remove("${KEY_LAST_IS_USER}_$userKey")
+            .remove("${KEY_LAST_STATUS}_$userKey")
             .apply()
     }
 

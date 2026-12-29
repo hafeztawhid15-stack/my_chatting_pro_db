@@ -904,4 +904,10 @@
     <string name="owner_warnings_user_reply_label">ইউজারের রিপ্লাই</string>
     <string name="owner_warnings_tap_photo_hint">বড় করে দেখতে ছবিতে ক্লিক করুন</string>
     <string name="owner_warnings_sent_label">পাঠানো সতর্কবার্তা</string>
+    <string name="owner_warning_reply_btn">রিপ্লাই</string>
+    <string name="owner_warning_delete_btn">ডিলিট</string>
+    <string name="owner_warning_delete_title">সতর্কবার্তা ডিলিট করবেন?</string>
+    <string name="owner_warning_delete_desc">এটি %1$s-এর এই সতর্কবার্তা এবং রিপ্লাই অ্যাপ ইউজ মনিটর ও তার অফিশিয়াল চ্যাট—দুই জায়গা থেকেই মুছে ফেলবে।</string>
+    <string name="owner_warning_delete_confirm">ডিলিট করুন</string>
+    <string name="owner_warning_deleted_notice">সতর্কবার্তা ডিলিট করা হয়েছে।</string>
 </resources>

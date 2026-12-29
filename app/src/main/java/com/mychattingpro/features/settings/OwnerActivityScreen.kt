@@ -113,6 +113,7 @@ fun OwnerActivityScreen(
     var suspendTarget by remember { mutableStateOf<SuspendTarget?>(null) }
     var unsuspendTarget by remember { mutableStateOf<UnsuspendTarget?>(null) }
     var unbanPhoneTarget by remember { mutableStateOf<UnbanPhoneTarget?>(null) }
+    var deleteWarningTarget by remember { mutableStateOf<com.mychattingpro.core.network.OwnerWarningItemDto?>(null) }
     var previewWarningBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 
     var hasInitialized by rememberSaveable { mutableStateOf(false) }
@@ -934,7 +935,18 @@ fun OwnerActivityScreen(
                                 OwnerWarningReplyCard(
                                     item = warningItem,
                                     language = language,
-                                    onOpenPhoto = { bmp -> previewWarningBitmap = bmp }
+                                    isBusy = uiState.isModeratingUserId != null || uiState.isUnbanningKey != null,
+                                    onOpenPhoto = { bmp -> previewWarningBitmap = bmp },
+                                    onReplyClick = {
+                                        warnTarget = WarnTarget(
+                                            userId = warningItem.userId,
+                                            displayName = warningItem.userDisplayName,
+                                            reportId = warningItem.reportId
+                                        )
+                                    },
+                                    onDeleteClick = {
+                                        deleteWarningTarget = warningItem
+                                    }
                                 )
                             }
                         }
@@ -1002,6 +1014,41 @@ fun OwnerActivityScreen(
             unbanPhoneTarget = null
         }
     )
+
+    deleteWarningTarget?.let { target ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (uiState.isModeratingUserId == null) deleteWarningTarget = null },
+            title = { Text(stringResource(R.string.owner_warning_delete_title)) },
+            text = { Text(stringResource(R.string.owner_warning_delete_desc, target.userDisplayName)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteOwnerWarning(target.id)
+                        deleteWarningTarget = null
+                    },
+                    enabled = uiState.isModeratingUserId == null,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("owner_warning_delete_confirm")
+                ) {
+                    Text(stringResource(R.string.owner_warning_delete_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteWarningTarget = null },
+                    enabled = uiState.isModeratingUserId == null,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 
     previewWarningBitmap?.let { bmp ->
         FullScreenBitmapPreviewDialog(

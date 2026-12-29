@@ -166,18 +166,19 @@ fun ChatsScreen(
         }
     }
 
+    val currentUserId = session?.userId.orEmpty()
     val aiSettingsStore = remember(context) { GtsacmAiSettingsStore(context) }
-    var aiListPreview by remember { mutableStateOf(aiSettingsStore.loadListPreview()) }
+    var aiListPreview by remember(currentUserId) { mutableStateOf(aiSettingsStore.loadListPreview(currentUserId)) }
 
-    DisposableEffect(lifecycleOwner, aiSettingsStore) {
+    DisposableEffect(lifecycleOwner, aiSettingsStore, currentUserId) {
         val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-            aiListPreview = aiSettingsStore.loadListPreview()
+            aiListPreview = aiSettingsStore.loadListPreview(currentUserId)
         }
         aiSettingsStore.registerChangeListener(prefListener)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refresh()
-                aiListPreview = aiSettingsStore.loadListPreview()
+                aiListPreview = aiSettingsStore.loadListPreview(currentUserId)
                 hasPostNotifPermission = AppNotificationManager.hasNotificationPermission(context)
                 canUseFullScreenCalls = AppNotificationManager.canUseFullScreenIntent(context)
                 ignoringBattery = AppNotificationManager.isIgnoringBatteryOptimizations(context)

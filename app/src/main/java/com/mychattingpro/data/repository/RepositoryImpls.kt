@@ -1603,6 +1603,14 @@ class OwnerRepositoryImpl(
         api.getOwnerWarnings(ownerKey).warnings
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
+    override suspend fun deleteOwnerWarning(
+        ownerKey: String,
+        warningId: String
+    ): Result<Unit> = runCatching {
+        api.deleteOwnerWarning(ownerKey, warningId)
+        Unit
+    }.recoverCatching { throw AppException(errorMapper.map(it)) }
+
     override suspend fun suspendUser(
         ownerKey: String,
         targetUserId: String,

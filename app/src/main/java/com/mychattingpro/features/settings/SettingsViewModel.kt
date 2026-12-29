@@ -1109,6 +1109,38 @@ class SettingsViewModel(
             }
     }
 
+    fun deleteOwnerWarning(warningId: String) {
+        if (_uiState.value.isModeratingUserId != null) return
+        _uiState.value = _uiState.value.copy(isModeratingUserId = warningId, ownerError = null, ownerNotice = null)
+        viewModelScope.launch {
+            val key = resolveOwnerKey() ?: run {
+                _uiState.value = _uiState.value.copy(
+                    hasSavedOwnerKey = false,
+                    isModeratingUserId = null,
+                    ownerError = AppError.InvalidOwnerKey
+                )
+                return@launch
+            }
+            ownerRepository.deleteOwnerWarning(key, warningId)
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(
+                        isModeratingUserId = null,
+                        ownerWarnings = _uiState.value.ownerWarnings.filterNot { it.id == warningId },
+                        ownerNotice = lStr(R.string.owner_warning_deleted_notice)
+                    )
+                }
+                .onFailure { throwable ->
+                    val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                    val cleared = handleOwnerKeyFailure(appErr)
+                    _uiState.value = _uiState.value.copy(
+                        hasSavedOwnerKey = !cleared && _uiState.value.hasSavedOwnerKey,
+                        isModeratingUserId = null,
+                        ownerError = appErr
+                    )
+                }
+        }
+    }
+
     fun updateOwnerReportsFilter(filter: String) {
         val clean = when (filter) {
             "reviewed", "resolved", "dismissed", "all" -> filter
@@ -1366,6 +1398,7 @@ class SettingsViewModel(
                 hasSavedOwnerKey = false,
                 ownerActivity = null,
                 ownerReportsSnapshot = null,
+                ownerWarnings = emptyList(),
                 ownerBannedPhonesSnapshot = null,
                 ownerActiveTab = 0,
                 ownerUsersFilter = "all",

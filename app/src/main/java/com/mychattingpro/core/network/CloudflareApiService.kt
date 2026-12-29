@@ -361,5 +361,11 @@ interface CloudflareApiService {
     suspend fun getOwnerWarnings(
         @Header("X-Owner-Key") ownerKey: String
     ): OwnerWarningsResponseDto
+
+    @retrofit2.http.DELETE("v1/owner/warnings/{warningId}")
+    suspend fun deleteOwnerWarning(
+        @Header("X-Owner-Key") ownerKey: String,
+        @Path("warningId") warningId: String
+    )
 }
 

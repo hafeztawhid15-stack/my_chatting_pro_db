@@ -904,4 +904,10 @@
     <string name="owner_warnings_user_reply_label">User reply</string>
     <string name="owner_warnings_tap_photo_hint">Tap photo to view full size</string>
     <string name="owner_warnings_sent_label">Warning sent</string>
+    <string name="owner_warning_reply_btn">Reply</string>
+    <string name="owner_warning_delete_btn">Delete</string>
+    <string name="owner_warning_delete_title">Delete warning?</string>
+    <string name="owner_warning_delete_desc">This will remove this warning and reply for %1$s from both Owner Monitor and their official chat.</string>
+    <string name="owner_warning_delete_confirm">Delete</string>
+    <string name="owner_warning_deleted_notice">Warning deleted.</string>
 </resources>

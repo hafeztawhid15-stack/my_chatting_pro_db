@@ -2515,6 +2515,17 @@ export class SupabaseDatabase implements DatabaseClient {
     );
   }
 
+  async deleteOfficialWarningById(warningId: string): Promise<{ id: string; user_id: string } | null> {
+    const rows = await this.requestJson<Array<{ id: string; user_id: string }>>(
+      `/official_warnings?id=eq.${this.enc(warningId)}`,
+      {
+        method: 'DELETE',
+        headers: this.headers({ Prefer: 'return=representation' }),
+      }
+    );
+    return rows[0] ?? null;
+  }
+
   async listOfficialWarningsForUser(
     userId: string,
     limit = 100,

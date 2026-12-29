@@ -112,6 +112,11 @@ interface OwnerRepository {
         ownerKey: String
     ): Result<List<com.mychattingpro.core.network.OwnerWarningItemDto>> = Result.success(emptyList())
 
+    suspend fun deleteOwnerWarning(
+        ownerKey: String,
+        warningId: String
+    ): Result<Unit> = Result.success(Unit)
+
     suspend fun suspendUser(
         ownerKey: String,
         targetUserId: String,

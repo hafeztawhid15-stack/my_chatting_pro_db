@@ -80,8 +80,23 @@ object GtsacmAiMediaHelper {
         encodeDefaults = true
     }
 
-    suspend fun loadSessionsState(context: Context): AiSessionsState = withContext(Dispatchers.IO) {
-        val sessionsFile = File(context.filesDir, SESSIONS_FILE)
+    private fun sessionsFileFor(context: Context, userKey: String): File =
+        File(context.filesDir, "gtsacm_ai_sessions_$userKey.json")
+
+    private fun thumbsDirFor(context: Context, userKey: String): File =
+        File(context.filesDir, "gtsacm_ai_thumbs_$userKey")
+
+    private fun purgeLegacyUnscopedFiles(context: Context) {
+        runCatching { File(context.filesDir, SESSIONS_FILE).delete() }
+        runCatching { File(context.filesDir, LEGACY_HISTORY_FILE).delete() }
+        runCatching { File(context.filesDir, THUMBS_DIR).deleteRecursively() }
+    }
+
+    suspend fun loadSessionsState(context: Context, userId: String): AiSessionsState = withContext(Dispatchers.IO) {
+        // Delete legacy unscoped AI files so no previous account's private chat can ever leak into another account
+        purgeLegacyUnscopedFiles(context)
+        val userKey = gtsacmUserStorageKey(userId) ?: return@withContext AiSessionsState()
+        val sessionsFile = sessionsFileFor(context, userKey)
         if (sessionsFile.exists()) {
             val loaded = runCatching {
                 val raw = sessionsFile.readText()
@@ -95,41 +110,11 @@ object GtsacmAiMediaHelper {
                 return@withContext AiSessionsState(activeSessionId = activeId, sessions = sorted)
             }
         }
-
-        // Seamless migration from legacy single-chat file if present
-        val legacyFile = File(context.filesDir, LEGACY_HISTORY_FILE)
-        if (legacyFile.exists()) {
-            val legacyMessages = runCatching {
-                val raw = legacyFile.readText()
-                if (raw.isBlank()) emptyList() else json.decodeFromString<List<AiChatMessage>>(raw)
-            }.getOrDefault(emptyList())
-            if (legacyMessages.isNotEmpty()) {
-                val firstUser = legacyMessages.firstOrNull { it.isUser }
-                val autoTitle = buildSessionTitle(
-                    text = firstUser?.text.orEmpty(),
-                    isVideo = firstUser?.isVideo == true,
-                    hasMedia = firstUser?.thumbnailPath != null
-                )
-                val migratedSession = AiChatSession(
-                    title = autoTitle,
-                    messages = legacyMessages.takeLast(MAX_MESSAGES_PER_SESSION),
-                    createdAtMs = legacyMessages.firstOrNull()?.timestampMs ?: System.currentTimeMillis(),
-                    updatedAtMs = legacyMessages.lastOrNull()?.timestampMs ?: System.currentTimeMillis()
-                )
-                val state = AiSessionsState(
-                    activeSessionId = migratedSession.id,
-                    sessions = listOf(migratedSession)
-                )
-                saveSessionsState(context, state)
-                runCatching { legacyFile.delete() }
-                return@withContext state
-            }
-        }
-
         AiSessionsState()
     }
 
-    suspend fun saveSessionsState(context: Context, state: AiSessionsState) = withContext(Dispatchers.IO) {
+    suspend fun saveSessionsState(context: Context, userId: String, state: AiSessionsState) = withContext(Dispatchers.IO) {
+        val userKey = gtsacmUserStorageKey(userId) ?: return@withContext
         val trimmedSessions = state.sessions
             .sortedByDescending { it.updatedAtMs }
             .take(MAX_SESSIONS_SAVED)
@@ -145,7 +130,7 @@ object GtsacmAiMediaHelper {
         } ?: state.activeSessionId
         val normalized = AiSessionsState(activeSessionId = activeId, sessions = trimmedSessions)
         runCatching {
-            File(context.filesDir, SESSIONS_FILE).writeText(json.encodeToString(normalized))
+            sessionsFileFor(context, userKey).writeText(json.encodeToString(normalized))
         }
         val latest = trimmedSessions.firstOrNull()
         val store = GtsacmAiSettingsStore(context)
@@ -156,6 +141,7 @@ object GtsacmAiMediaHelper {
                 ?.trim()
                 .orEmpty()
             store.saveListPreview(
+                userId = userId,
                 lastActivityAtMs = latest.updatedAtMs,
                 lastMessagePreview = preview,
                 isCallSession = latest.isCallSession,
@@ -163,7 +149,7 @@ object GtsacmAiMediaHelper {
                 lastMessageStatus = lastMsg?.deliveryStatus ?: "READ"
             )
         } else {
-            store.clearListPreview()
+            store.clearListPreview(userId)
         }
     }
 
@@ -173,11 +159,14 @@ object GtsacmAiMediaHelper {
         }
     }
 
-    suspend fun clearAllSessionsAndThumbs(context: Context) = withContext(Dispatchers.IO) {
-        runCatching { File(context.filesDir, SESSIONS_FILE).delete() }
-        runCatching { File(context.filesDir, LEGACY_HISTORY_FILE).delete() }
-        runCatching { File(context.filesDir, THUMBS_DIR).deleteRecursively() }
-        GtsacmAiSettingsStore(context).clearListPreview()
+    suspend fun clearAllSessionsAndThumbs(context: Context, userId: String) = withContext(Dispatchers.IO) {
+        purgeLegacyUnscopedFiles(context)
+        val userKey = gtsacmUserStorageKey(userId)
+        if (userKey != null) {
+            runCatching { sessionsFileFor(context, userKey).delete() }
+            runCatching { thumbsDirFor(context, userKey).deleteRecursively() }
+        }
+        GtsacmAiSettingsStore(context).clearListPreview(userId)
     }
 
     fun buildSessionTitle(
@@ -199,12 +188,12 @@ object GtsacmAiMediaHelper {
         }
     }
 
-    suspend fun prepareMedia(context: Context, staged: StagedAiMedia): PreparedAiMedia =
+    suspend fun prepareMedia(context: Context, staged: StagedAiMedia, userId: String): PreparedAiMedia =
         withContext(Dispatchers.IO) {
             if (staged.isVideo) {
-                prepareVideoFrames(context, staged.uri)
+                prepareVideoFrames(context, staged.uri, userId)
             } else {
-                prepareSingleImage(context, staged.uri)
+                prepareSingleImage(context, staged.uri, userId)
             }
         }
 
@@ -219,12 +208,12 @@ object GtsacmAiMediaHelper {
             base64
         }
 
-    private fun prepareSingleImage(context: Context, uri: Uri): PreparedAiMedia {
+    private fun prepareSingleImage(context: Context, uri: Uri, userId: String): PreparedAiMedia {
         val decoded = decodeScaledBitmap(context, uri, maxDim = 1024)
             ?: throw IllegalStateException("Could not read image")
         val rotated = applyExifRotationIfNeeded(context, uri, decoded)
         val base64 = bitmapToJpegBase64(rotated, maxDim = 1024, quality = 78)
-        val thumbPath = saveThumbnail(context, rotated, maxDim = 420)
+        val thumbPath = saveThumbnail(context, rotated, maxDim = 420, userId = userId)
         if (rotated !== decoded) decoded.recycle()
         rotated.recycle()
 
@@ -241,7 +230,7 @@ object GtsacmAiMediaHelper {
         )
     }
 
-    private fun prepareVideoFrames(context: Context, uri: Uri): PreparedAiMedia {
+    private fun prepareVideoFrames(context: Context, uri: Uri, userId: String): PreparedAiMedia {
         val retriever = MediaMetadataRetriever()
         val attachments = mutableListOf<AiAttachmentDto>()
         var thumbnailPath: String? = null
@@ -279,7 +268,7 @@ object GtsacmAiMediaHelper {
                     )
                 )
                 if (index == 0) {
-                    thumbnailPath = saveThumbnail(context, scaled, maxDim = 420)
+                    thumbnailPath = saveThumbnail(context, scaled, maxDim = 420, userId = userId)
                 }
                 if (scaled !== rawFrame) scaled.recycle()
                 rawFrame.recycle()
@@ -308,9 +297,10 @@ object GtsacmAiMediaHelper {
         return Base64.encodeToString(bytes, Base64.NO_WRAP)
     }
 
-    private fun saveThumbnail(context: Context, bitmap: Bitmap, maxDim: Int): String? {
+    private fun saveThumbnail(context: Context, bitmap: Bitmap, maxDim: Int, userId: String): String? {
+        val userKey = gtsacmUserStorageKey(userId) ?: return null
         return runCatching {
-            val dir = File(context.filesDir, THUMBS_DIR).apply { mkdirs() }
+            val dir = thumbsDirFor(context, userKey).apply { mkdirs() }
             val file = File(dir, "thumb_${UUID.randomUUID()}.jpg")
             val scaled = scaleBitmapDown(bitmap, maxDim)
             FileOutputStream(file).use { stream ->

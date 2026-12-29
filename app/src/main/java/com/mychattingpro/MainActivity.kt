@@ -1125,11 +1125,14 @@ private fun MyChattingProNavRoot(
         }
 
         composable<AppRoute.GtsacmAiChat> {
+            val currentUserId = session?.userId.orEmpty()
             val aiVm: GtsacmAiViewModel = viewModel(
+                key = "gtsacm_ai_chat_$currentUserId",
                 factory = singleVmFactory {
                     GtsacmAiViewModel(
                         appContext = container.appContext,
                         apiService = container.networkModule.apiService,
+                        userId = currentUserId,
                         currentLanguage = { container.prefsStore.latestLanguage },
                         networkMonitor = container.networkModule.networkMonitor
                     )
@@ -1149,6 +1152,7 @@ private fun MyChattingProNavRoot(
 
         composable<AppRoute.GtsacmAiCall> { backStackEntry ->
             val route = backStackEntry.toRoute<AppRoute.GtsacmAiCall>()
+            val currentUserId = session?.userId.orEmpty()
             val prefs by container.prefsStore.preferencesFlow.collectAsStateWithLifecycle(
                 initialValue = AppPreferences(
                     language = container.prefsStore.latestLanguage,
@@ -1156,10 +1160,12 @@ private fun MyChattingProNavRoot(
                 )
             )
             val aiVm: GtsacmAiViewModel = viewModel(
+                key = "gtsacm_ai_call_$currentUserId",
                 factory = singleVmFactory {
                     GtsacmAiViewModel(
                         appContext = container.appContext,
                         apiService = container.networkModule.apiService,
+                        userId = currentUserId,
                         currentLanguage = { container.prefsStore.latestLanguage },
                         networkMonitor = container.networkModule.networkMonitor
                     )

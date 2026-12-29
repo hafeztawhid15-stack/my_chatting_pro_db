@@ -34,6 +34,7 @@ enum class AiThinkingStatus {
 class GtsacmAiViewModel(
     private val appContext: Context,
     private val apiService: CloudflareApiService,
+    private val userId: String,
     private val currentLanguage: () -> AppLanguage = { AppLanguage.BENGALI },
     private val networkMonitor: NetworkMonitor? = null
 ) : ViewModel() {
@@ -92,7 +93,7 @@ class GtsacmAiViewModel(
 
     init {
         viewModelScope.launch {
-            val loaded = GtsacmAiMediaHelper.loadSessionsState(appContext)
+            val loaded = GtsacmAiMediaHelper.loadSessionsState(appContext, userId)
             _sessions.value = loaded.sessions
             _activeSessionId.value = loaded.activeSessionId
             val active = loaded.sessions.firstOrNull { it.id == loaded.activeSessionId }
@@ -162,6 +163,7 @@ class GtsacmAiViewModel(
         viewModelScope.launch {
             GtsacmAiMediaHelper.saveSessionsState(
                 appContext,
+                userId,
                 AiSessionsState(activeSessionId = null, sessions = _sessions.value)
             )
         }
@@ -178,6 +180,7 @@ class GtsacmAiViewModel(
         viewModelScope.launch {
             GtsacmAiMediaHelper.saveSessionsState(
                 appContext,
+                userId,
                 AiSessionsState(activeSessionId = target.id, sessions = _sessions.value)
             )
         }
@@ -196,6 +199,7 @@ class GtsacmAiViewModel(
         viewModelScope.launch {
             GtsacmAiMediaHelper.saveSessionsState(
                 appContext,
+                userId,
                 AiSessionsState(activeSessionId = _activeSessionId.value, sessions = updated)
             )
         }
@@ -220,6 +224,7 @@ class GtsacmAiViewModel(
             GtsacmAiMediaHelper.deleteThumbnails(thumbsToDelete)
             GtsacmAiMediaHelper.saveSessionsState(
                 appContext,
+                userId,
                 AiSessionsState(activeSessionId = _activeSessionId.value, sessions = remaining)
             )
         }
@@ -246,7 +251,7 @@ class GtsacmAiViewModel(
             var activeSessionIdForStatus: String? = null
             var userMsgIdForStatus: String? = null
             try {
-                val prepared = media?.let { GtsacmAiMediaHelper.prepareMedia(appContext, it) }
+                val prepared = media?.let { GtsacmAiMediaHelper.prepareMedia(appContext, it, userId) }
                 val userMsg = AiChatMessage(
                     isUser = true,
                     text = text,
@@ -325,6 +330,7 @@ class GtsacmAiViewModel(
                 _sessions.value = updatedSessionsWithUser
                 GtsacmAiMediaHelper.saveSessionsState(
                     appContext,
+                    userId,
                     AiSessionsState(activeSessionId = sessionId, sessions = updatedSessionsWithUser)
                 )
 
@@ -392,6 +398,7 @@ class GtsacmAiViewModel(
                 }
                 GtsacmAiMediaHelper.saveSessionsState(
                     appContext,
+                    userId,
                     AiSessionsState(activeSessionId = _activeSessionId.value, sessions = finalSessions)
                 )
             } catch (t: Throwable) {
@@ -433,6 +440,7 @@ class GtsacmAiViewModel(
         }
         GtsacmAiMediaHelper.saveSessionsState(
             appContext,
+            userId,
             AiSessionsState(activeSessionId = _activeSessionId.value, sessions = updatedSessions)
         )
     }
@@ -521,6 +529,7 @@ class GtsacmAiViewModel(
             }
             GtsacmAiMediaHelper.saveSessionsState(
                 appContext,
+                userId,
                 AiSessionsState(activeSessionId = _activeSessionId.value, sessions = finalSessions)
             )
         } catch (t: Throwable) {
@@ -671,6 +680,7 @@ class GtsacmAiViewModel(
         viewModelScope.launch {
             GtsacmAiMediaHelper.saveSessionsState(
                 appContext,
+                userId,
                 AiSessionsState(activeSessionId = _activeSessionId.value, sessions = updatedList)
             )
         }
@@ -709,7 +719,7 @@ class GtsacmAiViewModel(
             _messages.value = emptyList()
             _stagedMedia.value = null
             _errorMessage.value = null
-            GtsacmAiMediaHelper.clearAllSessionsAndThumbs(appContext)
+            GtsacmAiMediaHelper.clearAllSessionsAndThumbs(appContext, userId)
         }
     }
 
