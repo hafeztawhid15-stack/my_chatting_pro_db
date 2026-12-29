@@ -425,6 +425,12 @@ fun CallScreen(
                     .testTag("call_primary_video_surface")
             )
 
+            // 6-design animated perimeter ring light (100% local screen light, rendered behind PiP controls)
+            RingLightOverlay(
+                style = state.ringLightStyle,
+                alpha = ringLightAlpha
+            )
+
             // Floating draggable & clickable PiP window
             val showPipWindow = state.isCameraOn || isLocalVideoPrimary
             if (showPipWindow) {
@@ -432,9 +438,9 @@ fun CallScreen(
                     val density = LocalDensity.current
                     val pipWidth = 114.dp
                     val pipHeight = 160.dp
-                    val edgeMarginPx = with(density) { 16.dp.toPx() }
-                    val topClearancePx = with(density) { 42.dp.toPx() }
-                    val bottomClearancePx = with(density) { 124.dp.toPx() }
+                    val edgeMarginPx = with(density) { (if (isRingLightActive) 30.dp else 16.dp).toPx() }
+                    val topClearancePx = with(density) { (if (isRingLightActive) 48.dp else 42.dp).toPx() }
+                    val bottomClearancePx = with(density) { (if (isRingLightActive) 132.dp else 124.dp).toPx() }
                     val pipWidthPx = with(density) { pipWidth.toPx() }
                     val pipHeightPx = with(density) { pipHeight.toPx() }
                     val maxWidthPx = with(density) { maxWidth.toPx() }
@@ -495,12 +501,6 @@ fun CallScreen(
                 }
             }
         }
-
-        // 6-design animated perimeter ring light (Normal, Ramadan, Birthday, RGB Neon, Rose Love, Golden Sun)
-        RingLightOverlay(
-            style = state.ringLightStyle,
-            alpha = ringLightAlpha
-        )
 
         // Transient ring light style badge pill shown when toggling or swiping designs
         AnimatedVisibility(

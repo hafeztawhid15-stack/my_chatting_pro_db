@@ -2,6 +2,9 @@ package com.mychattingpro.features.ai
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.speech.RecognizerIntent
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -69,8 +73,6 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -993,6 +995,24 @@ private fun AiMessageBubble(
     onToggleSpeak: () -> Unit
 ) {
     val isUser = message.isUser
+    val bubbleContext = LocalContext.current
+    var justCopied by remember(message.id) { mutableStateOf(false) }
+    LaunchedEffect(justCopied) {
+        if (justCopied) {
+            kotlinx.coroutines.delay(1_500L)
+            justCopied = false
+        }
+    }
+    val copyActionLabel = stringResource(R.string.action_copy)
+    val copiedToastText = stringResource(R.string.msg_copied)
+    fun copyMessageText() {
+        val clipboard = bubbleContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboard != null && message.text.isNotBlank()) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("gtsacm_ai_message", message.text))
+            justCopied = true
+            Toast.makeText(bubbleContext, copiedToastText, Toast.LENGTH_SHORT).show()
+        }
+    }
     val localThumbBitmap = remember(message.thumbnailPath) {
         message.thumbnailPath?.let { path ->
             val file = File(path)
@@ -1121,34 +1141,70 @@ private fun AiMessageBubble(
                         }
                     }
                 }
-                if (!isUser && message.text.isNotBlank()) {
+                if (message.text.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
+                    val actionTint = if (isUser) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onToggleSpeak)
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
-                            contentDescription = stringResource(
-                                if (isSpeaking) R.string.gtsacm_ai_stop_speaking
-                                else R.string.gtsacm_ai_speak_reply
-                            ),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (isSpeaking) R.string.gtsacm_ai_stop_speaking
-                                else R.string.gtsacm_ai_speak_reply
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        if (!isUser) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onToggleSpeak)
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                    contentDescription = stringResource(
+                                        if (isSpeaking) R.string.gtsacm_ai_stop_speaking
+                                        else R.string.gtsacm_ai_speak_reply
+                                    ),
+                                    tint = actionTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (isSpeaking) R.string.gtsacm_ai_stop_speaking
+                                        else R.string.gtsacm_ai_speak_reply
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = actionTint,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = ::copyMessageText)
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .testTag("gtsacm_ai_copy_message_${message.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                contentDescription = copyActionLabel,
+                                tint = actionTint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = copyActionLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = actionTint,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(4.dp))

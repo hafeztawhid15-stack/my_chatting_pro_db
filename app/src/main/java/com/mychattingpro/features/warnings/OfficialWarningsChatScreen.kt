@@ -34,8 +34,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Reply
@@ -367,6 +369,10 @@ fun OfficialWarningsChatScreen(
                             replyTarget = null
                             expandedWarningId = null
                             loadWarnings(markRead = true)
+                        } else if (e.code() == 404) {
+                            replyTarget = null
+                            expandedWarningId = null
+                            loadWarnings(markRead = true)
                         } else if (e.code() == 413) {
                             Toast.makeText(
                                 context,
@@ -665,7 +671,9 @@ private fun OneTimeReplyDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(

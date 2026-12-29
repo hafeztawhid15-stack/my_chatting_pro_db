@@ -24,7 +24,8 @@ export type RealtimeEventType =
   | 'safety.block_changed'
   | 'conversation.updated'
   | 'owner.report_new'
-  | 'system.maintenance';
+  | 'system.maintenance'
+  | 'official.warning';
 
 export interface RealtimeEnvelope<T = Record<string, unknown>> {
   eventId: string;
