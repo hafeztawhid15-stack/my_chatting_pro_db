@@ -1052,7 +1052,10 @@ private fun AiMessageBubble(
         }
     }
     val resolvedMessageParts = remember(message.id, message.text, message.projectBundle) {
-        if (!isUser && message.projectBundle == null && message.text.contains("```gtsacm_project")) {
+        if (!isUser && message.projectBundle == null &&
+            (message.text.contains("```gtsacm_project") ||
+                (message.text.contains("```json") && message.text.contains("\"files\"")))
+        ) {
             GtsacmAiProjectHelper.extractProjectFromReply(message.text)
         } else {
             message.text to message.projectBundle

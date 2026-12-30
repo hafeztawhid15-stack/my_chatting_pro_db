@@ -993,7 +993,11 @@ class GtsacmAiViewModel(
     private fun isLikelyProjectBuildPrompt(raw: String): Boolean {
         val lower = raw.lowercase(Locale.ROOT).trim()
         if (lower.isEmpty()) return false
-        return PROJECT_BUILD_KEYWORDS.any { lower.contains(it) }
+        if (PROJECT_BUILD_KEYWORDS.any { lower.contains(it) }) return true
+        val hasExplicitMediaGen = EXPLICIT_MEDIA_GEN_REGEX.containsMatchIn(lower)
+        if (hasExplicitMediaGen) return false
+        return PROJECT_BUILD_VERB_REGEX.containsMatchIn(lower) &&
+            PROJECT_BUILD_NOUN_REGEX.containsMatchIn(lower)
     }
 
     private fun isLikelyCodeQuery(raw: String): Boolean {
@@ -1144,22 +1148,36 @@ class GtsacmAiViewModel(
             "শতকরা", "ভগ্নাংশ", "ত্রিকোণমিতি", "ক্যালকুলাস", "পরিসংখ্যান", "সমাধান",
             "गणित", "समीकरण", "हल"
         )
+        private val EXPLICIT_MEDIA_GEN_REGEX = Regex(
+            "(\\b(generate|create|make|draw)\\s+(an?\\s+)?(image|photo|picture|logo|poster|banner|video|reel|clip)\\b|ছবি\\s*(বানা|তৈরি|তৈরী|আঁক|এঁকে)|ভিডিও\\s*(বানা|তৈরি|তৈরী|এডিট)|লোগো\\s*(বানা|তৈরি)|পোস্টার\\s*(বানা|তৈরি))",
+            RegexOption.IGNORE_CASE
+        )
+        private val PROJECT_BUILD_VERB_REGEX = Regex(
+            "(\\b(build|create|make|develop|generate|code|design|write)\\b|বানা|তৈরি|তৈরী|করে\\s*দাও|লিখে\\s*দাও|ডেভেলপ|banao|baniye|banie|toiri|बनाओ|बना|بناؤ)",
+            RegexOption.IGNORE_CASE
+        )
+        private val PROJECT_BUILD_NOUN_REGEX = Regex(
+            "(\\b(website|web\\s*app|webapp|site|app|apk|software|program|tool|utility|dashboard|portal|system|platform|store|shop|blog|game|bot|extension|plugin|tracker|manager|calculator|converter|crm|erp|pos|cms|saas|script)\\b|ওয়েবসাইট|ওয়েবসাইট|ওয়েব|ওয়েব|সাইট|অ্যাপ|এপ|সফটওয়্যার|সফটওয়্যার|সফ্টওয়্যার|প্রোগ্রাম|টুল|ড্যাশবোর্ড|পোর্টাল|সিস্টেম|প্ল্যাটফর্ম|প্লাটফর্ম|দোকান|শপ|ব্লগ|গেম|বট|এক্সটেনশন|প্লাগইন|ট্র্যাকার|ম্যানেজার|ক্যালকুলেটর|কনভার্টার|স্ক্রিপ্ট)",
+            RegexOption.IGNORE_CASE
+        )
         private val PROJECT_BUILD_KEYWORDS = listOf(
             "zip file", "zip package", "downloadable zip", "full project", "complete project",
             "build a website", "create a website", "make a website", "build website", "create website", "make website",
             "build an app", "create an app", "make an app", "build app", "create app", "make app",
             "build software", "create software", "make software", "build a software", "create a software",
-            "android project", "android app", "web app", "landing page", "portfolio site", "news website",
+            "android project", "android app", "web app", "webapp", "landing page", "portfolio site", "news website",
+            "news portal", "dashboard", "management system", "booking system", "pos system", "chrome extension",
             "ecommerce website", "e-commerce website", "blog website", "html css js", "with ads", "adsense", "admob",
             "ওয়েবসাইট বানা", "ওয়েবসাইট তৈরি", "ওয়েবসাইট তৈরী", "ওয়েবসাইট করে দাও", "ওয়েবসাইট বানা", "ওয়েবসাইট তৈরি",
             "ওয়েবসাইট করে দাও", "সফটওয়্যার বানা", "সফটওয়্যার তৈরি", "সফটওয়্যার তৈরী", "সফটওয়্যার বানা", "সফটওয়্যার তৈরি",
             "অ্যাপ বানা", "অ্যাপ তৈরি", "অ্যাপ তৈরী", "এপ বানা", "এপ তৈরি", "অ্যান্ড্রয়েড অ্যাপ", "অ্যান্ড্রয়েড অ্যাপ",
+            "গেম বানা", "গেম তৈরি", "ড্যাশবোর্ড বানা", "পোর্টাল বানা", "ই-কমার্স সাইট", "বুকিং সিস্টেম", "ম্যানেজমেন্ট সিস্টেম",
             "জিপ ফাইল", "জিপ বানা", "জিপ করে দাও", "সম্পূর্ণ প্রজেক্ট", "সম্পূর্ণ কোড", "বিজ্ঞাপনসহ", "বিজ্ঞাপন যুক্ত",
             "এডসেন্স", "অ্যাডসেন্স", "এডমব", "অ্যাডমব",
             "website banao", "website banie", "website baniye", "website toiri",
             "app banao", "app banie", "app baniye", "app toiri",
-            "software banao", "software toiri", "zip file dao", "zip banao", "project banao",
-            "वेबसाइट बनाओ", "ऐप बनाओ", "सॉफ्टवेयर बनाओ", "ज़िप फाइल", "ویب سائٹ بناؤ", "ایپ بناؤ"
+            "software banao", "software toiri", "game banao", "zip file dao", "zip banao", "project banao",
+            "वेबसाइट बनाओ", "ऐप बनाओ", "सॉफ्टवेयर बनाओ", "ज़िप फाइल", "ویب سائٹ بناؤ", "سافٹ ویئر بناؤ", "ایپ بناؤ"
         )
         private val CODE_KEYWORDS = listOf(
             "code", "kotlin", "python", "javascript", "typescript", "java", "html", "css", "sql",

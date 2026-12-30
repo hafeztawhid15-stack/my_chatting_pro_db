@@ -286,23 +286,47 @@ function formatLiveTimeContext(
 function isProjectBuildPrompt(raw: string): boolean {
   const lower = raw.toLowerCase().trim();
   if (!lower) return false;
+
+  // Exclude explicit image/video-only requests unless user also asks for a website/app/software/zip
+  const hasExplicitMediaGen =
+    /\b(generate|create|make|draw)\s+(an?\s+)?(image|photo|picture|logo|poster|banner|video|reel|clip)\b/i.test(lower) ||
+    /(ছবি\s*(বানা|তৈরি|তৈরী|আঁক|এঁকে)|ভিডিও\s*(বানা|তৈরি|তৈরী|এডিট)|লোগো\s*(বানা|তৈরি)|পোস্টার\s*(বানা|তৈরি))/.test(lower);
+
   const projectPhrases = [
-    'zip file', 'zip', 'project zip', 'full website', 'complete website', 'build a website',
-    'create a website', 'make a website', 'build website', 'create website', 'make website',
-    'web app', 'landing page', 'portfolio website', 'ecommerce', 'e-commerce', 'online shop',
-    'build an app', 'create an app', 'make an app', 'android app', 'flutter app', 'mobile app',
-    'build software', 'create software', 'make software', 'full software', 'complete software',
-    'calculator app', 'todo app', 'quiz app', 'blog website', 'news website', 'game website',
-    'html css js', 'with ads', 'adsense', 'admob', 'complete project', 'full project', 'source code zip',
+    'zip file', 'zip', 'project zip', 'source code zip', 'full website', 'complete website',
+    'build a website', 'create a website', 'make a website', 'build website', 'create website', 'make website',
+    'web app', 'webapp', 'landing page', 'portfolio website', 'portfolio site', 'ecommerce', 'e-commerce',
+    'online shop', 'news portal', 'blog website', 'game website', 'dashboard', 'management system',
+    'build an app', 'create an app', 'make an app', 'android app', 'flutter app', 'mobile app', 'ios app',
+    'build software', 'create software', 'make software', 'full software', 'complete software', 'desktop app',
+    'calculator app', 'todo app', 'quiz app', 'chat app', 'booking app', 'booking system', 'pos system',
+    'chrome extension', 'browser extension', 'wordpress plugin', 'saas', 'full project', 'complete project',
+    'html css js', 'with ads', 'adsense', 'admob', 'multi file', 'multi-file',
     'ওয়েবসাইট বানা', 'ওয়েবসাইট বানা', 'ওয়েবসাইট তৈরি', 'ওয়েবসাইট তৈরি', 'ওয়েবসাইট বানিয়ে', 'ওয়েবসাইট বানিয়ে',
+    'ওয়েবসাইট তৈরী', 'ওয়েবসাইট তৈরী', 'ওয়েবসাইট করে দাও', 'ওয়েবসাইট করে দাও',
     'সফটওয়্যার বানা', 'সফটওয়্যার বানা', 'সফটওয়্যার তৈরি', 'সফটওয়্যার তৈরি', 'সফটওয়্যার বানিয়ে', 'সফটওয়্যার বানিয়ে',
-    'অ্যাপ বানা', 'অ্যাপ তৈরি', 'অ্যাপ বানিয়ে', 'অ্যাপ বানিয়ে', 'এপ বানা', 'এপ তৈরি',
-    'জিপ ফাইল', 'জিপ বানিয়ে', 'জিপ বানিয়ে', 'জিপ তৈরি', 'জিপ করে দাও', 'প্রোজেক্ট বানা', 'প্রোজেক্ট তৈরি',
-    'বিজ্ঞাপন যুক্ত', 'বিজ্ঞাপন সহ', 'অ্যাডসেন্স', 'অ্যাডমব', 'ল্যান্ডিং পেজ', 'পোর্টফোলিও সাইট', 'ওয়েব অ্যাপ', 'ওয়েব অ্যাপ',
-    'website banao', 'website baniye', 'software banao', 'app banao', 'zip file dao', 'zip banao',
+    'সফটওয়্যার তৈরী', 'সফটওয়্যার তৈরী', 'সফটওয়্যার করে দাও', 'সফটওয়্যার করে দাও', 'সফ্টওয়্যার বানা',
+    'অ্যাপ বানা', 'অ্যাপ তৈরি', 'অ্যাপ তৈরী', 'অ্যাপ বানিয়ে', 'অ্যাপ বানিয়ে', 'এপ বানা', 'এপ তৈরি', 'এপ বানিয়ে',
+    'অ্যান্ড্রয়েড অ্যাপ', 'অ্যান্ড্রয়েড অ্যাপ', 'গেম বানা', 'গেম তৈরি', 'ড্যাশবোর্ড বানা', 'পোর্টাল বানা',
+    'জিপ ফাইল', 'জিপ বানিয়ে', 'জিপ বানিয়ে', 'জিপ তৈরি', 'জিপ করে দাও', 'প্রোজেক্ট বানা', 'প্রোজেক্ট তৈরি', 'প্রজেক্ট বানা', 'প্রজেক্ট তৈরি',
+    'বিজ্ঞাপন যুক্ত', 'বিজ্ঞাপন সহ', 'বিজ্ঞাপনসহ', 'অ্যাডসেন্স', 'এডসেন্স', 'অ্যাডমব', 'এডমব',
+    'ল্যান্ডিং পেজ', 'পোর্টফোলিও সাইট', 'ওয়েব অ্যাপ', 'ওয়েব অ্যাপ', 'ই-কমার্স সাইট', 'বুকিং সিস্টেম', 'ম্যানেজমেন্ট সিস্টেম',
+    'website banao', 'website baniye', 'website toiri', 'app banao', 'app baniye', 'app toiri',
+    'software banao', 'software toiri', 'game banao', 'zip file dao', 'zip banao', 'project banao',
     'वेबसाइट बनाओ', 'सॉफ्टवेयर बनाओ', 'ऐप बनाओ', 'ज़िप फाइल', 'ویب سائٹ بناؤ', 'سافٹ ویئر بناؤ', 'ایپ بناؤ',
   ];
-  return projectPhrases.some((kw) => lower.includes(kw));
+  if (projectPhrases.some((kw) => lower.includes(kw))) return true;
+
+  // Smart general matcher: ANY idea combining a build verb + any software/web/app noun
+  const hasBuildVerb =
+    /\b(build|create|make|develop|generate|code|design|write)\b/i.test(lower) ||
+    /(বানা|তৈরি|তৈরী|করে\s*দাও|লিখে\s*দাও|ডেভেলপ|banao|baniye|banie|toiri|बनाओ|बना|بناؤ)/.test(lower);
+  const hasProjectNoun =
+    /\b(website|web\s*app|webapp|site|app|apk|software|program|tool|utility|dashboard|portal|system|platform|store|shop|blog|game|bot|extension|plugin|tracker|manager|calculator|converter|crm|erp|pos|cms|saas|script)\b/i.test(lower) ||
+    /(ওয়েবসাইট|ওয়েবসাইট|ওয়েব|ওয়েব|সাইট|অ্যাপ|এপ|সফটওয়্যার|সফটওয়্যার|সফ্টওয়্যার|প্রোগ্রাম|টুল|ড্যাশবোর্ড|পোর্টাল|সিস্টেম|প্ল্যাটফর্ম|প্লাটফর্ম|দোকান|শপ|ব্লগ|গেম|বট|এক্সটেনশন|প্লাগইন|ট্র্যাকার|ম্যানেজার|ক্যালকুলেটর|কনভার্টার|স্ক্রিপ্ট)/.test(lower);
+
+  if (hasBuildVerb && hasProjectNoun && !hasExplicitMediaGen) return true;
+  return false;
 }
 
 function buildSystemInstruction(
@@ -437,6 +461,7 @@ PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL):
   - Include clean, properly organized, complete real source files (e.g., \`app/src/main/AndroidManifest.xml\`, \`app/build.gradle.kts\`, \`app/src/main/res/values/strings.xml\`, \`app/src/main/java/com/example/app/MainActivity.kt\`, etc.).
   - If the user asked for ads/বিজ্ঞাপন/AdMob, include clean AdMob test/placeholder configuration comments.
   - Keep \`previewHtml\` as \`null\` (do NOT invent a fake preview for native apps).
+- Keep code crisp, modular, fast, bug-free, and concise (zero bloated comments or unused filler) so generation finishes fast and NEVER truncates JSON.
 - OUTSIDE the \`\`\`gtsacm_project block: write a short, friendly, step-by-step summary in the reply language telling the user what was built, how to inspect/download the ZIP, where to replace ad IDs (if requested), and exact next steps.
 - NEVER dump duplicate copies of the same files outside the \`\`\`gtsacm_project block.
 `
@@ -1199,7 +1224,7 @@ aiRoutes.post(
 
     // Generous output budget for complete multi-file projects, step-by-step math proofs, and full copy-ready code fixes.
     const outputTokenBudget =
-      mode === 'chat' ? (isProjectBuild ? 8192 : isComplexReasoning ? 6144 : 1536) : 512;
+      mode === 'chat' ? (isProjectBuild ? 16384 : isComplexReasoning ? 6144 : 1536) : 512;
 
     const baseRequestBody = {
       system_instruction: systemInstructionObj,
@@ -1246,6 +1271,7 @@ aiRoutes.post(
     };
 
     const wantsMaps =
+      !isProjectBuild &&
       mode !== 'video_call' &&
       [
         'map', 'maps', 'google map', 'location', 'my location', 'direction', 'directions', 'route',
@@ -1316,7 +1342,7 @@ aiRoutes.post(
     let lastStatus = 502;
     let lastErrorMessage = 'AI service is temporarily unavailable.';
     let firstModelError = '';
-    const requestDeadlineMs = Date.now() + 28_000;
+    const requestDeadlineMs = Date.now() + (isProjectBuild ? 52_000 : 28_000);
 
     type ModelAttemptResult =
       | {
@@ -1427,9 +1453,11 @@ aiRoutes.post(
           ? 12_000
           : isCallMode
             ? 7_500
-            : isComplexReasoning
-              ? 14_000
-              : 8_000;
+            : isProjectBuild
+              ? 40_000
+              : isComplexReasoning
+                ? 14_000
+                : 8_000;
         const timeoutMs = Math.min(targetTimeoutMs, remainingMs);
         let timedOutThisAttempt = false;
         const timer = setTimeout(() => {
@@ -1550,11 +1578,13 @@ aiRoutes.post(
         : undefined;
     const hedgeDelayMs = isCallMode
       ? 1_800
-      : wantsSearchOrMaps
-        ? 5_500
-        : isComplexReasoning
-          ? 3_800
-          : 2_000;
+      : isProjectBuild
+        ? 6_000
+        : wantsSearchOrMaps
+          ? 5_500
+          : isComplexReasoning
+            ? 3_800
+            : 2_000;
 
     const triedModels = new Set<string>();
     if (primaryModel && hedgeModel) {

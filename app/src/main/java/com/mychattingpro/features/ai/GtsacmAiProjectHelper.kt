@@ -44,17 +44,22 @@ object GtsacmAiProjectHelper {
     }
 
     private val PROJECT_BLOCK_REGEX = Regex("```gtsacm_project\\s*\\r?\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+    private val JSON_PROJECT_FALLBACK_REGEX = Regex("```json\\s*\\r?\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
     private val GENERIC_CODE_BLOCK_REGEX = Regex("```([a-zA-Z0-9_+#.-]*)\\r?\\n([\\s\\S]*?)```")
 
     /**
      * Parses a structured `gtsacm_project` JSON bundle from an AI reply.
-     * Falls back to assembling named multi-file code blocks if present so users can still inspect & download ZIP.
+     * Falls back to `json` project objects or assembling named multi-file code blocks so users can always inspect & download ZIP.
      * Returns (cleanProseTextWithoutRawJson, parsedBundleOrNull).
      */
     fun extractProjectFromReply(rawReply: String): Pair<String, AiProjectBundle?> {
         if (rawReply.isBlank()) return "" to null
 
         val match = PROJECT_BLOCK_REGEX.find(rawReply)
+            ?: JSON_PROJECT_FALLBACK_REGEX.findAll(rawReply).firstOrNull { candidate ->
+                val body = candidate.groupValues[1]
+                body.contains("\"files\"") && body.contains("\"path\"") && body.contains("\"content\"")
+            }
         if (match != null) {
             val rawJson = match.groupValues[1].trim()
             val parsed = parseProjectJson(rawJson)
