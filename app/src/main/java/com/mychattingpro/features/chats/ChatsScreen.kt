@@ -617,18 +617,28 @@ fun ChatsScreen(
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
+                    val bannerTitleRes = when {
+                        !canUseFullScreenCalls && !ignoringBattery -> R.string.chats_bg_alert_missing_both_title
+                        !canUseFullScreenCalls -> R.string.chats_bg_alert_missing_fullscreen_title
+                        else -> R.string.chats_bg_alert_missing_battery_title
+                    }
+                    val bannerDescRes = when {
+                        !canUseFullScreenCalls && !ignoringBattery -> R.string.chats_bg_alert_missing_both_desc
+                        !canUseFullScreenCalls -> R.string.chats_bg_alert_missing_fullscreen_desc
+                        else -> R.string.chats_bg_alert_missing_battery_desc
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.chats_bg_alert_banner_title),
+                            text = stringResource(bannerTitleRes),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
-                            text = stringResource(R.string.chats_bg_alert_banner_desc),
+                            text = stringResource(bannerDescRes),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

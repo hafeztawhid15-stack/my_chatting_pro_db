@@ -656,6 +656,12 @@
     <string name="chats_bg_alert_banner_desc">Enable unrestricted battery &amp; lockscreen call display so calls ring reliably when your phone is locked or app is closed.</string>
     <string name="chats_bg_alert_fix_btn">Enable</string>
     <string name="chats_bg_alert_dismiss_cd">Dismiss notice</string>
+    <string name="chats_bg_alert_missing_both_title">Missing: 2 Permissions</string>
+    <string name="chats_bg_alert_missing_both_desc">Remaining: Lockscreen call alert &amp; Background battery (Unrestricted).</string>
+    <string name="chats_bg_alert_missing_fullscreen_title">Missing: Lockscreen Call Alert</string>
+    <string name="chats_bg_alert_missing_fullscreen_desc">Battery is already on. Only Lockscreen call display is still off.</string>
+    <string name="chats_bg_alert_missing_battery_title">Missing: Background Battery</string>
+    <string name="chats_bg_alert_missing_battery_desc">Screen alert is already on. Only Unrestricted battery is still off.</string>
     <string name="chats_bg_setup_dialog_title">Lockscreen Calls &amp; Background Alerts</string>
     <string name="chats_bg_setup_dialog_desc">Allow these permissions so calls and messages arrive reliably even when your phone is locked or closed:</string>
     <string name="chats_bg_setup_allow_btn">Allow</string>

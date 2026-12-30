@@ -1,5 +1,9 @@
 package com.mychattingpro.features.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Circle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Button
@@ -37,6 +43,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -51,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +72,67 @@ import com.mychattingpro.domain.models.OwnerActivitySummary
 import com.mychattingpro.domain.models.OwnerBannedPhoneItem
 import com.mychattingpro.domain.models.OwnerReportItem
 import com.mychattingpro.domain.models.OwnerTrackedUser
+
+@Composable
+internal fun OwnerPhoneCopyRow(
+    phone: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    metaText: String? = null,
+    metaColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
+) {
+    val context = LocalContext.current
+    val cleanPhone = phone.trim()
+    val canCopy = cleanPhone.isNotBlank() && cleanPhone != "—" && !cleanPhone.contains("•")
+    val copyLabel = stringResource(R.string.action_copy)
+    val copiedMsg = stringResource(R.string.msg_copied)
+
+    Column(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
+                Text(
+                    text = cleanPhone.ifBlank { "—" },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (canCopy) {
+                IconButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("owner_user_phone", cleanPhone))
+                        Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.testTag(testTag)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = copyLabel,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        if (!metaText.isNullOrBlank()) {
+            Text(
+                text = metaText,
+                style = MaterialTheme.typography.labelSmall,
+                color = metaColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
 
 private fun formatCountryLabel(rawCountry: String?, language: AppLanguage): String? {
     val clean = rawCountry?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -519,20 +588,19 @@ internal fun OwnerUserCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "${user.maskedPhone} • ${
-                                if (user.isOnline && !isSuspended) {
-                                    stringResource(R.string.status_online)
-                                } else {
-                                    val ts = user.lastSeenMs ?: user.createdAtMs
-                                    stringResource(
-                                        R.string.status_last_seen,
-                                        DateTimeFormatters.formatChatListTime(context, ts, language)
-                                    )
-                                }
-                            }",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (user.isOnline && !isSuspended) {
+                        OwnerPhoneCopyRow(
+                            phone = user.maskedPhone,
+                            testTag = "owner_copy_phone_${user.userId}",
+                            metaText = if (user.isOnline && !isSuspended) {
+                                stringResource(R.string.status_online)
+                            } else {
+                                val ts = user.lastSeenMs ?: user.createdAtMs
+                                stringResource(
+                                    R.string.status_last_seen,
+                                    DateTimeFormatters.formatChatListTime(context, ts, language)
+                                )
+                            },
+                            metaColor = if (user.isOnline && !isSuspended) {
                                 OnlineGreen
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -811,12 +879,11 @@ internal fun OwnerBannedPhoneCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "${item.maskedPhone} • ${
-                                DateTimeFormatters.formatFullDateTime(context, item.bannedAtMs, language)
-                            }",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        OwnerPhoneCopyRow(
+                            phone = item.maskedPhone,
+                            testTag = "owner_copy_banned_phone_${item.banId}",
+                            metaText = DateTimeFormatters.formatFullDateTime(context, item.bannedAtMs, language),
+                            metaColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -1003,10 +1070,9 @@ internal fun OwnerReportCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = report.reporterMaskedPhone,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                OwnerPhoneCopyRow(
+                                    phone = report.reporterMaskedPhone,
+                                    testTag = "owner_copy_reporter_phone_${report.reportId}"
                                 )
                             }
                         }
@@ -1114,16 +1180,11 @@ internal fun OwnerReportCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = buildString {
-                                        append(report.targetMaskedPhone)
-                                        if (approxArea != null) {
-                                            append(" • ")
-                                            append(approxArea)
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                OwnerPhoneCopyRow(
+                                    phone = report.targetMaskedPhone,
+                                    testTag = "owner_copy_target_phone_${report.reportId}",
+                                    metaText = approxArea,
+                                    metaColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

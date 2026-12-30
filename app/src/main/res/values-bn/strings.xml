@@ -656,6 +656,12 @@
     <string name="chats_bg_alert_banner_desc">ফোন লক থাকলেও বা অ্যাপ বন্ধ থাকলেও যেন কল ও মেসেজ ঠিকমতো আসে, সেজন্য আনরেস্ট্রিক্টেড ব্যাটারি ও লকস্ক্রিন কল অনুমতি দিন।</string>
     <string name="chats_bg_alert_fix_btn">চালু করুন</string>
     <string name="chats_bg_alert_dismiss_cd">নোটিশ বন্ধ করুন</string>
+    <string name="chats_bg_alert_missing_both_title">বাকি আছে: ২টি অনুমতি</string>
+    <string name="chats_bg_alert_missing_both_desc">বাকি: লকস্ক্রিন কল অ্যালার্ট এবং ব্যাকগ্রাউন্ড ব্যাটারি (Unrestricted)।</string>
+    <string name="chats_bg_alert_missing_fullscreen_title">বাকি আছে: লকস্ক্রিন কল অ্যালার্ট</string>
+    <string name="chats_bg_alert_missing_fullscreen_desc">ব্যাটারি চালু আছে। শুধু লকস্ক্রিন কল অ্যালার্ট এখনো বন্ধ আছে।</string>
+    <string name="chats_bg_alert_missing_battery_title">বাকি আছে: ব্যাকগ্রাউন্ড ব্যাটারি</string>
+    <string name="chats_bg_alert_missing_battery_desc">স্ক্রিন অ্যালার্ট চালু আছে। শুধু ব্যাকগ্রাউন্ড ব্যাটারি (Unrestricted) এখনো বন্ধ আছে।</string>
     <string name="chats_bg_setup_dialog_title">লকস্ক্রিন কল ও ব্যাকগ্রাউন্ড অ্যালার্ট</string>
     <string name="chats_bg_setup_dialog_desc">ফোন লক থাকলেও বা অ্যাপ বন্ধ থাকলেও যেন কল ও মেসেজ ঠিকমতো আসে, সেজন্য নিচের অনুমতিগুলো দিন:</string>
     <string name="chats_bg_setup_allow_btn">অনুমতি দিন</string>

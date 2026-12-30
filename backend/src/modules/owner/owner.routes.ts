@@ -13,12 +13,9 @@ const encoder = new TextEncoder();
 
 export const ownerRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-function maskPhone(phoneE164: string): string {
-  if (!phoneE164) return '••••••';
-  if (phoneE164.length <= 6) return '••••••';
-  const prefix = phoneE164.slice(0, 4);
-  const suffix = phoneE164.slice(-4);
-  return `${prefix}••••${suffix}`;
+function formatOwnerPhone(phoneE164: string): string {
+  const cleaned = (phoneE164 ?? '').trim();
+  return cleaned.length > 0 ? cleaned : '—';
 }
 
 function parseOwnerAllowlist(raw: string | undefined): string[] {
@@ -109,7 +106,7 @@ async function assertOwnerAuthorized(
  * 2. IP + User scoped sliding-window rate limit
  * 3. Server-side Owner Identity Verification (`users.role = 'owner'` OR `OWNER_USER_IDS` allowlist)
  * 4. Constant-time `X-Owner-Key` secret verification (`OWNER_MONITOR_KEY`)
- * 5. Mandatory audit logging & masked phone output — never exposes PIN hashes or message contents.
+ * 5. Mandatory audit logging & owner-only full phone output — never exposes PIN hashes or message contents.
  */
 ownerRoutes.get(
   '/activity',
@@ -162,7 +159,7 @@ ownerRoutes.get(
         userId: row.user_id,
         displayName: row.display_name,
         countryIso2: row.country_iso2,
-        maskedPhone: maskPhone(row.phone_e164),
+        maskedPhone: formatOwnerPhone(row.phone_e164),
         accountStatus: row.account_status ?? 'active',
         userRole: isEffectiveOwner ? 'owner' : (row.user_role ?? 'user'),
         isSelf,
@@ -258,10 +255,10 @@ ownerRoutes.get(
         reportId: row.report_id,
         reporterUserId: row.reporter_user_id,
         reporterName: row.reporter_name,
-        reporterMaskedPhone: maskPhone(row.reporter_phone_e164),
+        reporterMaskedPhone: formatOwnerPhone(row.reporter_phone_e164),
         targetUserId: row.target_user_id,
         targetName: row.target_name,
-        targetMaskedPhone: maskPhone(row.target_phone_e164),
+        targetMaskedPhone: formatOwnerPhone(row.target_phone_e164),
         targetAccountStatus: row.target_account_status,
         targetIsOwner,
         targetIsSelf,
@@ -486,7 +483,7 @@ ownerRoutes.get(
         id: row.id,
         userId: row.user_id,
         userDisplayName: displayName,
-        userMaskedPhone: maskPhone(row.users?.phone_e164 ?? ''),
+        userMaskedPhone: formatOwnerPhone(row.users?.phone_e164 ?? ''),
         userAvatarMediaId: profile?.avatar_media_id ?? null,
         reportId: row.report_id ?? null,
         message: row.message,
@@ -739,7 +736,7 @@ ownerRoutes.get(
         userId: row.user_id ?? null,
         displayName: row.display_name || 'Blocked Phone',
         countryIso2: row.country_iso2 ?? '',
-        maskedPhone: maskPhone(row.phone_e164),
+        maskedPhone: formatOwnerPhone(row.phone_e164),
         accountStatus: row.account_status ?? 'banned_only',
         reason: row.reason ?? null,
         bannedAtMs: row.banned_at_ms ?? 0,

@@ -109,10 +109,9 @@ internal fun OwnerWarningReplyCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (item.userMaskedPhone.isNotBlank()) {
-                        Text(
-                            text = item.userMaskedPhone,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        OwnerPhoneCopyRow(
+                            phone = item.userMaskedPhone,
+                            testTag = "owner_copy_warning_phone_${item.id}"
                         )
                     }
                 }
