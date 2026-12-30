@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
@@ -422,6 +423,8 @@ fun GtsacmAiChatScreen(
                                         }
                                     isSending && thinkingStatus == AiThinkingStatus.GENERATING_IMAGE ->
                                         stringResource(R.string.gtsacm_ai_generating_image)
+                                    isSending && thinkingStatus == AiThinkingStatus.BUILDING_PROJECT ->
+                                        stringResource(R.string.gtsacm_ai_building_project)
                                     isSending && thinkingStatus == AiThinkingStatus.CONNECTING_MAPS ->
                                         stringResource(R.string.gtsacm_ai_connecting_maps)
                                     isSending && thinkingStatus == AiThinkingStatus.SEARCHING_WEB ->
@@ -1048,12 +1051,21 @@ private fun AiMessageBubble(
             justCopied = false
         }
     }
+    val resolvedMessageParts = remember(message.id, message.text, message.projectBundle) {
+        if (!isUser && message.projectBundle == null && message.text.contains("```gtsacm_project")) {
+            GtsacmAiProjectHelper.extractProjectFromReply(message.text)
+        } else {
+            message.text to message.projectBundle
+        }
+    }
+    val displayText = resolvedMessageParts.first
+    val effectiveProject = resolvedMessageParts.second
     val copyActionLabel = stringResource(R.string.action_copy)
     val copiedToastText = stringResource(R.string.msg_copied)
     fun copyMessageText() {
         val clipboard = bubbleContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        if (clipboard != null && message.text.isNotBlank()) {
-            clipboard.setPrimaryClip(ClipData.newPlainText("gtsacm_ai_message", message.text))
+        if (clipboard != null && displayText.isNotBlank()) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("gtsacm_ai_message", displayText))
             justCopied = true
             Toast.makeText(bubbleContext, copiedToastText, Toast.LENGTH_SHORT).show()
         }
@@ -1087,7 +1099,7 @@ private fun AiMessageBubble(
                 bottomEnd = if (isUser) 6.dp else 18.dp
             ),
             tonalElevation = if (isUser) 0.dp else 1.dp,
-            modifier = Modifier.widthIn(max = 300.dp)
+            modifier = Modifier.widthIn(max = if (effectiveProject != null) 340.dp else 300.dp)
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                 if (localThumbBitmap != null) {
@@ -1176,7 +1188,7 @@ private fun AiMessageBubble(
                         Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
-                if (message.text.isNotBlank()) {
+                if (displayText.isNotBlank()) {
                     val primaryTextColor = if (isUser) {
                         MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
@@ -1185,17 +1197,23 @@ private fun AiMessageBubble(
                     if (isUser) {
                         SelectionContainer {
                             Text(
-                                text = message.text,
+                                text = displayText,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = primaryTextColor
                             )
                         }
                     } else {
                         AiFormattedMessageText(
-                            text = message.text,
+                            text = displayText,
                             textColor = primaryTextColor
                         )
                     }
+                }
+                if (!isUser && effectiveProject != null) {
+                    if (displayText.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                    AiProjectCard(bundle = effectiveProject)
                 }
                 if (!isUser && message.sources.isNotEmpty()) {
                     val linkContext = LocalContext.current
@@ -1301,7 +1319,7 @@ private fun AiMessageBubble(
                         }
                     }
                 }
-                if (message.text.isNotBlank()) {
+                if (displayText.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     val actionTint = if (isUser) {
                         MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
@@ -2020,6 +2038,12 @@ private fun AiThinkingBubble(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
+                    AiThinkingStatus.BUILDING_PROJECT -> Icon(
+                        imageVector = Icons.Rounded.FolderZip,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     AiThinkingStatus.CONNECTING_MAPS -> Icon(
                         imageVector = Icons.Rounded.LocationOn,
                         contentDescription = null,
@@ -2055,6 +2079,7 @@ private fun AiThinkingBubble(
                     when (thinkingStatus) {
                         AiThinkingStatus.GENERATING_VIDEO -> R.string.gtsacm_ai_generating_video
                         AiThinkingStatus.GENERATING_IMAGE -> R.string.gtsacm_ai_generating_image
+                        AiThinkingStatus.BUILDING_PROJECT -> R.string.gtsacm_ai_building_project
                         AiThinkingStatus.CONNECTING_MAPS -> R.string.gtsacm_ai_connecting_maps
                         AiThinkingStatus.SEARCHING_WEB -> R.string.gtsacm_ai_searching_web
                         AiThinkingStatus.SOLVING_MATH -> R.string.gtsacm_ai_solving_math

@@ -939,4 +939,22 @@
     <string name="gtsacm_ai_video_err_timeout">Video generation took too long. Please try again with a shorter prompt.</string>
     <string name="gtsacm_ai_video_err_filtered">This video could not be generated due to safety rules.</string>
     <string name="gtsacm_ai_video_edit_ready_reply">Here is your edited video.</string>
+    <string name="gtsacm_ai_building_project">Building project files…</string>
+    <string name="gtsacm_ai_project_type_website">Website</string>
+    <string name="gtsacm_ai_project_type_android">Android App</string>
+    <string name="gtsacm_ai_project_type_software">Software</string>
+    <string name="gtsacm_ai_project_files_count">%1$d files</string>
+    <string name="gtsacm_ai_project_files_label">Project Files (tap to view code)</string>
+    <string name="gtsacm_ai_project_download_zip">Download ZIP</string>
+    <string name="gtsacm_ai_project_share_zip">Share ZIP</string>
+    <string name="gtsacm_ai_project_live_preview">Live Preview</string>
+    <string name="gtsacm_ai_project_zip_saved">ZIP saved to Downloads / GTSACM AI</string>
+    <string name="gtsacm_ai_project_zip_failed">Could not create ZIP file</string>
+    <string name="gtsacm_ai_project_preview_phone">Phone</string>
+    <string name="gtsacm_ai_project_preview_laptop">Laptop</string>
+    <string name="gtsacm_ai_project_preview_reload_cd">Reload preview</string>
+    <string name="gtsacm_ai_project_code_lines">%1$d lines</string>
+    <string name="gtsacm_ai_project_next_steps_title">Next Steps</string>
+    <string name="gtsacm_ai_project_prev_file_cd">Previous file</string>
+    <string name="gtsacm_ai_project_next_file_cd">Next file</string>
 </resources>

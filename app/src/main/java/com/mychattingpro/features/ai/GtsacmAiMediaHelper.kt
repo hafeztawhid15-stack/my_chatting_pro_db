@@ -42,7 +42,8 @@ data class AiChatMessage(
     val sources: List<AiWebSource> = emptyList(),
     val deliveryStatus: String = "READ",
     val generatedImagePaths: List<String> = emptyList(),
-    val generatedVideoPaths: List<String> = emptyList()
+    val generatedVideoPaths: List<String> = emptyList(),
+    val projectBundle: AiProjectBundle? = null
 )
 
 @Serializable
@@ -152,6 +153,7 @@ object GtsacmAiMediaHelper {
             val preview = lastMsg?.text
                 ?.replace(Regex("\\s+"), " ")
                 ?.trim()
+                ?.ifBlank { lastMsg.projectBundle?.name.orEmpty() }
                 .orEmpty()
             store.saveListPreview(
                 userId = userId,

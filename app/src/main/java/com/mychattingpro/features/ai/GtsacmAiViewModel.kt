@@ -32,6 +32,7 @@ enum class AiThinkingStatus {
     CONNECTING_MAPS,
     GENERATING_IMAGE,
     GENERATING_VIDEO,
+    BUILDING_PROJECT,
     SOLVING_MATH,
     WRITING_CODE
 }
@@ -255,6 +256,7 @@ class GtsacmAiViewModel(
     }
 
     fun needsLocationPermissionFor(rawText: String): Boolean {
+        if (isLikelyProjectBuildPrompt(rawText)) return false
         return isLikelyMapsOrLocationQuery(rawText) &&
             !GtsacmAiLocationHelper.hasLocationPermission(appContext)
     }
@@ -478,7 +480,8 @@ class GtsacmAiViewModel(
                     val localeCode = currentLanguage().code
                     val aiLang = _selectedAiLanguage.value
                     val clock = buildClientClock()
-                    val deviceLocation = if (!requestImageGen && needsDeviceGpsFor(text)) {
+                    val isProjectBuild = !requestImageGen && isLikelyProjectBuildPrompt(text)
+                    val deviceLocation = if (!requestImageGen && !isProjectBuild && needsDeviceGpsFor(text)) {
                         GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
                     } else {
                         null
@@ -518,15 +521,18 @@ class GtsacmAiViewModel(
                         )
                     }
 
-                    val replyText = response.reply.trim()
-                    if (replyText.isBlank() && savedImagePaths.isEmpty()) {
+                    val (cleanReplyText, parsedProject) = GtsacmAiProjectHelper.extractProjectFromReply(
+                        response.reply.trim()
+                    )
+                    if (cleanReplyText.isBlank() && savedImagePaths.isEmpty() && parsedProject == null) {
                         throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
                     }
                     val aiMsg = AiChatMessage(
                         isUser = false,
-                        text = replyText,
+                        text = cleanReplyText,
                         sources = mappedSources,
-                        generatedImagePaths = savedImagePaths
+                        generatedImagePaths = savedImagePaths,
+                        projectBundle = parsedProject
                     )
                     if (requestEpoch != historyClearEpoch) {
                         GtsacmAiMediaHelper.deleteThumbnails(savedImagePaths)
@@ -634,7 +640,7 @@ class GtsacmAiViewModel(
                 }
             val aiLang = _selectedAiLanguage.value
             val clock = buildClientClock()
-            val deviceLocation = if (needsDeviceGpsFor(pendingMsg.text)) {
+            val deviceLocation = if (!isLikelyProjectBuildPrompt(pendingMsg.text) && needsDeviceGpsFor(pendingMsg.text)) {
                 GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
             } else {
                 null
@@ -661,14 +667,17 @@ class GtsacmAiViewModel(
             val mappedSources = response.sources
                 .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
                 .map { AiWebSource(title = it.title.ifBlank { it.url }, url = it.url) }
-            val retryReplyText = response.reply.trim()
-            if (retryReplyText.isBlank()) {
+            val (retryCleanText, retryProject) = GtsacmAiProjectHelper.extractProjectFromReply(
+                response.reply.trim()
+            )
+            if (retryCleanText.isBlank() && retryProject == null) {
                 throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
             }
             val aiMsg = AiChatMessage(
                 isUser = false,
-                text = retryReplyText,
-                sources = mappedSources
+                text = retryCleanText,
+                sources = mappedSources,
+                projectBundle = retryProject
             )
             val latestSession = _sessions.value.firstOrNull { it.id == sessionId } ?: session
             val finalMessages = latestSession.messages.map { m ->
@@ -942,6 +951,7 @@ class GtsacmAiViewModel(
         return when {
             isLikelyVideoPrompt(raw) -> AiThinkingStatus.GENERATING_VIDEO
             isLikelyImagePrompt(raw) -> AiThinkingStatus.GENERATING_IMAGE
+            isLikelyProjectBuildPrompt(raw) -> AiThinkingStatus.BUILDING_PROJECT
             isLikelyMapsOrLocationQuery(raw) -> AiThinkingStatus.CONNECTING_MAPS
             isLikelyCodeQuery(raw) -> AiThinkingStatus.WRITING_CODE
             isLikelyMathQuery(raw) -> AiThinkingStatus.SOLVING_MATH
@@ -978,6 +988,12 @@ class GtsacmAiViewModel(
         val lower = raw.lowercase(Locale.ROOT).trim()
         if (lower.isEmpty()) return false
         return MATH_KEYWORDS.any { lower.contains(it) }
+    }
+
+    private fun isLikelyProjectBuildPrompt(raw: String): Boolean {
+        val lower = raw.lowercase(Locale.ROOT).trim()
+        if (lower.isEmpty()) return false
+        return PROJECT_BUILD_KEYWORDS.any { lower.contains(it) }
     }
 
     private fun isLikelyCodeQuery(raw: String): Boolean {
@@ -1127,6 +1143,23 @@ class GtsacmAiViewModel(
             "অংক", "অঙ্ক", "গণিত", "সমীকরণ", "সূত্র", "হিসাব", "যোগ", "বিয়োগ", "বিয়োগ", "গুণ", "ভাগ",
             "শতকরা", "ভগ্নাংশ", "ত্রিকোণমিতি", "ক্যালকুলাস", "পরিসংখ্যান", "সমাধান",
             "गणित", "समीकरण", "हल"
+        )
+        private val PROJECT_BUILD_KEYWORDS = listOf(
+            "zip file", "zip package", "downloadable zip", "full project", "complete project",
+            "build a website", "create a website", "make a website", "build website", "create website", "make website",
+            "build an app", "create an app", "make an app", "build app", "create app", "make app",
+            "build software", "create software", "make software", "build a software", "create a software",
+            "android project", "android app", "web app", "landing page", "portfolio site", "news website",
+            "ecommerce website", "e-commerce website", "blog website", "html css js", "with ads", "adsense", "admob",
+            "ওয়েবসাইট বানা", "ওয়েবসাইট তৈরি", "ওয়েবসাইট তৈরী", "ওয়েবসাইট করে দাও", "ওয়েবসাইট বানা", "ওয়েবসাইট তৈরি",
+            "ওয়েবসাইট করে দাও", "সফটওয়্যার বানা", "সফটওয়্যার তৈরি", "সফটওয়্যার তৈরী", "সফটওয়্যার বানা", "সফটওয়্যার তৈরি",
+            "অ্যাপ বানা", "অ্যাপ তৈরি", "অ্যাপ তৈরী", "এপ বানা", "এপ তৈরি", "অ্যান্ড্রয়েড অ্যাপ", "অ্যান্ড্রয়েড অ্যাপ",
+            "জিপ ফাইল", "জিপ বানা", "জিপ করে দাও", "সম্পূর্ণ প্রজেক্ট", "সম্পূর্ণ কোড", "বিজ্ঞাপনসহ", "বিজ্ঞাপন যুক্ত",
+            "এডসেন্স", "অ্যাডসেন্স", "এডমব", "অ্যাডমব",
+            "website banao", "website banie", "website baniye", "website toiri",
+            "app banao", "app banie", "app baniye", "app toiri",
+            "software banao", "software toiri", "zip file dao", "zip banao", "project banao",
+            "वेबसाइट बनाओ", "ऐप बनाओ", "सॉफ्टवेयर बनाओ", "ज़िप फाइल", "ویب سائٹ بناؤ", "ایپ بناؤ"
         )
         private val CODE_KEYWORDS = listOf(
             "code", "kotlin", "python", "javascript", "typescript", "java", "html", "css", "sql",

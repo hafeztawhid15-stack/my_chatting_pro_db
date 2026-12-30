@@ -283,12 +283,35 @@ function formatLiveTimeContext(
   return lines.join('\n');
 }
 
+function isProjectBuildPrompt(raw: string): boolean {
+  const lower = raw.toLowerCase().trim();
+  if (!lower) return false;
+  const projectPhrases = [
+    'zip file', 'zip', 'project zip', 'full website', 'complete website', 'build a website',
+    'create a website', 'make a website', 'build website', 'create website', 'make website',
+    'web app', 'landing page', 'portfolio website', 'ecommerce', 'e-commerce', 'online shop',
+    'build an app', 'create an app', 'make an app', 'android app', 'flutter app', 'mobile app',
+    'build software', 'create software', 'make software', 'full software', 'complete software',
+    'calculator app', 'todo app', 'quiz app', 'blog website', 'news website', 'game website',
+    'html css js', 'with ads', 'adsense', 'admob', 'complete project', 'full project', 'source code zip',
+    'ওয়েবসাইট বানা', 'ওয়েবসাইট বানা', 'ওয়েবসাইট তৈরি', 'ওয়েবসাইট তৈরি', 'ওয়েবসাইট বানিয়ে', 'ওয়েবসাইট বানিয়ে',
+    'সফটওয়্যার বানা', 'সফটওয়্যার বানা', 'সফটওয়্যার তৈরি', 'সফটওয়্যার তৈরি', 'সফটওয়্যার বানিয়ে', 'সফটওয়্যার বানিয়ে',
+    'অ্যাপ বানা', 'অ্যাপ তৈরি', 'অ্যাপ বানিয়ে', 'অ্যাপ বানিয়ে', 'এপ বানা', 'এপ তৈরি',
+    'জিপ ফাইল', 'জিপ বানিয়ে', 'জিপ বানিয়ে', 'জিপ তৈরি', 'জিপ করে দাও', 'প্রোজেক্ট বানা', 'প্রোজেক্ট তৈরি',
+    'বিজ্ঞাপন যুক্ত', 'বিজ্ঞাপন সহ', 'অ্যাডসেন্স', 'অ্যাডমব', 'ল্যান্ডিং পেজ', 'পোর্টফোলিও সাইট', 'ওয়েব অ্যাপ', 'ওয়েব অ্যাপ',
+    'website banao', 'website baniye', 'software banao', 'app banao', 'zip file dao', 'zip banao',
+    'वेबसाइट बनाओ', 'सॉफ्टवेयर बनाओ', 'ऐप बनाओ', 'ज़िप फाइल', 'ویب سائٹ بناؤ', 'سافٹ ویئر بناؤ', 'ایپ بناؤ',
+  ];
+  return projectPhrases.some((kw) => lower.includes(kw));
+}
+
 function buildSystemInstruction(
   mode: string,
   localeHint: string,
   liveTimeContext: string,
   languageMode: string,
-  targetLanguageName: string
+  targetLanguageName: string,
+  isProjectBuild = false
 ): string {
   const languageRule =
     languageMode === 'fixed' && targetLanguageName
@@ -386,6 +409,39 @@ MATH, SCIENCE & PROBLEM SOLVING EXPERTISE:
 - Excel at arithmetic, algebra, geometry, trigonometry, calculus, statistics, linear algebra, physics, chemistry, accounting, and tricky word problems.
 - Always solve step-by-step clearly, verify every intermediate calculation, sign, fraction, exponent, and unit before writing the final answer, and clearly highlight the final result (e.g., **উত্তর:** / **Answer:**).
 - In AUDIO/VIDEO CALLS: explain the steps and final answer smoothly in spoken words without raw LaTeX/symbol clutter.
+${
+  isProjectBuild && mode === 'chat'
+    ? `
+PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL):
+- The user wants a COMPLETE, ready-to-download multi-file website, web app, Android app, or software project packaged as a ZIP!
+- You MUST include EXACTLY ONE valid JSON code block wrapped in \`\`\`gtsacm_project ... \`\`\` with this exact structure:
+  {
+    "name": "clean_folder_name",
+    "type": "website" | "android" | "software",
+    "files": [
+      { "path": "index.html", "language": "html", "content": "..." },
+      { "path": "styles.css", "language": "css", "content": "..." },
+      { "path": "app.js", "language": "javascript", "content": "..." }
+    ],
+    "previewHtml": null,
+    "nextSteps": "Clear step-by-step instructions in the reply language (how to run/host, where to put ad IDs if ads were requested, how to build APK on GitHub/AI Studio if Android)."
+  }
+- STRICT JSON VALIDITY: properly escape quotes (\\"), backslashes (\\\\), and newlines (\\n) inside every "content" and "nextSteps" string. NO trailing commas, NO comments inside JSON.
+- FOR WEBSITES / WEB APPS (type: "website"):
+  - Produce COMPLETE, stunning, modern, responsive HTML5/CSS3/JS files (looks great on BOTH mobile 390px and laptop 1280px screens!).
+  - Use clean relative references: \`<link rel="stylesheet" href="styles.css">\` and \`<script src="app.js"></script>\` (our app automatically inlines them for live mobile/laptop preview!).
+  - Include real working JavaScript interactivity, polished typography, clean spacing, cards, dark/light contrast, and zero TODO stubs or truncated files.
+  - If the user asked for ads/বিজ্ঞাপন/AdSense, include clean, tasteful, clearly marked ad container slots with commented AdSense placeholder IDs (e.g. \`ca-pub-XXXXXXXXXXXXXXXX\`).
+  - Keep \`previewHtml\` as \`null\`.
+- FOR ANDROID APPS / SOFTWARE (type: "android" or "software"):
+  - Include clean, properly organized, complete real source files (e.g., \`app/src/main/AndroidManifest.xml\`, \`app/build.gradle.kts\`, \`app/src/main/res/values/strings.xml\`, \`app/src/main/java/com/example/app/MainActivity.kt\`, etc.).
+  - If the user asked for ads/বিজ্ঞাপন/AdMob, include clean AdMob test/placeholder configuration comments.
+  - Keep \`previewHtml\` as \`null\` (do NOT invent a fake preview for native apps).
+- OUTSIDE the \`\`\`gtsacm_project block: write a short, friendly, step-by-step summary in the reply language telling the user what was built, how to inspect/download the ZIP, where to replace ad IDs (if requested), and exact next steps.
+- NEVER dump duplicate copies of the same files outside the \`\`\`gtsacm_project block.
+`
+    : ''
+}
 ${callGreetingNote}
 REAL-TIME CLOCK, CALENDAR & LOCATION CONTEXT (ALWAYS ACCURATE):
 ${liveTimeContext}
@@ -1106,8 +1162,10 @@ aiRoutes.post(
     const cooledModels = allCandidateModels.filter((m) => isModelCoolingDown(m, nowCheckMs));
     const candidateModels = [...healthyModels, ...cooledModels];
 
+    const isProjectBuild = mode === 'chat' && isProjectBuildPrompt(message);
     const msgLower = message.toLowerCase();
     const isComplexReasoning =
+      isProjectBuild ||
       msgLower.length > 200 ||
       [
         'code', 'kotlin', 'python', 'javascript', 'typescript', 'java', 'html', 'css', 'sql',
@@ -1132,15 +1190,16 @@ aiRoutes.post(
             localeHint,
             liveTimeContext,
             languageMode,
-            targetLanguageName
+            targetLanguageName,
+            isProjectBuild
           ),
         },
       ],
     };
 
-    // Generous output budget for complete step-by-step math proofs and full copy-ready code fixes.
+    // Generous output budget for complete multi-file projects, step-by-step math proofs, and full copy-ready code fixes.
     const outputTokenBudget =
-      mode === 'chat' ? (isComplexReasoning ? 6144 : 1536) : 512;
+      mode === 'chat' ? (isProjectBuild ? 8192 : isComplexReasoning ? 6144 : 1536) : 512;
 
     const baseRequestBody = {
       system_instruction: systemInstructionObj,
@@ -1242,7 +1301,7 @@ aiRoutes.post(
     // In chat mode, enable automatic Google Search grounding for real questions so Gemini itself decides when to search.
     const shouldUseWebSearch =
       mode === 'chat'
-        ? Boolean(message) && !isPureGreetingOrIdentity && (!isComplexReasoning || isExplicitSearchQuery)
+        ? Boolean(message) && !isPureGreetingOrIdentity && !isProjectBuild && (!isComplexReasoning || isExplicitSearchQuery)
         : mode === 'audio_call' && (wantsMaps || isExplicitSearchQuery);
 
     const wantsSearchOrMaps = wantsMaps || shouldUseWebSearch;

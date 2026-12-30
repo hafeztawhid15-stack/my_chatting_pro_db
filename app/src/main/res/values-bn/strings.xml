@@ -939,4 +939,22 @@
     <string name="gtsacm_ai_video_err_timeout">ভিডিও তৈরি হতে বেশি সময় লাগছে। অনুগ্রহ করে আবার চেষ্টা করুন।</string>
     <string name="gtsacm_ai_video_err_filtered">নিরাপত্তা নীতির কারণে এই ভিডিওটি তৈরি করা যায়নি।</string>
     <string name="gtsacm_ai_video_edit_ready_reply">আপনার ভিডিওটি এডিট করে দেওয়া হয়েছে।</string>
+    <string name="gtsacm_ai_building_project">প্রোজেক্ট ও কোড তৈরি হচ্ছে…</string>
+    <string name="gtsacm_ai_project_type_website">ওয়েবসাইট</string>
+    <string name="gtsacm_ai_project_type_android">অ্যান্ড্রয়েড অ্যাপ</string>
+    <string name="gtsacm_ai_project_type_software">সফটওয়্যার</string>
+    <string name="gtsacm_ai_project_files_count">%1$d টি ফাইল</string>
+    <string name="gtsacm_ai_project_files_label">তৈরি করা ফাইল (ক্লিক করে কোড দেখুন)</string>
+    <string name="gtsacm_ai_project_download_zip">ZIP ডাউনলোড</string>
+    <string name="gtsacm_ai_project_share_zip">ZIP শেয়ার</string>
+    <string name="gtsacm_ai_project_live_preview">লাইভ প্রিভিউ</string>
+    <string name="gtsacm_ai_project_zip_saved">ZIP ফাইল Downloads/GTSACM AI ফোল্ডারে সেভ হয়েছে</string>
+    <string name="gtsacm_ai_project_zip_failed">ZIP ফাইল তৈরি করা যায়নি</string>
+    <string name="gtsacm_ai_project_preview_phone">মোবাইল</string>
+    <string name="gtsacm_ai_project_preview_laptop">ল্যাপটপ</string>
+    <string name="gtsacm_ai_project_preview_reload_cd">প্রিভিউ রিলোড করুন</string>
+    <string name="gtsacm_ai_project_code_lines">%1$d লাইন</string>
+    <string name="gtsacm_ai_project_next_steps_title">পরবর্তী ধাপ</string>
+    <string name="gtsacm_ai_project_prev_file_cd">আগের ফাইল</string>
+    <string name="gtsacm_ai_project_next_file_cd">পরের ফাইল</string>
 </resources>
