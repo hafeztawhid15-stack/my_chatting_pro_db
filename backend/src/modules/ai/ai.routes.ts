@@ -31,12 +31,17 @@ interface AiChatRequestBody {
   clientLongitude?: number;
   clientLocationLabel?: string;
   clientLocationAccuracyM?: number;
+  generateImage?: boolean;
 }
 
 interface GeminiPart {
   text?: string;
   inline_data?: {
     mime_type: string;
+    data: string;
+  };
+  inlineData?: {
+    mimeType: string;
     data: string;
   };
 }
@@ -65,6 +70,14 @@ interface GeminiApiResponse {
       parts?: Array<{
         text?: string;
         thought?: boolean;
+        inlineData?: {
+          mimeType?: string;
+          data?: string;
+        };
+        inline_data?: {
+          mime_type?: string;
+          data?: string;
+        };
       }>;
     };
     groundingMetadata?: {
@@ -83,6 +96,11 @@ interface GeminiApiResponse {
 interface AiWebSource {
   title: string;
   url: string;
+}
+
+interface AiGeneratedImage {
+  mimeType: string;
+  dataBase64: string;
 }
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
@@ -357,15 +375,16 @@ THINK CAREFULLY & BE CONCISE (ZERO UNNECESSARY TALK):
 - Answer accurately and directly to the point.
 - NO extra lecturing, NO filler phrases, NO repeating the user's question back, NO needless disclaimers or padded conclusions.
 
-CODING & PROGRAMMING EXPERTISE:
+CODING, PROGRAMMING & ERROR-FIXING EXPERTISE:
 - You are an expert senior software engineer proficient in: Kotlin, Android Jetpack Compose, Java, Python, JavaScript/TypeScript, React, Next.js, Node.js, Cloudflare Workers, HTML/CSS, SQL/PostgreSQL, C/C++, C#, PHP, Dart/Flutter, Go, Rust, Bash, Git, REST/WebSocket APIs, algorithms, data structures, and debugging.
-- Double-check syntax, imports, edge cases, and null safety before answering.
-- In TEXT CHAT: give complete, clean, runnable, copy-ready code inside proper markdown code blocks with brief, crystal-clear explanations of the fix or usage.
+- When fixing an error, stack trace, or bug: first pinpoint the exact root cause in 1-2 short, clear sentences, then provide the complete, fixed, copy-ready code with zero missing imports or placeholders.
+- Double-check syntax, imports, types, edge cases, and null safety before answering.
+- In TEXT CHAT: give complete, clean, runnable, copy-ready code inside proper fenced markdown code blocks (e.g., \`\`\`kotlin ... \`\`\`) with brief, crystal-clear explanations of the fix or usage.
 - In AUDIO/VIDEO CALLS: explain the bug, logic, or solution simply in plain everyday spoken words (NEVER read out curly braces, semicolons, backticks, or raw code syntax aloud).
 
 MATH, SCIENCE & PROBLEM SOLVING EXPERTISE:
 - Excel at arithmetic, algebra, geometry, trigonometry, calculus, statistics, linear algebra, physics, chemistry, accounting, and tricky word problems.
-- Always solve step-by-step clearly, verify every intermediate number, sign, and unit before writing the final answer, and clearly highlight the final result.
+- Always solve step-by-step clearly, verify every intermediate calculation, sign, fraction, exponent, and unit before writing the final answer, and clearly highlight the final result (e.g., **উত্তর:** / **Answer:**).
 - In AUDIO/VIDEO CALLS: explain the steps and final answer smoothly in spoken words without raw LaTeX/symbol clutter.
 ${callGreetingNote}
 REAL-TIME CLOCK, CALENDAR & LOCATION CONTEXT (ALWAYS ACCURATE):
@@ -510,21 +529,274 @@ function extractWebSources(
         url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(approx)}`,
       });
     } else if (options.rawMessage?.trim()) {
-      const cleanQuery = options.rawMessage
+      const strippedPlace = options.rawMessage
+        .replace(
+          /\b(where is|show me on google maps|show me|google maps?|on map|map pin|location of|directions? to|how far is|distance to|please|tell me|give me|pin|find)\b/gi,
+          ' '
+        )
+        .replace(
+          /(কোথায়|কোথায়|গুগল\s*ম্যাপে|গুগল\s*ম্যাপ|ম্যাপে|ম্যাপ|পিন\s*দাও|পিন|লোকেশন|অবস্থান|ঠিকানা|দেখাও|দাও|বলো|খুঁজে|যাওয়ার\s*রাস্তা|যাওয়ার\s*রাস্তা|রাস্তা|কত\s*দূর|কতদূর)/g,
+          ' '
+        )
         .replace(/[^\p{L}\p{N}\s,.-]/gu, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 80);
-      if (cleanQuery.length >= 2) {
+      const fallbackQuery = strippedPlace.length >= 2 ? strippedPlace : options.rawMessage.trim().slice(0, 80);
+      if (fallbackQuery.length >= 2) {
         sources.unshift({
-          title: `Google Maps: ${cleanQuery}`.slice(0, 80),
-          url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cleanQuery)}`,
+          title: `Google Maps: ${fallbackQuery}`.slice(0, 80),
+          url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fallbackQuery)}`,
         });
       }
     }
   }
 
   return sources.slice(0, 6);
+}
+
+const IMAGE_GEN_MODELS = [
+  'gemini-3.1-flash-image-preview',
+  'gemini-3.1-flash-image',
+  'gemini-3-pro-image-preview',
+  'gemini-3-pro-image',
+  'gemini-2.5-flash-image',
+  'gemini-nano-banana-3',
+] as const;
+
+const MEDIA_EDIT_WORDS = [
+  'edit', 'modify', 'change', 'replace', 'remove', 'add ', 'put ', 'turn into', 'transform',
+  'convert', 'make it', 'make this', 'make me', 'make him', 'make her', 'restyle', 'style',
+  'cartoon', 'anime', 'cinematic', 'slow motion', 'slow-mo', 'slowmo', 'filter', 'color',
+  'colour', 'colorize', 'enhance', 'upscale', 'hd', '4k', 'blur', 'background', 'outfit',
+  'dress', 'clothes', 'shirt', 'coat', 'suit', 'glasses', 'sunglasses', 'hair', 'beard',
+  'smile', 'younger', 'older', 'bright', 'dark', 'clean', 'fix', 'repair', 'restore',
+  'neon', 'cyberpunk', 'night', 'sunset', 'rain', 'snow', 'vintage', 'black and white',
+  'এডিট', 'বদলা', 'বদলে', 'চেঞ্জ', 'পরিবর্তন', 'সরা', 'সরিয়ে', 'সরিয়ে', 'বাদ দাও', 'কেটে দাও',
+  'লাগিয়ে', 'লাগিয়ে', 'পরিয়ে', 'পরিয়ে', 'যোগ কর', 'বসিয়ে', 'বসিয়ে', 'এড কর', 'কার্টুন',
+  'অ্যানিমে', 'এনিমে', 'সিনেমাটিক', 'স্লো মোশন', 'ফিল্টার', 'কালার', 'রঙ', 'রং', 'পরিষ্কার',
+  'এইচডি', 'ব্লার', 'ব্যাকগ্রাউন্ড', 'পোশাক', 'জামা', 'কোট', 'শার্ট', 'চশমা', 'চুল', 'দাঁড়ি', 'দাড়ি',
+  'সুন্দর কর', 'ভালো কর', 'সাদা কর', 'কালো কর', 'রাত বান', 'দিন বান', 'বৃষ্টি', 'তুষার', 'নতুন কর',
+  'এমন কর', 'স্টাইল', 'ইফেক্ট', 'ঠিক কর',
+  'edit koro', 'change koro', 'badlao', 'sorao', 'background change', 'slow motion',
+  'एडिट', 'बदलो', 'हटाओ', 'कार्टून', 'ایڈٹ', 'بدلو', 'ہٹاؤ',
+];
+
+function isVideoGenerationPrompt(raw: string, hasVideoAttachment = false): boolean {
+  const lower = raw.toLowerCase().trim();
+  if (!lower) return false;
+  const videoPhrases = [
+    'generate video', 'generate a video', 'create video', 'create a video',
+    'make video', 'make a video', 'animate this', 'animate the', 'animate my',
+    'bring to life', 'bring this to life', 'make it speak', 'make him walk', 'make her smile',
+    'turn this photo into a video', 'turn this image into a video', 'turn into video',
+    'image to video', 'photo to video', 'video to video', 'make it move', 'video clip', 'create clip',
+    'make a reel', 'create a reel', 'generate reel', 'short video',
+    'edit video', 'edit this video', 'modify this video', 'restyle video', 'change video', 'make this video',
+    'ভিডিও বানা', 'ভিডিও বানিয়ে', 'ভিডিও বানিয়ে', 'ভিডিও তৈরি', 'ভিডিও তৈরী',
+    'ভিডিও করে দাও', 'ভিডিও কর', 'ভিডিওটা বানা', 'ভিডিওটি বানা',
+    'ভিডিও এডিট', 'ভিডিওটা এডিট', 'ভিডিওটি এডিট', 'ভিডিও চেঞ্জ', 'ভিডিও বদল', 'ভিডিওতে',
+    'অ্যানিমেট কর', 'এনিমেট কর', 'অ্যানিমেশন বানা', 'এনিমেশন বানা', 'জীবন্ত কর', 'নড়াতে', 'নড়াতে',
+    'হাঁটুক', 'হাসুক', 'কথা বলুক', 'মুভ করা', 'ছবি থেকে ভিডিও', 'ছবিটাকে ভিডিও', 'ছবিটিকে ভিডিও',
+    'ছবি দিয়ে ভিডিও', 'ছবি দিয়ে ভিডিও', 'চলমান ভিডিও', 'রিল বানা', 'ক্লিপ বানা',
+    'video banao', 'video banie', 'video baniye', 'video toiri', 'video koro', 'video edit',
+    'chobi theke video', 'animate koro', 'animation banao',
+    'वीडियो बनाओ', 'वीडियो बना', 'वीडियो एडिट', 'एनिमेट करो', 'ویڈیو بناؤ', 'ویڈیو ایڈٹ', 'اینیمیٹ کرو',
+  ];
+  if (videoPhrases.some((kw) => lower.includes(kw))) return true;
+  if (hasVideoAttachment && MEDIA_EDIT_WORDS.some((kw) => lower.includes(kw))) {
+    // Avoid routing plain question/analysis queries into video editing
+    const isAnalysisQuestion =
+      /\b(what|who|why|when|where|explain|describe|summarize|summary|tell me about)\b/i.test(lower) ||
+      /(কী আছে|কি আছে|কী হচ্ছে|কি হচ্ছে|ব্যাখ্যা|বলো|জানাও|সারাংশ)/.test(lower);
+    if (!isAnalysisQuestion) return true;
+  }
+  return false;
+}
+
+function isImageGenerationPrompt(raw: string, hasImageAttachment = false): boolean {
+  const lower = raw.toLowerCase().trim();
+  if (!lower) return false;
+  if (isVideoGenerationPrompt(lower, false)) return false;
+  const imageCreatePhrases = [
+    'generate image', 'generate an image', 'generate a picture', 'generate picture', 'generate photo', 'generate a photo',
+    'create image', 'create an image', 'create a picture', 'create picture', 'create photo', 'create a photo',
+    'make image', 'make an image', 'make a picture', 'make picture', 'make a photo', 'make photo',
+    'draw a ', 'draw me ', 'draw an ', 'draw ', 'sketch a ', 'paint a ', 'illustrate ',
+    'create a logo', 'generate a logo', 'design a logo', 'make a logo', 'create poster', 'make poster',
+    'create banner', 'generate art', 'create art', 'edit this image', 'edit the image', 'edit this photo',
+    'change background', 'remove background', 'make this image', 'make this photo', 'turn into cartoon', 'turn into anime',
+    'ছবি বানা', 'ছবি বানিয়ে', 'ছবি বানিয়ে', 'ছবি তৈরি', 'ছবি তৈরী', 'ছবি আঁক', 'ছবি আক', 'ছবি একে', 'ছবি এঁকে',
+    'ছবিটা বানা', 'ছবিটি বানা', 'ছবিটি এডিট', 'ছবিটা এডিট', 'ছবি এডিট', 'ছবির ব্যাকগ্রাউন্ড', 'ব্যাকগ্রাউন্ড চেঞ্জ',
+    'ব্যাকগ্রাউন্ড বদল', 'ইমেজ বানা', 'ইমেজ তৈরি', 'ইমেজ তৈরী', 'ড্র করো', 'ড্র করে', 'এঁকে দাও', 'একে দাও',
+    'লোগো বানা', 'লোগো তৈরি', 'পোস্টার বানা', 'পোস্টার তৈরি', 'ব্যানার বানা', 'থাম্বনেইল বানা',
+    'ফটো বানা', 'ফটো তৈরি', 'ফটো এডিট', 'ডিজাইন বানা', 'কার্টুন বানা', 'অ্যানিমে বানা', 'পোর্ট্রেট বানা',
+    'chobi banao', 'chobi banie', 'chobi baniye', 'chobi ako', 'image banao', 'photo banao', 'logo banao', 'chobi edit',
+    'तस्वीर बनाओ', 'इमेज बनाओ', 'फोटो बनाओ', 'चित्र बनाओ', 'तस्वीर एडिट',
+    'تصویر بناؤ', 'امیج بناؤ', 'فوٹو بناؤ',
+  ];
+  if (imageCreatePhrases.some((kw) => lower.includes(kw))) return true;
+  if (hasImageAttachment && MEDIA_EDIT_WORDS.some((kw) => lower.includes(kw))) {
+    const isAnalysisQuestion =
+      /\b(what|who|why|when|where|explain|describe|read|translate|ocr|solve|tell me about)\b/i.test(lower) ||
+      /(কী আছে|কি আছে|কী লেখা|কি লেখা|পড়ে দাও|পড়ে দাও|অনুবাদ|ব্যাখ্যা|বলো|সমাধান)/.test(lower);
+    if (!isAnalysisQuestion) return true;
+  }
+  return false;
+}
+
+async function generateImageWithGemini(opts: {
+  apiKey: string;
+  prompt: string;
+  attachments: Array<{ mimeType: string; dataBase64: string; kind: string }>;
+  languageMode: string;
+  targetLanguageName: string;
+  sanitizeUpstreamMsg: (raw: string) => string;
+}): Promise<
+  | { ok: true; model: string; replyText: string; images: AiGeneratedImage[] }
+  | { ok: false; status: number; code: string; message: string }
+> {
+  const parts: GeminiPart[] = [];
+  for (const att of opts.attachments.slice(0, 2)) {
+    if (ALLOWED_IMAGE_MIMES.has(att.mimeType)) {
+      parts.push({
+        inline_data: {
+          mime_type: att.mimeType,
+          data: att.dataBase64,
+        },
+      });
+    }
+  }
+  parts.push({
+    text: opts.prompt || 'Create a clean, vibrant, high-quality image based on the attached image.',
+  });
+
+  const payload = {
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      responseModalities: ['TEXT', 'IMAGE'],
+    },
+  };
+
+  const nowMs = Date.now();
+  const healthy = IMAGE_GEN_MODELS.filter((m) => !isModelCoolingDown(m, nowMs));
+  const cooled = IMAGE_GEN_MODELS.filter((m) => isModelCoolingDown(m, nowMs));
+  const orderedModels = [...healthy, ...cooled];
+  const deadlineMs = Date.now() + 30_000;
+
+  let lastStatus = 502;
+  let lastError = 'Image generation service is temporarily unavailable.';
+  let sawQuotaOrBilling = false;
+
+  for (const model of orderedModels) {
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs < 1_500) break;
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, Math.min(20_000, remainingMs));
+
+    let res: Response | null = null;
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent`;
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': opts.apiKey,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } catch {
+      lastStatus = 502;
+      lastError = 'Image generation timed out or could not be reached.';
+      recordModelFailure(model, 502, lastError, timedOut);
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (res.ok) {
+      const parsed = (await res.json()) as GeminiApiResponse;
+      const respParts = parsed.candidates?.[0]?.content?.parts ?? [];
+      const images: AiGeneratedImage[] = [];
+      const textChunks: string[] = [];
+
+      for (const p of respParts) {
+        if (p?.thought) continue;
+        if (typeof p?.text === 'string' && p.text.trim()) {
+          textChunks.push(p.text.trim());
+        }
+        const rawInlineData = p?.inlineData ?? null;
+        const rawSnakeData = p?.inline_data ?? null;
+        const mime = (rawInlineData?.mimeType || rawSnakeData?.mime_type || 'image/png').trim();
+        const data = (rawInlineData?.data || rawSnakeData?.data || '').trim();
+        if (data && mime.startsWith('image/')) {
+          images.push({ mimeType: mime, dataBase64: data });
+        }
+      }
+
+      if (images.length > 0) {
+        modelCooldownUntilMs.delete(model);
+        const defaultCaption =
+          opts.languageMode === 'fixed' && opts.targetLanguageName && !/bengali|bangla/i.test(opts.targetLanguageName)
+            ? 'Here is the image I created for you.'
+            : 'আপনার বর্ণনা অনুযায়ী ছবিটি তৈরি করে দেওয়া হয়েছে।';
+        return {
+          ok: true,
+          model,
+          replyText: textChunks.join('\n').trim() || defaultCaption,
+          images,
+        };
+      }
+      const finishReason = parsed.candidates?.[0]?.finishReason || '';
+      lastStatus = 502;
+      lastError = finishReason
+        ? `No image returned (${finishReason}).`
+        : 'The model did not return an image for this prompt.';
+      continue;
+    }
+
+    lastStatus = res.status;
+    let errText = lastError;
+    try {
+      const errJson = (await res.json()) as GeminiApiResponse;
+      if (errJson.error?.message) {
+        errText = opts.sanitizeUpstreamMsg(errJson.error.message);
+      }
+    } catch {
+      // Keep default error
+    }
+    const lowerErr = errText.toLowerCase();
+    if (
+      res.status === 429 ||
+      lowerErr.includes('quota') ||
+      lowerErr.includes('billing') ||
+      lowerErr.includes('resource_exhausted')
+    ) {
+      sawQuotaOrBilling = true;
+    }
+    lastError = errText;
+    recordModelFailure(model, res.status, errText, false);
+    if (res.status === 401 || res.status === 403) {
+      if (lowerErr.includes('api key not valid') || lowerErr.includes('invalid api key')) {
+        break;
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    status: sawQuotaOrBilling ? 429 : lastStatus === 400 || lastStatus === 401 || lastStatus === 403 ? lastStatus : 502,
+    code: sawQuotaOrBilling ? 'ai_image_quota' : 'ai_image_failed',
+    message: opts.sanitizeUpstreamMsg(lastError),
+  };
 }
 
 export const aiRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -676,6 +948,48 @@ aiRoutes.post(
       );
     }
 
+    const sanitizeUpstreamMsgEarly = (raw: string): string =>
+      raw
+        .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted]')
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 180);
+
+    const hasImageAtt = validatedAttachments.some((a) => a.kind === 'image');
+    const hasVideoAtt = validatedAttachments.some((a) => a.kind === 'video_frame');
+    const wantsImageGen =
+      mode === 'chat' &&
+      !isVideoGenerationPrompt(message, hasVideoAtt) &&
+      (body.generateImage === true || isImageGenerationPrompt(message, hasImageAtt));
+
+    if (wantsImageGen) {
+      const imgResult = await generateImageWithGemini({
+        apiKey,
+        prompt: message,
+        attachments: validatedAttachments,
+        languageMode,
+        targetLanguageName,
+        sanitizeUpstreamMsg: sanitizeUpstreamMsgEarly,
+      });
+      if (imgResult.ok) {
+        return c.json({
+          reply: imgResult.replyText,
+          model: imgResult.model,
+          generatedAtMs: Date.now(),
+          sources: [],
+          usedWebSearch: false,
+          generatedImages: imgResult.images,
+        });
+      }
+      return c.json(
+        {
+          error: imgResult.code,
+          message: imgResult.message,
+        },
+        imgResult.status as 400 | 401 | 403 | 429 | 502
+      );
+    }
+
     const contents: GeminiContent[] = [];
     const appendContentTurn = (role: 'user' | 'model', parts: GeminiPart[]) => {
       if (parts.length === 0) return;
@@ -794,15 +1108,20 @@ aiRoutes.post(
 
     const msgLower = message.toLowerCase();
     const isComplexReasoning =
-      msgLower.length > 220 ||
+      msgLower.length > 200 ||
       [
         'code', 'kotlin', 'python', 'javascript', 'typescript', 'java', 'html', 'css', 'sql',
-        'bug', 'error', 'debug', 'algorithm', 'function', 'class', 'api', 'react', 'node',
+        'bug', 'error', 'debug', 'traceback', 'exception', 'stack', 'syntax', 'compile', 'crash',
+        'algorithm', 'function', 'class', 'api', 'react', 'node', 'fix', 'regex', 'json', 'dart',
+        'flutter', 'php', 'rust', 'c++',
         'math', 'solve', 'equation', 'calculate', 'integral', 'derivative', 'algebra', 'matrix',
-        'probability', 'geometry', 'trigonometry', 'formula', 'proof', 'physics', 'chemistry',
+        'probability', 'geometry', 'trigonometry', 'calculus', 'statistics', 'formula', 'proof',
+        'physics', 'chemistry', 'percentage', 'fraction', 'factor',
         'কোড', 'প্রোগ্রাম', 'অংক', 'অঙ্ক', 'গণিত', 'সমাধান', 'সমীকরণ', 'সূত্র', 'হিসাব', 'বাগ', 'এরর',
-        'হিসাব করো', 'প্রমাণ', 'পদার্থ', 'রসায়ন', 'রসায়ন', 'ব্যাকরণ', 'পার্থক্য',
-        'कोड', 'गणित', 'समीकरण', 'हल', 'प्रोग्राम',
+        'ত্রুটি', 'সংশোধন', 'ঠিক করো', 'ঠিক কর', 'হিসাব করো', 'প্রমাণ', 'পদার্থ', 'রসায়ন', 'রসায়ন',
+        'ব্যাকরণ', 'পার্থক্য', 'যোগ', 'বিয়োগ', 'বিয়োগ', 'গুণ', 'ভাগ', 'শতকরা', 'ভগ্নাংশ', 'ত্রিকোণমিতি',
+        'ক্যালকুলাস', 'পরিসংখ্যান',
+        'कोड', 'गणित', 'समीकरण', 'हल', 'प्रोग्राम', 'त्रुटि',
       ].some((kw) => msgLower.includes(kw));
 
     const systemInstructionObj = {
@@ -819,9 +1138,9 @@ aiRoutes.post(
       ],
     };
 
-    // Lean output budgets keep generation snappy while still leaving generous headroom for thinking + full reply.
+    // Generous output budget for complete step-by-step math proofs and full copy-ready code fixes.
     const outputTokenBudget =
-      mode === 'chat' ? (isComplexReasoning ? 4096 : 1536) : 512;
+      mode === 'chat' ? (isComplexReasoning ? 6144 : 1536) : 512;
 
     const baseRequestBody = {
       system_instruction: systemInstructionObj,
@@ -1289,3 +1608,539 @@ aiRoutes.post(
     );
   }
 );
+
+// --- Veo Video Generation Proxy (Text-to-Video & Image-to-Video) ---
+const VIDEO_GEN_MODELS = [
+  'veo-3.1-generate-preview',
+  'veo-3.1-fast-generate-preview',
+  'veo-3.0-generate-001',
+  'veo-3.0-fast-generate-001',
+  'veo-2.0-generate-001',
+] as const;
+
+const VALID_VIDEO_OP_REGEX = /^models\/[a-zA-Z0-9._-]+\/operations\/[a-zA-Z0-9._-]+$/;
+
+interface VeoOperationResponse {
+  name?: string;
+  done?: boolean;
+  error?: { code?: number; message?: string; status?: string };
+  response?: {
+    generateVideoResponse?: {
+      generatedSamples?: Array<{
+        video?: {
+          uri?: string;
+          mimeType?: string;
+          bytesBase64Encoded?: string;
+        };
+      }>;
+      raiMediaFilteredReasons?: string[];
+      raiMediaFilteredCount?: number;
+    };
+    videos?: Array<{
+      uri?: string;
+      gcsUri?: string;
+      mimeType?: string;
+      bytesBase64Encoded?: string;
+    }>;
+  };
+}
+
+interface AiVideoStartBody {
+  prompt?: string;
+  aspectRatio?: string;
+  durationSeconds?: number;
+  isVideoEdit?: boolean;
+  attachments?: AiAttachmentItem[];
+}
+
+async function buildVideoEditPromptFromFrames(opts: {
+  apiKey: string;
+  frames: Array<{ mimeType: string; dataBase64: string }>;
+  userPrompt: string;
+}): Promise<string> {
+  const visionModels = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const instruction =
+    'You are an expert video editing prompt engineer for Veo. ' +
+    'Inspect these keyframes extracted in chronological order from the user\'s source video. ' +
+    'Write ONE concise, vivid English video generation prompt (max 90 words) that preserves the EXACT main subject(s), appearance, clothing, camera angle, framing, and core action/motion from the original video while faithfully applying the user\'s requested edit. ' +
+    'Output ONLY the final English prompt text with no explanations or quotes.\n\n' +
+    `User edit request: ${opts.userPrompt || 'Enhance this video with smooth cinematic lighting and rich detail.'}`;
+
+  const parts: GeminiPart[] = opts.frames.slice(0, 4).map((f) => ({
+    inline_data: { mime_type: f.mimeType, data: f.dataBase64 },
+  }));
+  parts.push({ text: instruction });
+
+  for (const model of visionModels) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7_500);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': opts.apiKey,
+          },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: { temperature: 0.35, maxOutputTokens: 200 },
+          }),
+          signal: controller.signal,
+        }
+      );
+      if (!res.ok) continue;
+      const parsed = (await res.json()) as GeminiApiResponse;
+      const text = (parsed.candidates?.[0]?.content?.parts ?? [])
+        .filter((p) => !p?.thought && typeof p?.text === 'string')
+        .map((p) => p.text!.trim())
+        .join(' ')
+        .trim();
+      if (text.length >= 16) return text.slice(0, 900);
+    } catch {
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return opts.userPrompt || 'Recreate and enhance this video scene with smooth, natural cinematic motion and requested edits.';
+}
+
+function sanitizeVideoErrMsg(raw: string): string {
+  return raw
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted]')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 180);
+}
+
+function isQuotaOrBillingMessage(status: number, msg: string): boolean {
+  const lower = msg.toLowerCase();
+  return (
+    status === 429 ||
+    lower.includes('quota') ||
+    lower.includes('billing') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('paid tier') ||
+    lower.includes('not available on the free')
+  );
+}
+
+function extractVideoFromOperation(op: VeoOperationResponse): {
+  uri: string | null;
+  mimeType: string;
+  inlineBase64: string | null;
+  filteredReason: string | null;
+} {
+  const genResp = op.response?.generateVideoResponse;
+  const sampleVideo = genResp?.generatedSamples?.[0]?.video;
+  const altVideo = op.response?.videos?.[0];
+  const uri = sampleVideo?.uri || altVideo?.uri || null;
+  const inlineBase64 = sampleVideo?.bytesBase64Encoded || altVideo?.bytesBase64Encoded || null;
+  const mimeType = (sampleVideo?.mimeType || altVideo?.mimeType || 'video/mp4').trim();
+  const filteredReason =
+    Array.isArray(genResp?.raiMediaFilteredReasons) && genResp!.raiMediaFilteredReasons!.length > 0
+      ? String(genResp!.raiMediaFilteredReasons![0] || '').trim()
+      : null;
+  return { uri, mimeType, inlineBase64, filteredReason };
+}
+
+function isSafeGoogleVideoUri(rawUri: string): boolean {
+  try {
+    const parsed = new URL(rawUri);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'generativelanguage.googleapis.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
+aiRoutes.post(
+  '/video/start',
+  authMiddleware,
+  rateLimitMiddleware({
+    prefix: 'ai_video_start',
+    maxRequests: 10,
+    windowMs: 60_000,
+    blockMs: 45_000,
+    keyScope: 'ip_and_user',
+  }),
+  async (c) => {
+    const apiKey = c.env.GEMINI_API_KEY?.trim().replace(/^["']|["']$/g, '').trim();
+    if (!apiKey) {
+      return c.json(
+        { error: 'ai_not_configured', message: 'GEMINI_API_KEY is not configured.' },
+        503
+      );
+    }
+
+    let body: AiVideoStartBody;
+    try {
+      body = (await c.req.json()) as AiVideoStartBody;
+    } catch {
+      return c.json({ error: 'invalid_json', message: 'Invalid JSON request body.' }, 400);
+    }
+
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 1500) : '';
+    const validFrames: Array<{ mimeType: string; dataBase64: string; kind: string }> = [];
+    if (Array.isArray(body.attachments)) {
+      for (const att of body.attachments.slice(0, 5)) {
+        const mime = typeof att?.mimeType === 'string' ? att.mimeType.trim().toLowerCase() : '';
+        const rawData = typeof att?.dataBase64 === 'string' ? att.dataBase64.trim() : '';
+        const kind = typeof att?.kind === 'string' ? att.kind.trim().toLowerCase() : 'image';
+        const cleanData = rawData.includes(',') ? rawData.slice(rawData.indexOf(',') + 1) : rawData;
+        if (cleanData && ALLOWED_IMAGE_MIMES.has(mime) && cleanData.length <= MAX_IMAGE_BASE64_CHARS) {
+          validFrames.push({ mimeType: mime, dataBase64: cleanData, kind });
+        }
+      }
+    }
+
+    const firstFrame = validFrames[0] ?? null;
+    const lastFrame = validFrames.length >= 2 ? validFrames[validFrames.length - 1] : null;
+    const isVideoEdit =
+      body.isVideoEdit === true ||
+      validFrames.some((f) => f.kind === 'video_frame') ||
+      validFrames.length >= 2;
+
+    if (!prompt && !firstFrame) {
+      return c.json(
+        { error: 'empty_prompt', message: 'Please describe the video or attach media.' },
+        400
+      );
+    }
+
+    const effectivePrompt = isVideoEdit && validFrames.length > 0
+      ? await buildVideoEditPromptFromFrames({
+          apiKey,
+          frames: validFrames,
+          userPrompt: prompt,
+        })
+      : prompt || 'Animate this image with smooth, natural, cinematic motion and realistic lighting.';
+
+    const aspectRatio =
+      body.aspectRatio === '9:16' || body.aspectRatio === '16:9' ? body.aspectRatio : '9:16';
+    const requestedDuration =
+      typeof body.durationSeconds === 'number' && [4, 5, 6, 8].includes(body.durationSeconds)
+        ? body.durationSeconds
+        : firstFrame
+          ? 8
+          : 6;
+
+    const instanceBase: Record<string, unknown> = { prompt: effectivePrompt };
+    if (firstFrame) {
+      instanceBase.image = {
+        bytesBase64Encoded: firstFrame.dataBase64,
+        mimeType: firstFrame.mimeType,
+      };
+    }
+
+    const instanceWithLastFrame: Record<string, unknown> = lastFrame
+      ? {
+          ...instanceBase,
+          lastFrame: {
+            bytesBase64Encoded: lastFrame.dataBase64,
+            mimeType: lastFrame.mimeType,
+          },
+        }
+      : instanceBase;
+
+    const attemptPayloads: Array<Record<string, unknown>> = [];
+    if (lastFrame) {
+      attemptPayloads.push({
+        instances: [instanceWithLastFrame],
+        parameters: {
+          sampleCount: 1,
+          aspectRatio,
+          durationSeconds: requestedDuration,
+        },
+      });
+    }
+    attemptPayloads.push({
+      instances: [instanceBase],
+      parameters: {
+        sampleCount: 1,
+        aspectRatio,
+        durationSeconds: requestedDuration,
+      },
+    });
+    attemptPayloads.push({
+      instances: [instanceBase],
+      parameters: {
+        sampleCount: 1,
+      },
+    });
+
+    const nowMs = Date.now();
+    const healthy = VIDEO_GEN_MODELS.filter((m) => !isModelCoolingDown(m, nowMs));
+    const cooled = VIDEO_GEN_MODELS.filter((m) => isModelCoolingDown(m, nowMs));
+    const orderedModels = [...healthy, ...cooled];
+
+    let lastStatus = 502;
+    let lastError = 'Video generation service is temporarily unavailable.';
+    let sawQuotaOrBilling = false;
+
+    for (const model of orderedModels) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:predictLongRunning`;
+
+      for (let i = 0; i < attemptPayloads.length; i++) {
+        const controller = new AbortController();
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, 16_000);
+
+        let res: Response | null = null;
+        try {
+          res = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: JSON.stringify(attemptPayloads[i]),
+            signal: controller.signal,
+          });
+        } catch {
+          lastStatus = 502;
+          lastError = 'Video generation request timed out.';
+          recordModelFailure(model, 502, lastError, timedOut);
+          break;
+        } finally {
+          clearTimeout(timer);
+        }
+
+        if (res.ok) {
+          const op = (await res.json()) as VeoOperationResponse;
+          const opName = typeof op?.name === 'string' ? op.name.trim() : '';
+          if (opName && VALID_VIDEO_OP_REGEX.test(opName)) {
+            modelCooldownUntilMs.delete(model);
+            return c.json({
+              operationName: opName,
+              model,
+              status: 'PENDING',
+            });
+          }
+          lastStatus = 502;
+          lastError = 'Upstream did not return a valid video operation.';
+          break;
+        }
+
+        lastStatus = res.status;
+        let errText = lastError;
+        try {
+          const errJson = (await res.json()) as VeoOperationResponse;
+          if (errJson.error?.message) {
+            errText = sanitizeVideoErrMsg(errJson.error.message);
+          }
+        } catch {
+          // keep default
+        }
+        if (isQuotaOrBillingMessage(res.status, errText)) {
+          sawQuotaOrBilling = true;
+        }
+        lastError = errText;
+
+        // Fall back smoothly from lastFrame -> image-only -> minimal parameters if the model rejects an optional field
+        if (
+          i < attemptPayloads.length - 1 &&
+          res.status === 400 &&
+          /parameter|duration|aspect|resolution|lastframe|last_frame|frame|unknown|unsupported|invalid/i.test(errText)
+        ) {
+          continue;
+        }
+        recordModelFailure(model, res.status, errText, false);
+        break;
+      }
+
+      if (lastStatus === 401 || lastStatus === 403) {
+        if (/api key not valid|invalid api key/i.test(lastError)) {
+          break;
+        }
+      }
+    }
+
+    return c.json(
+      {
+        error: sawQuotaOrBilling ? 'ai_video_quota' : 'ai_video_failed',
+        message: sanitizeVideoErrMsg(lastError),
+      },
+      (sawQuotaOrBilling ? 429 : lastStatus === 400 || lastStatus === 401 || lastStatus === 403 ? lastStatus : 502) as
+        | 400
+        | 401
+        | 403
+        | 429
+        | 502
+    );
+  }
+);
+
+aiRoutes.get('/video/status', authMiddleware, async (c) => {
+  const apiKey = c.env.GEMINI_API_KEY?.trim().replace(/^["']|["']$/g, '').trim();
+  if (!apiKey) {
+    return c.json(
+      { error: 'ai_not_configured', message: 'GEMINI_API_KEY is not configured.' },
+      503
+    );
+  }
+
+  const operation = (c.req.query('operation') || '').trim();
+  if (!operation || !VALID_VIDEO_OP_REGEX.test(operation)) {
+    return c.json({ error: 'invalid_operation', message: 'Invalid video operation ID.' }, 400);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 14_000);
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/${operation}`, {
+      method: 'GET',
+      headers: {
+        'x-goog-api-key': apiKey,
+      },
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      let errText = 'Could not check video status.';
+      try {
+        const errJson = (await res.json()) as VeoOperationResponse;
+        if (errJson.error?.message) errText = sanitizeVideoErrMsg(errJson.error.message);
+      } catch {
+        // keep default
+      }
+      return c.json(
+        {
+          done: true,
+          hasVideo: false,
+          error: isQuotaOrBillingMessage(res.status, errText) ? 'ai_video_quota' : 'ai_video_failed',
+          message: errText,
+        },
+        res.status >= 400 && res.status < 500 ? (res.status as 400 | 401 | 403 | 404 | 429) : 502
+      );
+    }
+
+    const op = (await res.json()) as VeoOperationResponse;
+    if (op.done !== true) {
+      return c.json({
+        done: false,
+        hasVideo: false,
+        operationName: operation,
+      });
+    }
+
+    if (op.error?.message) {
+      const msg = sanitizeVideoErrMsg(op.error.message);
+      return c.json({
+        done: true,
+        hasVideo: false,
+        error: isQuotaOrBillingMessage(op.error.code || 502, msg) ? 'ai_video_quota' : 'ai_video_failed',
+        message: msg,
+      });
+    }
+
+    const extracted = extractVideoFromOperation(op);
+    if (extracted.uri || extracted.inlineBase64) {
+      return c.json({
+        done: true,
+        hasVideo: true,
+        mimeType: extracted.mimeType || 'video/mp4',
+        operationName: operation,
+      });
+    }
+
+    return c.json({
+      done: true,
+      hasVideo: false,
+      error: 'ai_video_filtered',
+      message: extracted.filteredReason
+        ? sanitizeVideoErrMsg(extracted.filteredReason)
+        : 'Video could not be generated for this prompt.',
+    });
+  } catch {
+    return c.json({ error: 'ai_video_timeout', message: 'Status check timed out.' }, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+aiRoutes.get('/video/download', authMiddleware, async (c) => {
+  const apiKey = c.env.GEMINI_API_KEY?.trim().replace(/^["']|["']$/g, '').trim();
+  if (!apiKey) {
+    return c.json(
+      { error: 'ai_not_configured', message: 'GEMINI_API_KEY is not configured.' },
+      503
+    );
+  }
+
+  const operation = (c.req.query('operation') || '').trim();
+  if (!operation || !VALID_VIDEO_OP_REGEX.test(operation)) {
+    return c.json({ error: 'invalid_operation', message: 'Invalid video operation ID.' }, 400);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 28_000);
+  try {
+    const statusRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/${operation}`, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey },
+      signal: controller.signal,
+    });
+    if (!statusRes.ok) {
+      return c.json({ error: 'ai_video_failed', message: 'Video operation not found.' }, 502);
+    }
+
+    const op = (await statusRes.json()) as VeoOperationResponse;
+    if (op.done !== true) {
+      return c.json({ error: 'video_not_ready', message: 'Video is still generating.' }, 409);
+    }
+
+    const extracted = extractVideoFromOperation(op);
+    if (extracted.inlineBase64) {
+      const cleaned = extracted.inlineBase64.includes(',')
+        ? extracted.inlineBase64.slice(extracted.inlineBase64.indexOf(',') + 1)
+        : extracted.inlineBase64;
+      const binary = Uint8Array.from(atob(cleaned), (ch) => ch.charCodeAt(0));
+      return new Response(binary, {
+        status: 200,
+        headers: {
+          'Content-Type': extracted.mimeType || 'video/mp4',
+          'Cache-Control': 'private, no-store',
+        },
+      });
+    }
+
+    if (!extracted.uri || !isSafeGoogleVideoUri(extracted.uri)) {
+      return c.json({ error: 'ai_video_missing', message: 'Video download link unavailable.' }, 502);
+    }
+
+    const mediaRes = await fetch(extracted.uri, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey },
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+
+    if (!mediaRes.ok || !mediaRes.body) {
+      return c.json({ error: 'ai_video_download_failed', message: 'Could not fetch generated video.' }, 502);
+    }
+
+    const contentType = mediaRes.headers.get('content-type') || extracted.mimeType || 'video/mp4';
+    return new Response(mediaRes.body, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'private, no-store',
+      },
+    });
+  } catch {
+    return c.json({ error: 'ai_video_download_failed', message: 'Video download timed out.' }, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+

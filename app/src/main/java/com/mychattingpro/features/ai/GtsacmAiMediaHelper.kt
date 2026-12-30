@@ -1,5 +1,6 @@
 package com.mychattingpro.features.ai
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -7,6 +8,9 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import com.mychattingpro.core.network.AiAttachmentDto
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +40,9 @@ data class AiChatMessage(
     val isVideo: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis(),
     val sources: List<AiWebSource> = emptyList(),
-    val deliveryStatus: String = "READ"
+    val deliveryStatus: String = "READ",
+    val generatedImagePaths: List<String> = emptyList(),
+    val generatedVideoPaths: List<String> = emptyList()
 )
 
 @Serializable
@@ -65,7 +71,8 @@ data class StagedAiMedia(
 data class PreparedAiMedia(
     val attachments: List<AiAttachmentDto>,
     val thumbnailPath: String?,
-    val isVideo: Boolean
+    val isVideo: Boolean,
+    val aspectRatio: String? = null
 )
 
 object GtsacmAiMediaHelper {
@@ -165,6 +172,156 @@ object GtsacmAiMediaHelper {
         }
     }
 
+    suspend fun saveGeneratedImageLocal(
+        context: Context,
+        userId: String,
+        mimeType: String,
+        dataBase64: String
+    ): String? = withContext(Dispatchers.IO) {
+        val userKey = gtsacmUserStorageKey(userId) ?: return@withContext null
+        val cleaned = dataBase64.substringAfter(',', dataBase64).replace(Regex("\\s+"), "")
+        if (cleaned.isBlank()) return@withContext null
+        runCatching {
+            val bytes = Base64.decode(cleaned, Base64.DEFAULT)
+            if (bytes.isEmpty()) return@runCatching null
+            val ext = when {
+                mimeType.contains("jpeg", ignoreCase = true) || mimeType.contains("jpg", ignoreCase = true) -> "jpg"
+                mimeType.contains("webp", ignoreCase = true) -> "webp"
+                else -> "png"
+            }
+            val dir = thumbsDirFor(context, userKey).apply { mkdirs() }
+            val file = File(dir, "gen_${UUID.randomUUID()}.$ext")
+            FileOutputStream(file).use { stream ->
+                stream.write(bytes)
+            }
+            file.absolutePath
+        }.getOrNull()
+    }
+
+    suspend fun saveImageToGallery(context: Context, filePath: String): Boolean = withContext(Dispatchers.IO) {
+        val file = File(filePath)
+        if (!file.exists() || file.length() <= 0L) return@withContext false
+        val lower = file.name.lowercase()
+        val mime = when {
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".webp") -> "image/webp"
+            else -> "image/png"
+        }
+        val ext = when (mime) {
+            "image/jpeg" -> "jpg"
+            "image/webp" -> "webp"
+            else -> "png"
+        }
+        val displayName = "GTSACM_AI_${System.currentTimeMillis()}.$ext"
+        runCatching {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Images.Media.MIME_TYPE, mime)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_PICTURES}/GTSACM AI"
+                    )
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@runCatching false
+            resolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            } ?: run {
+                resolver.delete(uri, null, null)
+                return@runCatching false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                resolver.update(uri, doneValues, null, null)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun saveGeneratedVideoStreamLocal(
+        context: Context,
+        userId: String,
+        body: okhttp3.ResponseBody
+    ): String? = withContext(Dispatchers.IO) {
+        val userKey = gtsacmUserStorageKey(userId) ?: return@withContext null
+        val dir = thumbsDirFor(context, userKey).apply { mkdirs() }
+        val file = File(dir, "gen_vid_${UUID.randomUUID()}.mp4")
+        val saved = runCatching {
+            body.byteStream().use { input ->
+                FileOutputStream(file).use { out ->
+                    input.copyTo(out)
+                }
+            }
+            file.exists() && file.length() > 1024L
+        }.getOrDefault(false)
+        if (saved) file.absolutePath else {
+            runCatching { file.delete() }
+            null
+        }
+    }
+
+    suspend fun saveVideoToGallery(context: Context, filePath: String): Boolean = withContext(Dispatchers.IO) {
+        val file = File(filePath)
+        if (!file.exists() || file.length() <= 0L) return@withContext false
+        val displayName = "GTSACM_AI_${System.currentTimeMillis()}.mp4"
+        runCatching {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(
+                        MediaStore.Video.Media.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_MOVIES}/GTSACM AI"
+                    )
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+            }
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@runCatching false
+            resolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            } ?: run {
+                resolver.delete(uri, null, null)
+                return@runCatching false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.Video.Media.IS_PENDING, 0)
+                }
+                resolver.update(uri, doneValues, null, null)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun loadVideoPreviewFrameAndDuration(filePath: String): Pair<Bitmap?, Long> =
+        withContext(Dispatchers.IO) {
+            val file = File(filePath)
+            if (!file.exists()) return@withContext null to 0L
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(filePath)
+                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                val frame = retriever.getFrameAtTime(200_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L)
+                val scaled = frame?.let { scaleBitmapDown(it, maxDim = 720) }
+                if (scaled != null && scaled !== frame) frame.recycle()
+                scaled to durationMs
+            } catch (_: Throwable) {
+                null to 0L
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
     suspend fun clearAllSessionsAndThumbs(context: Context, userId: String) = withContext(Dispatchers.IO) {
         purgeLegacyUnscopedFiles(context)
         val userKey = gtsacmUserStorageKey(userId)
@@ -240,10 +397,18 @@ object GtsacmAiMediaHelper {
         val retriever = MediaMetadataRetriever()
         val attachments = mutableListOf<AiAttachmentDto>()
         var thumbnailPath: String? = null
+        var detectedAspectRatio: String? = null
         try {
             retriever.setDataSource(context, uri)
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
+            val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val (effW, effH) = if (rot == 90 || rot == 270) rawH to rawW else rawW to rawH
+            if (effW > 0 && effH > 0) {
+                detectedAspectRatio = if (effW >= effH) "16:9" else "9:16"
+            }
             val targetCount = when {
                 durationMs <= 0L -> 1
                 durationMs < 4_000L -> 3
@@ -290,7 +455,8 @@ object GtsacmAiMediaHelper {
         return PreparedAiMedia(
             attachments = attachments,
             thumbnailPath = thumbnailPath,
-            isVideo = true
+            isVideo = true,
+            aspectRatio = detectedAspectRatio
         )
     }
 

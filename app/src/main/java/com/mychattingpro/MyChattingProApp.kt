@@ -215,6 +215,9 @@ class AppContainer(context: Context) {
     var isAppInForeground: Boolean = false
 
     @Volatile
+    var isCallActive: Boolean = false
+
+    @Volatile
     private var lastLocalRetentionPurgeMs: Long = 0L
 
     private val seenPushEventIds: MutableSet<String> = Collections.synchronizedSet(

@@ -44,6 +44,7 @@ class AppNotificationManager(private val context: Context) {
     companion object {
         const val CHANNEL_MESSAGES = "mcp_messages_v2"
         const val CHANNEL_CALLS = "mcp_calls_v2"
+        const val CHANNEL_ONGOING_CALL = "mcp_ongoing_call_v1"
         const val CHANNEL_MISSED_CALLS = "mcp_missed_calls_v1"
         const val CHANNEL_SECURITY = "mcp_security_v2"
         const val CHANNEL_MODERATION = "mcp_moderation_v1"
@@ -265,6 +266,17 @@ class AppNotificationManager(private val context: Context) {
                 ).apply {
                     setSound(Settings.System.DEFAULT_NOTIFICATION_URI, notifAudioAttributes)
                     enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ONGOING_CALL,
+                    resCtx.getString(R.string.notif_channel_ongoing_call),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    setSound(null, null)
+                    enableVibration(false)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
             )

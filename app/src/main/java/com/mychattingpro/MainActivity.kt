@@ -1,8 +1,11 @@
 package com.mychattingpro
 
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -112,6 +115,46 @@ class MainActivity : ComponentActivity() {
     private var pendingIncomingShare by mutableStateOf<IncomingSharePayload?>(null)
     private var cachedHasSession = false
     private var cachedBackgroundSyncEnabled = false
+    private var isInPipMode by mutableStateOf(false)
+    private var pipCallActive = false
+    private var pipCallIsVideo = false
+
+    private fun buildVideoPipParams(autoEnter: Boolean): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        return PictureInPictureParams.Builder().apply {
+            setAspectRatio(Rational(3, 4))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setAutoEnterEnabled(autoEnter)
+                setSeamlessResizeEnabled(true)
+            }
+        }.build()
+    }
+
+    private fun updateCallPipState(active: Boolean, isVideo: Boolean) {
+        pipCallActive = active
+        pipCallIsVideo = isVideo
+        val hasPip = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        if (!hasPip) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                buildVideoPipParams(autoEnter = active && isVideo)?.let {
+                    setPictureInPictureParams(it)
+                }
+            }
+        }
+    }
+
+    private fun minimizeActiveCall(isVideo: Boolean) {
+        val hasPip = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        if (isVideo && hasPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val entered = runCatching {
+                val params = buildVideoPipParams(autoEnter = true) ?: return
+                enterPictureInPictureMode(params)
+            }.getOrDefault(false)
+            if (entered) return
+        }
+        runCatching { moveTaskToBack(true) }
+    }
 
     private fun applyCallLockscreenFlags(enabled: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -199,7 +242,10 @@ class MainActivity : ComponentActivity() {
                             onClearIncomingShare = {
                                 IncomingShareParser.cleanupStagedFiles(pendingIncomingShare)
                                 pendingIncomingShare = null
-                            }
+                            },
+                            isInPipMode = isInPipMode,
+                            onUpdatePipState = ::updateCallPipState,
+                            onMinimizeCall = ::minimizeActiveCall
                         )
                     }
                 }
@@ -317,12 +363,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipCallActive && pipCallIsVideo && Build.VERSION.SDK_INT in Build.VERSION_CODES.O..Build.VERSION_CODES.R) {
+            val hasPip = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+            if (hasPip) {
+                runCatching {
+                    buildVideoPipParams(autoEnter = false)?.let { enterPictureInPictureMode(it) }
+                }
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
             val container = (application as? MyChattingProApp)?.container ?: return
-            container.privateChatLockManager.lock()
-            if (cachedHasSession && !cachedBackgroundSyncEnabled) {
+            if (!isInPipMode) {
+                container.privateChatLockManager.lock()
+            }
+            if (cachedHasSession && !cachedBackgroundSyncEnabled && !container.isCallActive) {
                 container.networkModule.realtimeSocketManager.pauseForBackground()
             }
         }
@@ -339,7 +407,10 @@ private fun MyChattingProNavRoot(
     pendingConversationId: String?,
     onConversationIdConsumed: () -> Unit,
     pendingIncomingShare: IncomingSharePayload?,
-    onClearIncomingShare: () -> Unit
+    onClearIncomingShare: () -> Unit,
+    isInPipMode: Boolean,
+    onUpdatePipState: (Boolean, Boolean) -> Unit,
+    onMinimizeCall: (Boolean) -> Unit
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -1108,7 +1179,11 @@ private fun MyChattingProNavRoot(
                 peerName = route.peerName,
                 peerAvatarMediaId = route.peerAvatarMediaId,
                 networkModule = container.networkModule,
+                isInPipMode = isInPipMode,
+                onUpdatePipState = onUpdatePipState,
+                onMinimizeCall = onMinimizeCall,
                 onExitCall = {
+                    onUpdatePipState(false, false)
                     container.stopIncomingCallAlert(route.callId)
                     navController.popBackStack()
                 }

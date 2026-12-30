@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Videocam
@@ -131,6 +132,9 @@ fun CallScreen(
     peerName: String,
     peerAvatarMediaId: String?,
     networkModule: NetworkModule,
+    isInPipMode: Boolean = false,
+    onUpdatePipState: (active: Boolean, isVideo: Boolean) -> Unit = { _, _ -> },
+    onMinimizeCall: (isVideo: Boolean) -> Unit = {},
     onExitCall: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -198,8 +202,17 @@ fun CallScreen(
         }
     }
 
+    val isOngoingCallStage = state.stage == WebRtcConnectionStage.CALLING ||
+        state.stage == WebRtcConnectionStage.CONNECTING ||
+        state.stage == WebRtcConnectionStage.CONNECTED ||
+        state.stage == WebRtcConnectionStage.RECONNECTING
+
     BackHandler {
-        viewModel.endCall { exitCallOnce() }
+        if (isOngoingCallStage) {
+            onMinimizeCall(state.isVideo)
+        } else {
+            viewModel.endCall { exitCallOnce() }
+        }
     }
 
     val requiredPermissions = remember(state.isVideo) {
@@ -234,9 +247,70 @@ fun CallScreen(
         }
     }
 
+    var connectedAtMs by remember { mutableStateOf(0L) }
     LaunchedEffect(state.stage) {
+        if (state.stage == WebRtcConnectionStage.CONNECTED && connectedAtMs <= 0L) {
+            connectedAtMs = System.currentTimeMillis()
+        }
         if (state.stage == WebRtcConnectionStage.ENDED) {
+            ActiveCallService.stop(context)
+            onUpdatePipState(false, false)
             exitCallOnce()
+        } else if (state.stage == WebRtcConnectionStage.FAILED) {
+            ActiveCallService.stop(context)
+            onUpdatePipState(false, false)
+        }
+    }
+
+    // Keep foreground microphone/camera service + notification controls synced during active calls
+    LaunchedEffect(
+        permissionsGranted,
+        isOngoingCallStage,
+        state.stage,
+        state.isVideo,
+        state.isMuted,
+        state.isSpeakerOn,
+        peerName,
+        connectedAtMs
+    ) {
+        val activeWithPerm = permissionsGranted && isOngoingCallStage
+        onUpdatePipState(activeWithPerm, state.isVideo)
+        if (activeWithPerm) {
+            ActiveCallService.startOrUpdate(
+                context = context,
+                peerName = peerName,
+                isVideo = state.isVideo,
+                isConnected = state.stage == WebRtcConnectionStage.CONNECTED,
+                connectedAtMs = connectedAtMs,
+                isMuted = state.isMuted,
+                isSpeakerOn = state.isSpeakerOn
+            )
+        }
+    }
+
+    DisposableEffect(viewModel) {
+        val bridge = object : ActiveCallBridge {
+            override fun onNotificationToggleMute() {
+                viewModel.toggleMute()
+            }
+
+            override fun onNotificationToggleSpeaker() {
+                viewModel.toggleSpeaker()
+            }
+
+            override fun onNotificationEndCall() {
+                viewModel.endCall {
+                    ActiveCallService.stop(context)
+                    onUpdatePipState(false, false)
+                    exitCallOnce()
+                }
+            }
+        }
+        ActiveCallController.attach(bridge)
+        onDispose {
+            ActiveCallController.detach(bridge)
+            onUpdatePipState(false, false)
+            ActiveCallService.stop(context)
         }
     }
 
@@ -426,14 +500,16 @@ fun CallScreen(
                     .testTag("call_primary_video_surface")
             )
 
-            // 6-design animated perimeter ring light (100% local screen light, rendered behind PiP controls)
-            RingLightOverlay(
-                style = state.ringLightStyle,
-                alpha = ringLightAlpha
-            )
+            // 6-design animated perimeter ring light (hidden in system PiP window)
+            if (!isInPipMode) {
+                RingLightOverlay(
+                    style = state.ringLightStyle,
+                    alpha = ringLightAlpha
+                )
+            }
 
-            // Floating draggable & clickable PiP window
-            val showPipWindow = state.isCameraOn || isLocalVideoPrimary
+            // Floating draggable & clickable PiP window (hidden inside system PiP window)
+            val showPipWindow = !isInPipMode && (state.isCameraOn || isLocalVideoPrimary)
             if (showPipWindow) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val density = LocalDensity.current
@@ -539,9 +615,35 @@ fun CallScreen(
             }
         }
 
+        // Top-left minimize/PiP button so users can step outside the app while keeping the call live
+        if (!isInPipMode && isOngoingCallStage && (controlsVisible || !canAutoHide)) {
+            FilledIconButton(
+                onClick = {
+                    registerInteraction()
+                    onMinimizeCall(state.isVideo)
+                },
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = Color.Black.copy(alpha = 0.45f),
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 16.dp, top = 16.dp)
+                    .size(48.dp)
+                    .testTag("call_minimize_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                    contentDescription = stringResource(R.string.call_minimize_cd),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
         // Transient ring light style badge pill shown when toggling or swiping designs
         AnimatedVisibility(
-            visible = isRingLightActive && showRingBadge,
+            visible = !isInPipMode && isRingLightActive && showRingBadge,
             enter = fadeIn(animationSpec = tween(180)) +
                 slideInVertically(animationSpec = tween(180)) { -it / 2 },
             exit = fadeOut(animationSpec = tween(320)) +
@@ -584,8 +686,8 @@ fun CallScreen(
             }
         }
 
-        // Top caller info & status (auto-hides smoothly after 3s of inactivity; avatar remains subtly centered on audio calls)
-        Column(
+        // Top caller info & status (auto-hides smoothly after 3s of inactivity; hidden in system PiP mode)
+        if (!isInPipMode) Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -675,9 +777,9 @@ fun CallScreen(
             }
         }
 
-        // Bottom call controls + Snapchat-style Face Glow & Filters dock (auto-hides after 3s)
+        // Bottom call controls + Snapchat-style Face Glow & Filters dock (hidden in system PiP mode)
         AnimatedVisibility(
-            visible = controlsVisible || !canAutoHide,
+            visible = !isInPipMode && (controlsVisible || !canAutoHide),
             enter = fadeIn(animationSpec = tween(220)) +
                 slideInVertically(animationSpec = tween(220)) { it / 2 },
             exit = fadeOut(animationSpec = tween(360)) +

@@ -733,7 +733,14 @@ data class AiChatRequestDto(
     val clientLatitude: Double? = null,
     val clientLongitude: Double? = null,
     val clientLocationLabel: String? = null,
-    val clientLocationAccuracyM: Int? = null
+    val clientLocationAccuracyM: Int? = null,
+    val generateImage: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class AiGeneratedImageDto(
+    val mimeType: String = "image/png",
+    val dataBase64: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -742,7 +749,34 @@ data class AiChatResponseDto(
     val model: String = "",
     val generatedAtMs: Long = 0L,
     val sources: List<AiWebSourceDto> = emptyList(),
-    val usedWebSearch: Boolean = false
+    val usedWebSearch: Boolean = false,
+    val generatedImages: List<AiGeneratedImageDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class AiVideoStartRequestDto(
+    val prompt: String? = null,
+    val aspectRatio: String = "9:16",
+    val durationSeconds: Int? = null,
+    val isVideoEdit: Boolean = false,
+    val attachments: List<AiAttachmentDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class AiVideoStartResponseDto(
+    val operationName: String = "",
+    val model: String = "",
+    val status: String = "PENDING"
+)
+
+@JsonClass(generateAdapter = true)
+data class AiVideoStatusResponseDto(
+    val done: Boolean = false,
+    val hasVideo: Boolean = false,
+    val mimeType: String = "video/mp4",
+    val operationName: String = "",
+    val error: String? = null,
+    val message: String? = null
 )
 
 @JsonClass(generateAdapter = true)

@@ -6,9 +6,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.speech.RecognizerIntent
+import android.widget.MediaController
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -20,9 +23,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +47,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -53,12 +59,16 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocationOn
@@ -95,6 +105,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -102,17 +113,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
@@ -121,6 +141,7 @@ import com.mychattingpro.core.localization.DateTimeFormatters
 import com.mychattingpro.core.theme.ReadTickCyan
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -143,6 +164,7 @@ fun GtsacmAiChatScreen(
     val selectedVoiceGender by viewModel.selectedVoiceGender.collectAsStateWithLifecycle()
     val selectedModel by viewModel.selectedModel.collectAsStateWithLifecycle()
     val isPhoneOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val videoProgressSeconds by viewModel.videoProgressSeconds.collectAsStateWithLifecycle()
     val appLanguage = viewModel.appLanguage()
 
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -392,10 +414,22 @@ fun GtsacmAiChatScreen(
                             )
                             Text(
                                 text = when {
+                                    isSending && thinkingStatus == AiThinkingStatus.GENERATING_VIDEO ->
+                                        if (videoProgressSeconds > 0) {
+                                            "${stringResource(R.string.gtsacm_ai_generating_video)} (${videoProgressSeconds}s)"
+                                        } else {
+                                            stringResource(R.string.gtsacm_ai_generating_video)
+                                        }
+                                    isSending && thinkingStatus == AiThinkingStatus.GENERATING_IMAGE ->
+                                        stringResource(R.string.gtsacm_ai_generating_image)
                                     isSending && thinkingStatus == AiThinkingStatus.CONNECTING_MAPS ->
                                         stringResource(R.string.gtsacm_ai_connecting_maps)
                                     isSending && thinkingStatus == AiThinkingStatus.SEARCHING_WEB ->
                                         stringResource(R.string.gtsacm_ai_searching_web)
+                                    isSending && thinkingStatus == AiThinkingStatus.SOLVING_MATH ->
+                                        stringResource(R.string.gtsacm_ai_solving_math)
+                                    isSending && thinkingStatus == AiThinkingStatus.WRITING_CODE ->
+                                        stringResource(R.string.gtsacm_ai_writing_code)
                                     isSending ->
                                         stringResource(R.string.gtsacm_ai_thinking)
                                     activeSessionTitle.isNotBlank() -> activeSessionTitle
@@ -663,6 +697,8 @@ fun GtsacmAiChatScreen(
                                     appLanguage = appLanguage,
                                     isPhoneOnline = isPhoneOnline,
                                     isSpeaking = speakingMessageId == msg.id,
+                                    onSaveImage = viewModel::saveGeneratedImageToGallery,
+                                    onSaveVideo = viewModel::saveGeneratedVideoToGallery,
                                     onToggleSpeak = {
                                         if (speakingMessageId == msg.id) {
                                             speechHelper.stop()
@@ -682,7 +718,10 @@ fun GtsacmAiChatScreen(
                         }
                         if (isSending) {
                             item(key = "thinking_indicator") {
-                                AiThinkingBubble(thinkingStatus = thinkingStatus)
+                                AiThinkingBubble(
+                                    thinkingStatus = thinkingStatus,
+                                    videoProgressSeconds = videoProgressSeconds
+                                )
                             }
                         }
                     }
@@ -993,10 +1032,15 @@ private fun AiMessageBubble(
     appLanguage: AppLanguage,
     isPhoneOnline: Boolean,
     isSpeaking: Boolean,
+    onSaveImage: suspend (String) -> Boolean,
+    onSaveVideo: suspend (String) -> Boolean,
     onToggleSpeak: () -> Unit
 ) {
     val isUser = message.isUser
     val bubbleContext = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var previewImagePath by remember(message.id) { mutableStateOf<String?>(null) }
+    var previewVideoPath by remember(message.id) { mutableStateOf<String?>(null) }
     var justCopied by remember(message.id) { mutableStateOf(false) }
     LaunchedEffect(justCopied) {
         if (justCopied) {
@@ -1080,16 +1124,76 @@ private fun AiMessageBubble(
                         Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
+                if (!isUser && message.generatedVideoPaths.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        message.generatedVideoPaths.forEach { videoPath ->
+                            GeneratedVideoCard(
+                                videoPath = videoPath,
+                                onPlay = { previewVideoPath = videoPath },
+                                onSave = {
+                                    scope.launch {
+                                        val ok = onSaveVideo(videoPath)
+                                        Toast.makeText(
+                                            bubbleContext,
+                                            bubbleContext.getString(
+                                                if (ok) R.string.gtsacm_ai_video_saved
+                                                else R.string.gtsacm_ai_video_save_failed
+                                            ),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    if (message.text.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+                if (!isUser && message.generatedImagePaths.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        message.generatedImagePaths.forEach { imagePath ->
+                            GeneratedImageCard(
+                                imagePath = imagePath,
+                                onPreview = { previewImagePath = imagePath },
+                                onSave = {
+                                    scope.launch {
+                                        val ok = onSaveImage(imagePath)
+                                        Toast.makeText(
+                                            bubbleContext,
+                                            bubbleContext.getString(
+                                                if (ok) R.string.gtsacm_ai_image_saved
+                                                else R.string.gtsacm_ai_image_save_failed
+                                            ),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    if (message.text.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
                 if (message.text.isNotBlank()) {
-                    SelectionContainer {
-                        Text(
+                    val primaryTextColor = if (isUser) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    if (isUser) {
+                        SelectionContainer {
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = primaryTextColor
+                            )
+                        }
+                    } else {
+                        AiFormattedMessageText(
                             text = message.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isUser) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
+                            textColor = primaryTextColor
                         )
                     }
                 }
@@ -1318,10 +1422,569 @@ private fun AiMessageBubble(
             }
         }
     }
+
+    previewImagePath?.let { path ->
+        GeneratedImagePreviewDialog(
+            imagePath = path,
+            onDismiss = { previewImagePath = null },
+            onSave = {
+                scope.launch {
+                    val ok = onSaveImage(path)
+                    Toast.makeText(
+                        bubbleContext,
+                        bubbleContext.getString(
+                            if (ok) R.string.gtsacm_ai_image_saved
+                            else R.string.gtsacm_ai_image_save_failed
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        )
+    }
+
+    previewVideoPath?.let { path ->
+        GeneratedVideoPlayerDialog(
+            videoPath = path,
+            onDismiss = { previewVideoPath = null },
+            onSave = {
+                scope.launch {
+                    val ok = onSaveVideo(path)
+                    Toast.makeText(
+                        bubbleContext,
+                        bubbleContext.getString(
+                            if (ok) R.string.gtsacm_ai_video_saved
+                            else R.string.gtsacm_ai_video_save_failed
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun AiThinkingBubble(thinkingStatus: AiThinkingStatus) {
+private fun GeneratedVideoCard(
+    videoPath: String,
+    onPlay: () -> Unit,
+    onSave: () -> Unit
+) {
+    var previewBitmap by remember(videoPath) { mutableStateOf<Bitmap?>(null) }
+    var durationMs by remember(videoPath) { mutableStateOf(0L) }
+
+    LaunchedEffect(videoPath) {
+        val (frame, dur) = GtsacmAiMediaHelper.loadVideoPreviewFrameAndDuration(videoPath)
+        previewBitmap = frame
+        durationMs = dur
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 190.dp, max = 300.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                .clickable(onClick = onPlay)
+                .testTag("gtsacm_ai_generated_video_card"),
+            contentAlignment = Alignment.Center
+        ) {
+            val bmp = previewBitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = stringResource(R.string.gtsacm_ai_video_preview_cd),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 190.dp, max = 300.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = stringResource(R.string.gtsacm_ai_video_preview_cd),
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                    modifier = Modifier.size(48.dp)
+                )
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
+                shape = CircleShape,
+                modifier = Modifier.size(56.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayCircleOutline,
+                        contentDescription = stringResource(R.string.gtsacm_ai_video_play_cd),
+                        tint = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+            }
+            if (durationMs > 0L) {
+                val totalSec = (durationMs / 1000L).toInt().coerceAtLeast(1)
+                val formatted = String.format(Locale.US, "%d:%02d", totalSec / 60, totalSec % 60)
+                Surface(
+                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = formatted,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(12.dp),
+            onClick = onSave,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("gtsacm_ai_save_video_btn")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = stringResource(R.string.gtsacm_ai_video_save),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.gtsacm_ai_video_save),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeneratedVideoPlayerDialog(
+    videoPath: String,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit
+) {
+    val file = remember(videoPath) { File(videoPath) }
+    if (!file.exists()) {
+        LaunchedEffect(videoPath) { onDismiss() }
+        return
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.scrim)
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        val controller = MediaController(ctx)
+                        controller.setAnchorView(this)
+                        setMediaController(controller)
+                        setVideoPath(videoPath)
+                        setOnPreparedListener { mp ->
+                            mp.isLooping = true
+                            start()
+                        }
+                    }
+                },
+                onRelease = { view ->
+                    runCatching { view.stopPlayback() }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 72.dp, bottom = 24.dp)
+                    .align(Alignment.Center)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 12.dp, vertical = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledIconButton(
+                    onClick = onDismiss,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.24f),
+                        contentColor = MaterialTheme.colorScheme.surface
+                    ),
+                    modifier = Modifier.testTag("gtsacm_ai_video_preview_close")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.action_back)
+                    )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = RoundedCornerShape(24.dp),
+                    onClick = onSave,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("gtsacm_ai_video_preview_save")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.gtsacm_ai_video_save),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeneratedImageCard(
+    imagePath: String,
+    onPreview: () -> Unit,
+    onSave: () -> Unit
+) {
+    val bitmap = remember(imagePath) {
+        val file = File(imagePath)
+        if (file.exists()) runCatching { BitmapFactory.decodeFile(imagePath) }.getOrNull() else null
+    }
+    if (bitmap == null) return
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 180.dp, max = 300.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                .clickable(onClick = onPreview)
+                .testTag("gtsacm_ai_generated_image_card")
+        ) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = stringResource(R.string.gtsacm_ai_image_preview_cd),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 300.dp)
+            )
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(12.dp),
+            onClick = onSave,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("gtsacm_ai_save_image_btn")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = stringResource(R.string.gtsacm_ai_image_save),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.gtsacm_ai_image_save),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeneratedImagePreviewDialog(
+    imagePath: String,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit
+) {
+    val bitmap = remember(imagePath) {
+        val file = File(imagePath)
+        if (file.exists()) runCatching { BitmapFactory.decodeFile(imagePath) }.getOrNull() else null
+    }
+    if (bitmap == null) {
+        LaunchedEffect(imagePath) { onDismiss() }
+        return
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.94f))
+                .clickable(onClick = onDismiss)
+        ) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = stringResource(R.string.gtsacm_ai_image_preview_cd),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 72.dp)
+                    .align(Alignment.Center)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 12.dp, vertical = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledIconButton(
+                    onClick = onDismiss,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.24f),
+                        contentColor = MaterialTheme.colorScheme.surface
+                    ),
+                    modifier = Modifier.testTag("gtsacm_ai_image_preview_close")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.action_back)
+                    )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = RoundedCornerShape(24.dp),
+                    onClick = onSave,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("gtsacm_ai_image_preview_save")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.gtsacm_ai_image_save),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private sealed class AiTextSegment {
+    data class Prose(val text: String) : AiTextSegment()
+    data class CodeBlock(val language: String, val code: String) : AiTextSegment()
+}
+
+private fun parseAiMessageSegments(raw: String): List<AiTextSegment> {
+    if (!raw.contains("```")) return listOf(AiTextSegment.Prose(raw))
+    val segments = mutableListOf<AiTextSegment>()
+    val regex = Regex("```([a-zA-Z0-9_+#.-]*)\\r?\\n([\\s\\S]*?)```")
+    var lastEnd = 0
+    for (match in regex.findAll(raw)) {
+        if (match.range.first > lastEnd) {
+            val before = raw.substring(lastEnd, match.range.first).trim()
+            if (before.isNotEmpty()) segments.add(AiTextSegment.Prose(before))
+        }
+        val lang = match.groupValues[1].trim()
+        val code = match.groupValues[2].trimEnd('\r', '\n')
+        if (code.isNotBlank()) {
+            segments.add(AiTextSegment.CodeBlock(lang, code))
+        }
+        lastEnd = match.range.last + 1
+    }
+    if (lastEnd < raw.length) {
+        val tail = raw.substring(lastEnd).trim()
+        if (tail.isNotEmpty()) segments.add(AiTextSegment.Prose(tail))
+    }
+    return if (segments.isEmpty()) listOf(AiTextSegment.Prose(raw)) else segments
+}
+
+private fun buildBoldFormattedText(text: String) = buildAnnotatedString {
+    val boldRegex = Regex("\\*\\*(.+?)\\*\\*")
+    var cursor = 0
+    for (match in boldRegex.findAll(text)) {
+        if (match.range.first > cursor) {
+            append(text.substring(cursor, match.range.first))
+        }
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+            append(match.groupValues[1])
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) {
+        append(text.substring(cursor))
+    }
+}
+
+@Composable
+private fun AiFormattedMessageText(
+    text: String,
+    textColor: Color
+) {
+    val context = LocalContext.current
+    val segments = remember(text) { parseAiMessageSegments(text) }
+    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val codeBg = if (isDarkSurface) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.inverseSurface
+    }
+    val codeHeaderBg = if (isDarkSurface) {
+        MaterialTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.88f)
+    }
+    val codeFg = if (isDarkSurface) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.inverseOnSurface
+    }
+    val codeMuted = codeFg.copy(alpha = 0.72f)
+    val copyCodeLabel = stringResource(R.string.gtsacm_ai_copy_code)
+    val copiedCodeToast = stringResource(R.string.gtsacm_ai_code_copied)
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        segments.forEach { segment ->
+            when (segment) {
+                is AiTextSegment.Prose -> {
+                    val annotated = remember(segment.text) { buildBoldFormattedText(segment.text) }
+                    SelectionContainer {
+                        Text(
+                            text = annotated,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = textColor
+                        )
+                    }
+                }
+                is AiTextSegment.CodeBlock -> {
+                    Surface(
+                        color = codeBg,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gtsacm_ai_code_block")
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(codeHeaderBg)
+                                    .padding(start = 12.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = segment.language.ifBlank { "code" }.lowercase(Locale.ROOT),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = codeMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            clipboard?.setPrimaryClip(
+                                                ClipData.newPlainText("gtsacm_ai_code", segment.code)
+                                            )
+                                            Toast.makeText(context, copiedCodeToast, Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        .testTag("gtsacm_ai_copy_code_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = copyCodeLabel,
+                                        tint = codeFg,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = copyCodeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = codeFg
+                                    )
+                                }
+                            }
+                            SelectionContainer {
+                                Text(
+                                    text = segment.code,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    color = codeFg,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiThinkingBubble(
+    thinkingStatus: AiThinkingStatus,
+    videoProgressSeconds: Int = 0
+) {
     val isSpecial = thinkingStatus != AiThinkingStatus.PREPARING
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1345,6 +2008,18 @@ private fun AiThinkingBubble(thinkingStatus: AiThinkingStatus) {
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 when (thinkingStatus) {
+                    AiThinkingStatus.GENERATING_VIDEO -> Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    AiThinkingStatus.GENERATING_IMAGE -> Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     AiThinkingStatus.CONNECTING_MAPS -> Icon(
                         imageVector = Icons.Rounded.LocationOn,
                         contentDescription = null,
@@ -1357,6 +2032,18 @@ private fun AiThinkingBubble(thinkingStatus: AiThinkingStatus) {
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
+                    AiThinkingStatus.SOLVING_MATH -> Icon(
+                        imageVector = Icons.Rounded.Calculate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    AiThinkingStatus.WRITING_CODE -> Icon(
+                        imageVector = Icons.Rounded.Code,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     AiThinkingStatus.PREPARING -> Unit
                 }
                 CircularProgressIndicator(
@@ -1364,14 +2051,24 @@ private fun AiThinkingBubble(thinkingStatus: AiThinkingStatus) {
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
                 )
+                val statusBase = stringResource(
+                    when (thinkingStatus) {
+                        AiThinkingStatus.GENERATING_VIDEO -> R.string.gtsacm_ai_generating_video
+                        AiThinkingStatus.GENERATING_IMAGE -> R.string.gtsacm_ai_generating_image
+                        AiThinkingStatus.CONNECTING_MAPS -> R.string.gtsacm_ai_connecting_maps
+                        AiThinkingStatus.SEARCHING_WEB -> R.string.gtsacm_ai_searching_web
+                        AiThinkingStatus.SOLVING_MATH -> R.string.gtsacm_ai_solving_math
+                        AiThinkingStatus.WRITING_CODE -> R.string.gtsacm_ai_writing_code
+                        AiThinkingStatus.PREPARING -> R.string.gtsacm_ai_thinking
+                    }
+                )
+                val statusLabel = if (thinkingStatus == AiThinkingStatus.GENERATING_VIDEO && videoProgressSeconds > 0) {
+                    "$statusBase (${videoProgressSeconds}s)"
+                } else {
+                    statusBase
+                }
                 Text(
-                    text = stringResource(
-                        when (thinkingStatus) {
-                            AiThinkingStatus.CONNECTING_MAPS -> R.string.gtsacm_ai_connecting_maps
-                            AiThinkingStatus.SEARCHING_WEB -> R.string.gtsacm_ai_searching_web
-                            AiThinkingStatus.PREPARING -> R.string.gtsacm_ai_thinking
-                        }
-                    ),
+                    text = statusLabel,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = if (isSpecial) {

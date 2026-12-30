@@ -11,6 +11,7 @@ import com.mychattingpro.core.localization.LocaleManager
 import com.mychattingpro.core.network.AiAttachmentDto
 import com.mychattingpro.core.network.AiChatHistoryItemDto
 import com.mychattingpro.core.network.AiChatRequestDto
+import com.mychattingpro.core.network.AiVideoStartRequestDto
 import com.mychattingpro.core.network.CloudflareApiService
 import com.mychattingpro.core.network.NetworkMonitor
 import kotlinx.coroutines.delay
@@ -28,7 +29,11 @@ import java.util.TimeZone
 enum class AiThinkingStatus {
     PREPARING,
     SEARCHING_WEB,
-    CONNECTING_MAPS
+    CONNECTING_MAPS,
+    GENERATING_IMAGE,
+    GENERATING_VIDEO,
+    SOLVING_MATH,
+    WRITING_CODE
 }
 
 class GtsacmAiViewModel(
@@ -65,6 +70,9 @@ class GtsacmAiViewModel(
 
     private val _thinkingStatus = MutableStateFlow(AiThinkingStatus.PREPARING)
     val thinkingStatus: StateFlow<AiThinkingStatus> = _thinkingStatus.asStateFlow()
+
+    private val _videoProgressSeconds = MutableStateFlow(0)
+    val videoProgressSeconds: StateFlow<Int> = _videoProgressSeconds.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
@@ -154,6 +162,14 @@ class GtsacmAiViewModel(
         _errorMessage.value = null
     }
 
+    suspend fun saveGeneratedImageToGallery(filePath: String): Boolean {
+        return GtsacmAiMediaHelper.saveImageToGallery(appContext, filePath)
+    }
+
+    suspend fun saveGeneratedVideoToGallery(filePath: String): Boolean {
+        return GtsacmAiMediaHelper.saveVideoToGallery(appContext, filePath)
+    }
+
     fun startNewChat() {
         if (_isSending.value) return
         _stagedMedia.value = null
@@ -209,7 +225,9 @@ class GtsacmAiViewModel(
 
     fun deleteSession(sessionId: String) {
         val target = _sessions.value.firstOrNull { it.id == sessionId } ?: return
-        val thumbsToDelete = target.messages.map { it.thumbnailPath }
+        val thumbsToDelete = target.messages.flatMap { msg ->
+            listOfNotNull(msg.thumbnailPath) + msg.generatedImagePaths + msg.generatedVideoPaths
+        }
         val remaining = _sessions.value.filterNot { it.id == sessionId }
         _sessions.value = remaining
 
@@ -246,10 +264,21 @@ class GtsacmAiViewModel(
         val media = _stagedMedia.value
         if (_isSending.value || (text.isBlank() && media == null)) return
 
-        val initialStatus = classifyThinkingStatus(text)
+        val hasVideoAttachment = media?.isVideo == true
+        val hasImageAttachment = media != null && !media.isVideo
+        val requestVideoGen = isLikelyVideoPrompt(text, hasVideoAttachment)
+        val requestImageGen = !requestVideoGen && isLikelyImagePrompt(text, hasImageAttachment)
+
+        val initialStatus = when {
+            requestVideoGen -> AiThinkingStatus.GENERATING_VIDEO
+            requestImageGen -> AiThinkingStatus.GENERATING_IMAGE
+            else -> classifyThinkingStatus(text)
+        }
         _isSending.value = true
         _thinkingStatus.value = initialStatus
-        _isSearchingWeb.value = initialStatus != AiThinkingStatus.PREPARING
+        _videoProgressSeconds.value = 0
+        _isSearchingWeb.value = initialStatus == AiThinkingStatus.SEARCHING_WEB ||
+            initialStatus == AiThinkingStatus.CONNECTING_MAPS
         _errorMessage.value = null
         _stagedMedia.value = null
 
@@ -345,70 +374,187 @@ class GtsacmAiViewModel(
                     AiSessionsState(activeSessionId = sessionId, sessions = updatedSessionsWithUser)
                 )
 
-                val localeCode = currentLanguage().code
-                val aiLang = _selectedAiLanguage.value
-                val clock = buildClientClock()
-                val deviceLocation = if (needsDeviceGpsFor(text)) {
-                    GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
-                } else {
-                    null
-                }
-                val response = apiService.chatWithGtsacmAi(
-                    AiChatRequestDto(
-                        message = text.ifBlank { null },
-                        history = historySnapshot,
-                        attachments = prepared?.attachments.orEmpty(),
-                        mode = "chat",
-                        locale = localeCode,
-                        clientTimeZone = clock.first,
-                        clientLocalDateTime = clock.second,
-                        clientDayOfWeek = clock.third,
-                        languageMode = if (aiLang.isAuto) "auto" else "fixed",
-                        targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName,
-                        model = _selectedModel.value.id,
-                        clientLatitude = deviceLocation?.latitude,
-                        clientLongitude = deviceLocation?.longitude,
-                        clientLocationLabel = deviceLocation?.addressLabel,
-                        clientLocationAccuracyM = deviceLocation?.accuracyMeters?.toInt()
+                if (requestVideoGen) {
+                    val isVideoEdit = prepared?.isVideo == true
+                    val videoStartAttachments = when {
+                        isVideoEdit -> prepared?.attachments?.take(5).orEmpty()
+                        prepared != null -> prepared.attachments.take(1)
+                        else -> emptyList()
+                    }
+                    val wantsLandscape = text.contains("16:9") ||
+                        text.contains("landscape", ignoreCase = true) ||
+                        text.contains("horizontal", ignoreCase = true) ||
+                        text.contains("youtube", ignoreCase = true) ||
+                        text.contains("ইউটিউব")
+                    val targetAspectRatio = prepared?.aspectRatio
+                        ?: if (wantsLandscape) "16:9" else "9:16"
+                    val startResp = apiService.startGtsacmAiVideo(
+                        AiVideoStartRequestDto(
+                            prompt = text.ifBlank { null },
+                            aspectRatio = targetAspectRatio,
+                            durationSeconds = if (videoStartAttachments.isNotEmpty()) 8 else 6,
+                            isVideoEdit = isVideoEdit,
+                            attachments = videoStartAttachments
+                        )
                     )
-                )
+                    val opName = startResp.operationName.trim()
+                    if (opName.isBlank()) {
+                        throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
+                    }
 
-                val mappedSources = response.sources
-                    .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
-                    .map { AiWebSource(title = it.title.ifBlank { it.url }, url = it.url) }
+                    val startClockMs = System.currentTimeMillis()
+                    var videoReady = false
+                    for (attempt in 1..42) {
+                        if (requestEpoch != historyClearEpoch) return@launch
+                        delay(5_000L)
+                        if (requestEpoch != historyClearEpoch) return@launch
+                        _videoProgressSeconds.value = ((System.currentTimeMillis() - startClockMs) / 1000L).toInt()
+                        val status = apiService.getGtsacmAiVideoStatus(opName)
+                        if (status.done) {
+                            if (status.hasVideo) {
+                                videoReady = true
+                                break
+                            }
+                            val errCode = status.error.orEmpty()
+                            val msg = when {
+                                errCode.contains("quota") -> lStr(R.string.gtsacm_ai_video_err_quota)
+                                errCode.contains("filtered") -> lStr(R.string.gtsacm_ai_video_err_filtered)
+                                !status.message.isNullOrBlank() ->
+                                    "${lStr(R.string.gtsacm_ai_err_generic)} (${status.message.take(120)})"
+                                else -> lStr(R.string.gtsacm_ai_err_generic)
+                            }
+                            throw IllegalStateException(msg)
+                        }
+                    }
 
-                val replyText = response.reply.trim()
-                if (replyText.isBlank()) {
-                    throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
-                }
-                val aiMsg = AiChatMessage(
-                    isUser = false,
-                    text = replyText,
-                    sources = mappedSources
-                )
-                if (requestEpoch != historyClearEpoch) return@launch
-                val targetSession = _sessions.value.firstOrNull { it.id == sessionId } ?: return@launch
-                val baseMessages = targetSession.messages.map { m ->
-                    if (m.id == userMsg.id) m.copy(deliveryStatus = "READ") else m
-                }
-                val finalMessages = baseMessages + aiMsg
-                val finishedMs = System.currentTimeMillis()
-                val updatedFinalSession = targetSession.copy(
-                    messages = finalMessages,
-                    updatedAtMs = finishedMs
-                )
-                val finalSessions = listOf(updatedFinalSession) +
-                    _sessions.value.filterNot { it.id == sessionId }
+                    if (!videoReady) {
+                        throw IllegalStateException(lStr(R.string.gtsacm_ai_video_err_timeout))
+                    }
 
-                _sessions.value = finalSessions
-                if (_activeSessionId.value == sessionId) {
-                    _messages.value = finalMessages
+                    val videoBody = apiService.downloadGtsacmAiVideo(opName)
+                    val savedVideoPath = videoBody.use { body ->
+                        GtsacmAiMediaHelper.saveGeneratedVideoStreamLocal(
+                            context = appContext,
+                            userId = userId,
+                            body = body
+                        )
+                    } ?: throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
+
+                    if (requestEpoch != historyClearEpoch) {
+                        GtsacmAiMediaHelper.deleteThumbnails(listOf(savedVideoPath))
+                        return@launch
+                    }
+
+                    val aiVideoMsg = AiChatMessage(
+                        isUser = false,
+                        text = lStr(
+                            if (isVideoEdit) R.string.gtsacm_ai_video_edit_ready_reply
+                            else R.string.gtsacm_ai_video_ready_reply
+                        ),
+                        generatedVideoPaths = listOf(savedVideoPath)
+                    )
+                    val targetSession = _sessions.value.firstOrNull { it.id == sessionId } ?: return@launch
+                    val baseMessages = targetSession.messages.map { m ->
+                        if (m.id == userMsg.id) m.copy(deliveryStatus = "READ") else m
+                    }
+                    val finalMessages = baseMessages + aiVideoMsg
+                    val finishedMs = System.currentTimeMillis()
+                    val updatedFinalSession = targetSession.copy(
+                        messages = finalMessages,
+                        updatedAtMs = finishedMs
+                    )
+                    val finalSessions = listOf(updatedFinalSession) +
+                        _sessions.value.filterNot { it.id == sessionId }
+                    _sessions.value = finalSessions
+                    if (_activeSessionId.value == sessionId) {
+                        _messages.value = finalMessages
+                    }
+                    GtsacmAiMediaHelper.saveSessionsState(
+                        appContext,
+                        userId,
+                        AiSessionsState(activeSessionId = _activeSessionId.value, sessions = finalSessions)
+                    )
+                } else {
+                    val localeCode = currentLanguage().code
+                    val aiLang = _selectedAiLanguage.value
+                    val clock = buildClientClock()
+                    val deviceLocation = if (!requestImageGen && needsDeviceGpsFor(text)) {
+                        GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
+                    } else {
+                        null
+                    }
+                    val response = apiService.chatWithGtsacmAi(
+                        AiChatRequestDto(
+                            message = text.ifBlank { null },
+                            history = historySnapshot,
+                            attachments = prepared?.attachments.orEmpty(),
+                            mode = "chat",
+                            locale = localeCode,
+                            clientTimeZone = clock.first,
+                            clientLocalDateTime = clock.second,
+                            clientDayOfWeek = clock.third,
+                            languageMode = if (aiLang.isAuto) "auto" else "fixed",
+                            targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName,
+                            model = _selectedModel.value.id,
+                            clientLatitude = deviceLocation?.latitude,
+                            clientLongitude = deviceLocation?.longitude,
+                            clientLocationLabel = deviceLocation?.addressLabel,
+                            clientLocationAccuracyM = deviceLocation?.accuracyMeters?.toInt(),
+                            generateImage = requestImageGen
+                        )
+                    )
+
+                    val mappedSources = response.sources
+                        .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
+                        .map { AiWebSource(title = it.title.ifBlank { it.url }, url = it.url) }
+
+                    val savedImagePaths = response.generatedImages.mapNotNull { img ->
+                        if (img.dataBase64.isBlank()) null
+                        else GtsacmAiMediaHelper.saveGeneratedImageLocal(
+                            context = appContext,
+                            userId = userId,
+                            mimeType = img.mimeType,
+                            dataBase64 = img.dataBase64
+                        )
+                    }
+
+                    val replyText = response.reply.trim()
+                    if (replyText.isBlank() && savedImagePaths.isEmpty()) {
+                        throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
+                    }
+                    val aiMsg = AiChatMessage(
+                        isUser = false,
+                        text = replyText,
+                        sources = mappedSources,
+                        generatedImagePaths = savedImagePaths
+                    )
+                    if (requestEpoch != historyClearEpoch) {
+                        GtsacmAiMediaHelper.deleteThumbnails(savedImagePaths)
+                        return@launch
+                    }
+                    val targetSession = _sessions.value.firstOrNull { it.id == sessionId } ?: return@launch
+                    val baseMessages = targetSession.messages.map { m ->
+                        if (m.id == userMsg.id) m.copy(deliveryStatus = "READ") else m
+                    }
+                    val finalMessages = baseMessages + aiMsg
+                    val finishedMs = System.currentTimeMillis()
+                    val updatedFinalSession = targetSession.copy(
+                        messages = finalMessages,
+                        updatedAtMs = finishedMs
+                    )
+                    val finalSessions = listOf(updatedFinalSession) +
+                        _sessions.value.filterNot { it.id == sessionId }
+
+                    _sessions.value = finalSessions
+                    if (_activeSessionId.value == sessionId) {
+                        _messages.value = finalMessages
+                    }
+                    GtsacmAiMediaHelper.saveSessionsState(
+                        appContext,
+                        userId,
+                        AiSessionsState(activeSessionId = _activeSessionId.value, sessions = finalSessions)
+                    )
                 }
-                GtsacmAiMediaHelper.saveSessionsState(
-                    appContext,
-                    userId,
-                    AiSessionsState(activeSessionId = _activeSessionId.value, sessions = finalSessions)
-                )
             } catch (t: Throwable) {
                 if (requestEpoch != historyClearEpoch) return@launch
                 val isOfflineError = t is IOException || networkMonitor?.isOnline?.value == false
@@ -425,6 +571,7 @@ class GtsacmAiViewModel(
             } finally {
                 _isSending.value = false
                 _isSearchingWeb.value = false
+                _videoProgressSeconds.value = 0
                 _thinkingStatus.value = AiThinkingStatus.PREPARING
             }
         }
@@ -741,6 +888,12 @@ class GtsacmAiViewModel(
                 val errBody = runCatching { t.response()?.errorBody()?.string() }.getOrNull().orEmpty()
                 val detail = extractSafeErrorDetail(errBody)
                 when {
+                    errBody.contains("ai_video_quota") ->
+                        lStr(R.string.gtsacm_ai_video_err_quota)
+                    errBody.contains("ai_video_filtered") ->
+                        lStr(R.string.gtsacm_ai_video_err_filtered)
+                    errBody.contains("ai_image_quota") ->
+                        lStr(R.string.gtsacm_ai_image_err_quota)
                     t.code() == 503 || errBody.contains("ai_not_configured") ->
                         lStr(R.string.gtsacm_ai_err_not_configured)
                     t.code() == 429 || errBody.contains("rate_limited") ->
@@ -752,6 +905,10 @@ class GtsacmAiViewModel(
                     else ->
                         "${lStr(R.string.gtsacm_ai_err_generic)} (HTTP ${t.code()})"
                 }
+            }
+            is IllegalStateException -> {
+                val msg = t.message?.trim().orEmpty()
+                if (msg.isNotBlank()) msg else lStr(R.string.gtsacm_ai_err_generic)
             }
             is IOException -> lStr(R.string.gtsacm_ai_err_network)
             else -> lStr(R.string.gtsacm_ai_err_generic)
@@ -783,10 +940,50 @@ class GtsacmAiViewModel(
 
     private fun classifyThinkingStatus(raw: String): AiThinkingStatus {
         return when {
+            isLikelyVideoPrompt(raw) -> AiThinkingStatus.GENERATING_VIDEO
+            isLikelyImagePrompt(raw) -> AiThinkingStatus.GENERATING_IMAGE
             isLikelyMapsOrLocationQuery(raw) -> AiThinkingStatus.CONNECTING_MAPS
+            isLikelyCodeQuery(raw) -> AiThinkingStatus.WRITING_CODE
+            isLikelyMathQuery(raw) -> AiThinkingStatus.SOLVING_MATH
             isLikelyWebQuery(raw) -> AiThinkingStatus.SEARCHING_WEB
             else -> AiThinkingStatus.PREPARING
         }
+    }
+
+    private fun isLikelyVideoPrompt(raw: String, hasVideoAttachment: Boolean = false): Boolean {
+        val lower = raw.lowercase(Locale.ROOT).trim()
+        if (lower.isEmpty()) return false
+        if (VIDEO_GEN_KEYWORDS.any { lower.contains(it) }) return true
+        if (hasVideoAttachment && MEDIA_EDIT_KEYWORDS.any { lower.contains(it) }) {
+            val isAnalysisQuestion = ANALYSIS_QUESTION_REGEX.containsMatchIn(lower) ||
+                VIDEO_ANALYSIS_BN_KEYWORDS.any { lower.contains(it) }
+            if (!isAnalysisQuestion) return true
+        }
+        return false
+    }
+
+    private fun isLikelyImagePrompt(raw: String, hasImageAttachment: Boolean = false): Boolean {
+        val lower = raw.lowercase(Locale.ROOT).trim()
+        if (lower.isEmpty() || isLikelyVideoPrompt(lower, false)) return false
+        if (IMAGE_GEN_KEYWORDS.any { lower.contains(it) }) return true
+        if (hasImageAttachment && MEDIA_EDIT_KEYWORDS.any { lower.contains(it) }) {
+            val isAnalysisQuestion = IMAGE_ANALYSIS_QUESTION_REGEX.containsMatchIn(lower) ||
+                IMAGE_ANALYSIS_BN_KEYWORDS.any { lower.contains(it) }
+            if (!isAnalysisQuestion) return true
+        }
+        return false
+    }
+
+    private fun isLikelyMathQuery(raw: String): Boolean {
+        val lower = raw.lowercase(Locale.ROOT).trim()
+        if (lower.isEmpty()) return false
+        return MATH_KEYWORDS.any { lower.contains(it) }
+    }
+
+    private fun isLikelyCodeQuery(raw: String): Boolean {
+        val lower = raw.lowercase(Locale.ROOT).trim()
+        if (lower.isEmpty()) return false
+        return CODE_KEYWORDS.any { lower.contains(it) }
     }
 
     private fun isLikelyMapsOrLocationQuery(raw: String): Boolean {
@@ -856,6 +1053,87 @@ class GtsacmAiViewModel(
             "ইউটিউব", "ফেসবুক", "প্রথম আলো",
             // Hindi / Urdu web terms
             "खोज", "वेबसाइट", "मौसम", "खबर", "सर्च"
+        )
+        private val ANALYSIS_QUESTION_REGEX = Regex(
+            "\\b(what|who|why|when|where|explain|describe|summarize|summary|tell me about)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val IMAGE_ANALYSIS_QUESTION_REGEX = Regex(
+            "\\b(what|who|why|when|where|explain|describe|read|translate|ocr|solve|tell me about)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val VIDEO_ANALYSIS_BN_KEYWORDS = listOf(
+            "কী আছে", "কি আছে", "কী হচ্ছে", "কি হচ্ছে", "ব্যাখ্যা", "সারাংশ", "জানাও"
+        )
+        private val IMAGE_ANALYSIS_BN_KEYWORDS = listOf(
+            "কী আছে", "কি আছে", "কী লেখা", "কি লেখা", "পড়ে দাও", "পড়ে দাও", "অনুবাদ", "ব্যাখ্যা", "সমাধান"
+        )
+        private val MEDIA_EDIT_KEYWORDS = listOf(
+            "edit", "modify", "change", "replace", "remove", "add ", "put ", "turn into", "transform",
+            "convert", "make it", "make this", "make me", "make him", "make her", "restyle", "style",
+            "cartoon", "anime", "cinematic", "slow motion", "slow-mo", "slowmo", "filter", "color",
+            "colour", "colorize", "enhance", "upscale", "hd", "4k", "blur", "background", "outfit",
+            "dress", "clothes", "shirt", "coat", "suit", "glasses", "sunglasses", "hair", "beard",
+            "smile", "younger", "older", "bright", "dark", "clean", "fix", "repair", "restore",
+            "neon", "cyberpunk", "night", "sunset", "rain", "snow", "vintage", "black and white",
+            "এডিট", "বদলা", "বদলে", "চেঞ্জ", "পরিবর্তন", "সরা", "সরিয়ে", "সরিয়ে", "বাদ দাও", "কেটে দাও",
+            "লাগিয়ে", "লাগিয়ে", "পরিয়ে", "পরিয়ে", "যোগ কর", "বসিয়ে", "বসিয়ে", "এড কর", "কার্টুন",
+            "অ্যানিমে", "এনিমে", "সিনেমাটিক", "স্লো মোশন", "ফিল্টার", "কালার", "রঙ", "রং", "পরিষ্কার",
+            "এইচডি", "ব্লার", "ব্যাকগ্রাউন্ড", "পোশাক", "জামা", "কোট", "শার্ট", "চশমা", "চুল", "দাঁড়ি", "দাড়ি",
+            "সুন্দর কর", "ভালো কর", "সাদা কর", "কালো কর", "রাত বান", "দিন বান", "বৃষ্টি", "তুষার", "নতুন কর",
+            "এমন কর", "স্টাইল", "ইফেক্ট", "ঠিক কর",
+            "edit koro", "change koro", "badlao", "sorao", "background change", "slow motion",
+            "एडिट", "बदलो", "हटाओ", "कार्टून", "ایڈٹ", "بدلو", "ہٹاؤ"
+        )
+        private val VIDEO_GEN_KEYWORDS = listOf(
+            "generate video", "generate a video", "create video", "create a video",
+            "make video", "make a video", "animate this", "animate the", "animate my",
+            "bring to life", "bring this to life", "make it speak", "make him walk", "make her smile",
+            "turn this photo into a video", "turn this image into a video", "turn into video",
+            "image to video", "photo to video", "video to video", "make it move", "video clip", "create clip",
+            "make a reel", "create a reel", "generate reel", "short video",
+            "edit video", "edit this video", "modify this video", "restyle video", "change video", "make this video",
+            "ভিডিও বানা", "ভিডিও বানিয়ে", "ভিডিও বানিয়ে", "ভিডিও তৈরি", "ভিডিও তৈরী",
+            "ভিডিও করে দাও", "ভিডিও কর", "ভিডিওটা বানা", "ভিডিওটি বানা",
+            "ভিডিও এডিট", "ভিডিওটা এডিট", "ভিডিওটি এডিট", "ভিডিও চেঞ্জ", "ভিডিও বদল", "ভিডিওতে",
+            "অ্যানিমেট কর", "এনিমেট কর", "অ্যানিমেশন বানা", "এনিমেশন বানা", "জীবন্ত কর", "নড়াতে", "নড়াতে",
+            "হাঁটুক", "হাসুক", "কথা বলুক", "মুভ করা", "ছবি থেকে ভিডিও", "ছবিটাকে ভিডিও", "ছবিটিকে ভিডিও",
+            "ছবি দিয়ে ভিডিও", "ছবি দিয়ে ভিডিও", "চলমান ভিডিও", "রিল বানা", "ক্লিপ বানা",
+            "video banao", "video banie", "video baniye", "video toiri", "video koro", "video edit",
+            "chobi theke video", "animate koro", "animation banao",
+            "वीडियो बनाओ", "वीडियो बना", "वीडियो एडिट", "एनिमेट करो", "ویڈیو بناؤ", "ویڈیو ایڈٹ", "اینیمیٹ کرو"
+        )
+        private val IMAGE_GEN_KEYWORDS = listOf(
+            "generate image", "generate an image", "generate a picture", "generate picture", "generate photo", "generate a photo",
+            "create image", "create an image", "create a picture", "create picture", "create photo", "create a photo",
+            "make image", "make an image", "make a picture", "make picture", "make a photo", "make photo",
+            "draw a ", "draw me ", "draw an ", "draw ", "sketch a ", "paint a ", "illustrate ",
+            "create a logo", "generate a logo", "design a logo", "make a logo", "create poster", "make poster",
+            "create banner", "generate art", "create art", "edit this image", "edit the image", "edit this photo",
+            "change background", "remove background", "make this image", "make this photo", "turn into cartoon", "turn into anime",
+            "ছবি বানা", "ছবি বানিয়ে", "ছবি বানিয়ে", "ছবি তৈরি", "ছবি তৈরী", "ছবি আঁক", "ছবি আক", "ছবি একে", "ছবি এঁকে",
+            "ছবিটা বানা", "ছবিটি বানা", "ছবিটি এডিট", "ছবিটা এডিট", "ছবি এডিট", "ছবির ব্যাকগ্রাউন্ড", "ব্যাকগ্রাউন্ড চেঞ্জ",
+            "ব্যাকগ্রাউন্ড বদল", "ইমেজ বানা", "ইমেজ তৈরি", "ইমেজ তৈরী", "ড্র করো", "ড্র করে", "এঁকে দাও", "একে দাও",
+            "লোগো বানা", "লোগো তৈরি", "পোস্টার বানা", "পোস্টার তৈরি", "ব্যানার বানা", "থাম্বনেইল বানা",
+            "ফটো বানা", "ফটো তৈরি", "ফটো এডিট", "ডিজাইন বানা", "কার্টুন বানা", "অ্যানিমে বানা", "পোর্ট্রেট বানা",
+            "chobi banao", "chobi banie", "chobi baniye", "chobi ako", "image banao", "photo banao", "logo banao", "chobi edit",
+            "तस्वीर बनाओ", "इमेज बनाओ", "फोटो बनाओ", "चित्र बनाओ", "तस्वीर एडिट",
+            "تصویر بناؤ", "امیج بناؤ", "فوٹو بناؤ"
+        )
+        private val MATH_KEYWORDS = listOf(
+            "math", "solve", "equation", "calculate", "algebra", "geometry", "trigonometry",
+            "calculus", "integral", "derivative", "matrix", "probability", "statistics", "percentage",
+            "fraction", "formula", "proof",
+            "অংক", "অঙ্ক", "গণিত", "সমীকরণ", "সূত্র", "হিসাব", "যোগ", "বিয়োগ", "বিয়োগ", "গুণ", "ভাগ",
+            "শতকরা", "ভগ্নাংশ", "ত্রিকোণমিতি", "ক্যালকুলাস", "পরিসংখ্যান", "সমাধান",
+            "गणित", "समीकरण", "हल"
+        )
+        private val CODE_KEYWORDS = listOf(
+            "code", "kotlin", "python", "javascript", "typescript", "java", "html", "css", "sql",
+            "bug", "error", "debug", "traceback", "exception", "compile", "syntax", "crash",
+            "flutter", "dart", "react", "node", "php", "rust", "c++", "function", "algorithm",
+            "কোড", "প্রোগ্রাম", "বাগ", "এরর", "ত্রুটি", "সংশোধন",
+            "कोड", "प्रोग्राम", "त्रुटि"
         )
     }
 }
