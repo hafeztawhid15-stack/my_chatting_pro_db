@@ -798,7 +798,8 @@ class GtsacmAiViewModel(
     private fun needsDeviceGpsFor(raw: String): Boolean {
         val lower = raw.lowercase(Locale.ROOT).trim()
         if (lower.isEmpty()) return false
-        return SELF_GPS_KEYWORDS.any { lower.contains(it) }
+        return SELF_GPS_KEYWORDS.any { lower.contains(it) } ||
+            MAPS_LOCATION_KEYWORDS.any { lower.contains(it) }
     }
 
     private fun isLikelyWebQuery(raw: String): Boolean {
@@ -823,25 +824,36 @@ class GtsacmAiViewModel(
             // English maps/location/GPS terms
             "map", "maps", "google map", "location", "my location", "where am i", "where is",
             "direction", "directions", "route", "distance", "near me", "nearby", "address",
-            "gps", "navigate", "navigation", "how far", "closest", "nearest",
-            "mosque", "hospital", "restaurant", "hotel", "pharmacy", "station", "airport", "market",
+            "pin", "gps", "navigate", "navigation", "how far", "closest", "nearest", "place",
+            "mosque", "masjid", "hospital", "restaurant", "hotel", "pharmacy", "station",
+            "airport", "market", "bazar", "school", "college", "university", "bank", "atm",
+            "dhaka", "chittagong", "chattogram", "sylhet", "rajshahi", "khulna", "barisal",
+            "rangpur", "mymensingh", "comilla", "cumilla", "cox",
             // Bengali maps/location/GPS terms
-            "ম্যাপ", "গুগল ম্যাপ", "লোকেশন", "অবস্থান", "ঠিকানা", "কোথায়", "কোথায়",
+            "ম্যাপ", "গুগল ম্যাপ", "লোকেশন", "অবস্থান", "ঠিকানা", "কোথায়", "কোথায়", "পিন",
             "আমি কোথায়", "আমি কোথায়", "রাস্তা", "দূরত্ব", "দিকনির্দেশ", "কত দূর", "কতদূর",
-            "নিকটস্থ", "কাছাকাছি", "কাছের", "জিপিএস", "এলাকা", "মসজিদ", "হাসপাতাল",
-            "রেস্টুরেন্ট", "হোটেল", "ফার্মেসি", "স্টেশন", "এয়ারপোর্ট", "এয়ারপোর্ট", "বাজার",
+            "নিকটস্থ", "কাছাকাছি", "কাছের", "পাশে", "জিপিএস", "জায়গা", "জায়গা", "এলাকা",
+            "শহর", "জেলা", "উপজেলা", "থানা", "গ্রাম", "মসজিদ", "মাদ্রাসা", "হাসপাতাল",
+            "রেস্টুরেন্ট", "হোটেল", "দোকান", "ফার্মেসি", "স্টেশন", "এয়ারপোর্ট", "এয়ারপোর্ট",
+            "বাজার", "স্কুল", "কলেজ", "বিশ্ববিদ্যালয়", "বিশ্ববিদ্যালয়", "ব্যাংক", "সড়ক", "সড়ক",
+            "ঢাকা", "চট্টগ্রাম", "সিলেট", "রাজশাহী", "খুলনা", "বরিশাল", "রংপুর", "ময়মনসিংহ",
+            "ময়মনসিংহ", "কুমিল্লা", "কক্সবাজার",
             // Hindi / Urdu maps/location terms
-            "नक्शा", "मैप", "लोकेशन", "रास्ता", "कहाँ", "दूरी", "पता", "पास", "नज़दीक", "نقشہ", "لوکیشن"
+            "नक्शा", "मैप", "लोकेशन", "रास्ता", "कहाँ", "दूरी", "पता", "पास", "नज़दीक",
+            "मस्जिद", "अस्पताल", "होटल", "نقشہ", "لوکیشن", "مسجد", "ہسپتال"
         )
         private val WEB_KEYWORDS = listOf(
             // English web/live terms
             "search", "google", "website", "web ", "browse", "link", "url",
-            "news", "latest", "weather", "forecast", "temperature", "score", "match live",
-            "price", "rate", "stock", "dollar", "gold price", "result", "breaking",
+            "news", "latest", "weather", "forecast", "temperature", "score", "match",
+            "price", "rate", "stock", "dollar", "gold", "result", "breaking", "today",
+            "live", "current", "update", "schedule", "train", "flight", "wiki",
             // Bengali web/live terms
             "সার্চ", "খুঁজ", "ওয়েবসাইট", "ওয়েবসাইট", "গুগল", "লিংক", "সাইট",
             "খবর", "নিউজ", "আবহাওয়া", "আবহাওয়া", "তাপমাত্রা", "বৃষ্টি", "স্কোর", "খেলা",
-            "দাম", "রেট", "ডলার", "স্বর্ণের দাম", "সোনা", "রেজাল্ট", "ফলাফল", "সর্বশেষ", "আপডেট",
+            "দাম", "রেট", "ডলার", "স্বর্ণ", "সোনা", "রেজাল্ট", "ফলাফল", "সর্বশেষ", "আপডেট",
+            "আজকে", "আজ", "লাইভ", "ট্রেন", "ফ্লাইট", "সময়সূচী", "সময়সূচী", "উইকিপিডিয়া",
+            "ইউটিউব", "ফেসবুক", "প্রথম আলো",
             // Hindi / Urdu web terms
             "खोज", "वेबसाइट", "मौसम", "खबर", "सर्च"
         )

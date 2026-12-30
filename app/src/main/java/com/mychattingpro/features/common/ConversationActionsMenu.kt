@@ -492,14 +492,15 @@ fun ConversationActionModals(
                     color = MaterialTheme.colorScheme.error
                 )
             },
-            text = { Text(stringResource(R.string.chat_delete_confirm_message, target.peerDisplayName)) },
+            text = { Text(stringResource(R.string.chat_delete_confirm_message)) },
             confirmButton = {
                 TextButton(
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         controller.activeDeleteTarget = null
                         callbacks.onDeleteChat(target)
-                    }
+                    },
+                    modifier = Modifier.testTag("chat_delete_confirm_button")
                 ) {
                     Text(stringResource(R.string.action_delete))
                 }

@@ -125,6 +125,7 @@ fun ChatsScreen(
     onOpenPrivateChat: () -> Unit = {},
     onOpenOwnerMonitor: () -> Unit = {},
     onOpenOwnerReports: () -> Unit = {},
+    isOwner: Boolean = false,
     onOpenGtsacmAi: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenCallHistory: () -> Unit = {},
@@ -567,21 +568,23 @@ fun ChatsScreen(
                             },
                             modifier = Modifier.testTag("menu_private_chat")
                         )
-                        com.mychattingpro.features.common.ReliableMenuItem(
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Shield,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            },
-                            text = { Text(stringResource(R.string.settings_owner_monitor)) },
-                            onClick = {
-                                menuExpanded = false
-                                onOpenOwnerMonitor()
-                            },
-                            modifier = Modifier.testTag("menu_owner_monitor")
-                        )
+                        if (isOwner && session != null) {
+                            com.mychattingpro.features.common.ReliableMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Shield,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                text = { Text(stringResource(R.string.settings_owner_monitor)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenOwnerMonitor()
+                                },
+                                modifier = Modifier.testTag("menu_owner_monitor")
+                            )
+                        }
                     }
                 }
             }

@@ -54,6 +54,8 @@ interface GeminiGroundingChunk {
   maps?: {
     uri?: string;
     title?: string;
+    placeId?: string;
+    text?: string;
   };
 }
 
@@ -371,8 +373,10 @@ ${liveTimeContext}
 - Whenever the user asks about current time, date, day of the week (বার), morning/afternoon/night, today, tomorrow, yesterday, month, or year, answer accurately using the exact real-time clock above in the required reply language.
 
 GOOGLE MAPS & LOCATION CAPABILITY:
+- Live Google Maps and Google Search grounding tools are active for location, place, route, distance, and pin queries.
 - Whenever the user asks about places, locations, addresses, landmarks, directions, distance, routes, travel time, nearby places (e.g., mosque, hospital, restaurant, market, school, pharmacy, bank, hotel, train/bus station), or Google Maps:
-  - Use live Google Search grounding to give accurate, helpful location details and routes.
+  - NEVER say you cannot access Google Maps, live location, or search.
+  - Use live Google Maps / Google Search grounding to give accurate, helpful location details and routes.
   - If the user asks "where am I / my location / nearby places / distance from me":
     - If **EXACT live device GPS location** is provided above, use those exact coordinates/area confidently and give exact origin→destination Google Maps directions links!
     - Otherwise, mention the approximate network city/country above clearly (noting it is approximate, not exact GPS).
@@ -383,7 +387,8 @@ GOOGLE MAPS & LOCATION CAPABILITY:
   - In AUDIO/VIDEO CALLS: describe the location/directions clearly in spoken words (do NOT read raw URLs aloud).
 
 LIVE WEB SEARCH CAPABILITY:
-- You have live Google Search grounding enabled. Use it whenever a question needs current news, live weather, sports scores, market prices, recent events, places, latest docs/facts, or real-time verification.
+- Live Google Search grounding is enabled for your answers. Whenever a question involves websites, current news, live weather, sports scores, market prices, schedules, recent events, products, places, latest facts, or real-time verification, actively use web search to verify and answer clearly in the required reply language.
+- NEVER say you cannot browse or search websites when answering with grounded information.
 - Answer ANY safe, helpful question accurately in the required reply language.
 
 ${languageRule}
@@ -395,53 +400,131 @@ ${modeStyle}
 `.trim();
 }
 
-function extractWebSources(json: GeminiApiResponse, replyText: string): AiWebSource[] {
+function extractWebSources(
+  json: GeminiApiResponse,
+  replyText: string,
+  options?: {
+    wantsMaps: boolean;
+    hasValidCoords: boolean;
+    latitude?: number;
+    longitude?: number;
+    locationLabel?: string;
+    approxGeoText?: string;
+    isSelfLocationQuery?: boolean;
+    rawMessage?: string;
+  }
+): AiWebSource[] {
   const chunks = json.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
   const seen = new Set<string>();
   const sources: AiWebSource[] = [];
+  const pushUnique = (title: string, rawUrl: string) => {
+    const cleaned = rawUrl.trim().replace(/[.,;)\]]+$/, '');
+    if (!cleaned || (!cleaned.startsWith('https://') && !cleaned.startsWith('http://'))) return;
+    if (seen.has(cleaned) || sources.length >= 6) return;
+    seen.add(cleaned);
+    sources.push({ title: title.trim().slice(0, 80) || cleaned, url: cleaned });
+  };
+  const isMapUrl = (url: string) =>
+    /(?:google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(url);
 
   // 1) Grounded Maps & Web chunks from Gemini
   for (const chunk of chunks) {
+    const mapTitle = chunk?.maps?.title?.trim() || chunk?.maps?.text?.trim() || 'Google Maps';
     const mapUrl = chunk?.maps?.uri?.trim();
-    if (mapUrl && (mapUrl.startsWith('https://') || mapUrl.startsWith('http://')) && !seen.has(mapUrl)) {
-      seen.add(mapUrl);
-      const title = chunk?.maps?.title?.trim() || 'Google Maps';
-      sources.push({ title, url: mapUrl });
-      if (sources.length >= 6) return sources;
+    const mapPlaceId = chunk?.maps?.placeId?.trim();
+    if (mapUrl) {
+      pushUnique(mapTitle, mapUrl);
+    } else if (mapPlaceId) {
+      const generatedMapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+        mapTitle
+      )}&query_place_id=${encodeURIComponent(mapPlaceId)}`;
+      pushUnique(mapTitle, generatedMapUrl);
     }
     const rawUrl = chunk?.web?.uri?.trim();
-    if (!rawUrl || (!rawUrl.startsWith('https://') && !rawUrl.startsWith('http://'))) continue;
-    if (seen.has(rawUrl)) continue;
-    seen.add(rawUrl);
-    const title = chunk?.web?.title?.trim() || rawUrl;
-    sources.push({ title, url: rawUrl });
-    if (sources.length >= 6) return sources;
+    if (rawUrl) {
+      const title = chunk?.web?.title?.trim() || rawUrl;
+      pushUnique(title, rawUrl);
+    }
+    if (sources.length >= 6) break;
   }
 
   // 2) Extract explicit Google Maps links generated inside the reply text so Android renders tappable map pins
-  const mapsRegex = /https:\/\/(?:www\.)?(?:google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl)\/[^\s)\]>"]+/gi;
+  const mapsRegex =
+    /https:\/\/(?:www\.)?(?:google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl|goo\.gl\/maps)\/[^\s)\]>"]+/gi;
   const matchedMaps = replyText.match(mapsRegex) ?? [];
   for (const rawMapUrl of matchedMaps) {
-    const cleaned = rawMapUrl.replace(/[.,;]+$/, '');
-    if (seen.has(cleaned)) continue;
-    seen.add(cleaned);
+    const cleaned = rawMapUrl.replace(/[.,;)\]]+$/, '');
     let label = 'Google Maps';
     try {
       const parsedUrl = new URL(cleaned);
-      const q = parsedUrl.searchParams.get('query') || parsedUrl.searchParams.get('destination') || parsedUrl.searchParams.get('q');
+      const q =
+        parsedUrl.searchParams.get('query') ||
+        parsedUrl.searchParams.get('destination') ||
+        parsedUrl.searchParams.get('q');
       if (q && q.trim().length > 0) {
-        label = `Google Maps: ${q.trim().slice(0, 48)}`;
+        label = `Google Maps: ${decodeURIComponent(q.replace(/\+/g, ' ')).trim().slice(0, 48)}`;
       } else if (cleaned.includes('/dir')) {
         label = 'Google Maps Directions';
       }
     } catch {
       // Keep default label
     }
-    sources.push({ title: label, url: cleaned });
+    pushUnique(label, cleaned);
     if (sources.length >= 6) break;
   }
 
-  return sources;
+  // 3) Also capture any explicit website URLs cited in the reply if Gemini returned fewer than 4 sources
+  if (sources.length < 4) {
+    const webRegex = /https:\/\/[^\s)\]>"]+/gi;
+    const matchedUrls = replyText.match(webRegex) ?? [];
+    for (const rawUrl of matchedUrls) {
+      const cleaned = rawUrl.replace(/[.,;)\]]+$/, '');
+      if (isMapUrl(cleaned)) continue;
+      let hostLabel = cleaned;
+      try {
+        hostLabel = new URL(cleaned).hostname.replace(/^www\./, '');
+      } catch {
+        // Keep raw URL
+      }
+      pushUnique(hostLabel, cleaned);
+      if (sources.length >= 6) break;
+    }
+  }
+
+  // 4) Guarantee a clickable Google Maps pin for location/map queries when no Maps link was emitted
+  if (options?.wantsMaps && !sources.some((s) => isMapUrl(s.url))) {
+    if (
+      options.hasValidCoords &&
+      typeof options.latitude === 'number' &&
+      typeof options.longitude === 'number'
+    ) {
+      const lat = options.latitude.toFixed(6);
+      const lng = options.longitude.toFixed(6);
+      const label = options.locationLabel?.trim() || `Google Maps Pin (${lat}, ${lng})`;
+      const pinUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+      sources.unshift({ title: label.slice(0, 80), url: pinUrl });
+    } else if (options.isSelfLocationQuery && options.approxGeoText?.trim()) {
+      const approx = options.approxGeoText.trim();
+      sources.unshift({
+        title: `Google Maps: ${approx}`.slice(0, 80),
+        url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(approx)}`,
+      });
+    } else if (options.rawMessage?.trim()) {
+      const cleanQuery = options.rawMessage
+        .replace(/[^\p{L}\p{N}\s,.-]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80);
+      if (cleanQuery.length >= 2) {
+        sources.unshift({
+          title: `Google Maps: ${cleanQuery}`.slice(0, 80),
+          url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cleanQuery)}`,
+        });
+      }
+    }
+  }
+
+  return sources.slice(0, 6);
 }
 
 export const aiRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -784,23 +867,66 @@ aiRoutes.post(
       return baseRequestBody;
     };
 
-    const wantsSearchOrMaps =
+    const wantsMaps =
       mode !== 'video_call' &&
-      (
-        /(https?:\/\/|www\.|\.[a-z]{2,6}(\/|$|\s))/.test(msgLower) ||
-        [
-          'search', 'google', 'website', 'news', 'latest', 'weather', 'temperature', 'forecast',
-          'live score', 'match score', 'dollar rate', 'gold price', 'exchange rate', 'who won',
-          'map', 'maps', 'google map', 'location', 'direction', 'route', 'distance', 'near me',
-          'nearby', 'where is', 'where am i', 'address', 'mosque', 'hospital', 'restaurant',
-          'hotel', 'pharmacy', 'station', 'airport',
-          'সার্চ', 'খুঁজ', 'ওয়েবসাইট', 'ওয়েবসাইট', 'গুগল', 'খবর', 'নিউজ', 'আবহাওয়া', 'আবহাওয়া',
-          'তাপমাত্রা', 'বৃষ্টি', 'স্কোর', 'ডলার', 'স্বর্ণ', 'রেজাল্ট', 'সর্বশেষ',
-          'ম্যাপ', 'লোকেশন', 'ঠিকানা', 'কোথায়', 'কোথায়', 'রাস্তা', 'দূরত্ব', 'নিকটস্থ', 'কাছাকাছি',
-          'মসজিদ', 'হাসপাতাল', 'রেস্টুরেন্ট', 'হোটেল', 'ফার্মেসি', 'স্টেশন', 'এয়ারপোর্ট', 'এয়ারপোর্ট',
-          'খোজ', 'मौसम', 'खबर', 'नक्शा', 'लोकेशन', 'रास्ता', 'कहाँ', 'दूरी', 'सर्च',
-        ].some((kw) => msgLower.includes(kw))
-      );
+      [
+        'map', 'maps', 'google map', 'location', 'my location', 'direction', 'directions', 'route',
+        'distance', 'near me', 'nearby', 'where is', 'where am i', 'address', 'pin', 'gps', 'place',
+        'navigate', 'navigation', 'how far', 'closest', 'nearest',
+        'mosque', 'masjid', 'hospital', 'restaurant', 'hotel', 'pharmacy', 'station', 'airport',
+        'market', 'bazar', 'school', 'college', 'university', 'bank', 'atm', 'road', 'dhaka',
+        'chittagong', 'chattogram', 'sylhet', 'rajshahi', 'khulna', 'barisal', 'rangpur',
+        'mymensingh', 'comilla', 'cumilla', 'cox',
+        'ম্যাপ', 'লোকেশন', 'অবস্থান', 'ঠিকানা', 'কোথায়', 'কোথায়', 'রাস্তা', 'দূরত্ব', 'দিকনির্দেশ',
+        'কত দূর', 'কতদূর', 'নিকটস্থ', 'কাছাকাছি', 'কাছের', 'পাশে', 'পিন', 'জায়গা', 'জায়গা', 'এলাকা',
+        'শহর', 'জেলা', 'উপজেলা', 'থানা', 'গ্রাম', 'জিপিএস',
+        'মসজিদ', 'মাদ্রাসা', 'হাসপাতাল', 'রেস্টুরেন্ট', 'হোটেল', 'দোকান', 'ফার্মেসি', 'স্টেশন',
+        'এয়ারপোর্ট', 'এয়ারপোর্ট', 'বাজার', 'স্কুল', 'কলেজ', 'বিশ্ববিদ্যালয়', 'বিশ্ববিদ্যালয়', 'ব্যাংক',
+        'ঢাকা', 'চট্টগ্রাম', 'সিলেট', 'রাজশাহী', 'খুলনা', 'বরিশাল', 'রংপুর', 'ময়মনসিংহ', 'ময়মনসিংহ',
+        'কুমিল্লা', 'কক্সবাজার', 'সড়ক', 'সড়ক',
+        'नक्शा', 'मैप', 'लोकेशन', 'रास्ता', 'कहाँ', 'दूरी', 'पता', 'मस्जिद', 'अस्पताल', 'होटल',
+        'نقشہ', 'لوکیشن', 'مسجد', 'ہسپتال',
+      ].some((kw) => msgLower.includes(kw));
+
+    const isSelfLocationQuery = [
+      'my location', 'where am i', 'current location', 'near me', 'nearby', 'closest', 'nearest',
+      'from me', 'from here', 'my area', 'gps',
+      'আমি কোথায়', 'আমি কোথায়', 'আমার লোকেশন', 'আমার অবস্থান', 'আমার ঠিকানা',
+      'কাছাকাছি', 'নিকটস্থ', 'কাছের', 'আমার পাশে', 'এখান থেকে', 'জিপিএস',
+      'मेरी लोकेशन', 'मैं कहाँ', 'मेरे पास', 'میری لوکیشن',
+    ].some((kw) => msgLower.includes(kw));
+
+    const isPureGreetingOrIdentity =
+      msgLower.length > 0 &&
+      msgLower.length <= 42 &&
+      [
+        'hi', 'hello', 'hey', 'salam', 'assalamu alaikum', 'thanks', 'thank you', 'ok', 'okay',
+        'bye', 'good morning', 'good night', 'how are you', 'what is your name', 'who made you',
+        'who created you', 'হাই', 'হ্যালো', 'সালাম', 'আসসালামু আলাইকুম', 'ধন্যবাদ', 'ওকে',
+        'বাই', 'কেমন আছো', 'কেমন আছেন', 'ভালো আছি', 'তোমার নাম কি', 'তোমাকে কে বানিয়েছে',
+        'তোমাকে কে বানিয়েছে', 'কে তৈরি করেছে',
+      ].some((g) => msgLower === g || msgLower === `${g}?` || msgLower === `${g}।`);
+
+    const isExplicitSearchQuery =
+      /(https?:\/\/|www\.|\.[a-z]{2,6}(\/|$|\s))/.test(msgLower) ||
+      [
+        'search', 'google', 'website', 'web ', 'news', 'latest', 'weather', 'temperature',
+        'forecast', 'score', 'match', 'dollar', 'gold', 'price', 'rate', 'who won', 'result',
+        'today', 'live', 'current', 'update', 'schedule', 'train', 'flight', 'movie', 'wiki',
+        'সার্চ', 'খুঁজ', 'ওয়েবসাইট', 'ওয়েবসাইট', 'গুগল', 'লিংক', 'সাইট', 'খবর', 'নিউজ',
+        'আবহাওয়া', 'আবহাওয়া', 'তাপমাত্রা', 'বৃষ্টি', 'স্কোর', 'খেলা', 'দাম', 'রেট', 'ডলার',
+        'স্বর্ণ', 'সোনা', 'রেজাল্ট', 'ফলাফল', 'সর্বশেষ', 'আপডেট', 'আজকে', 'আজ', 'লাইভ', 'ট্রেন',
+        'ফ্লাইট', 'সময়সূচী', 'সময়সূচী', 'উইকিপিডিয়া', 'ইউটিউব', 'ফেসবুক', 'প্রথম আলো',
+        'मौसम', 'खबर', 'सर्च', 'खोज', 'वेबसाइट',
+      ].some((kw) => msgLower.includes(kw));
+
+    // In chat mode, enable automatic Google Search grounding for real questions so Gemini itself decides when to search.
+    const shouldUseWebSearch =
+      mode === 'chat'
+        ? Boolean(message) && !isPureGreetingOrIdentity && (!isComplexReasoning || isExplicitSearchQuery)
+        : mode === 'audio_call' && (wantsMaps || isExplicitSearchQuery);
+
+    const wantsSearchOrMaps = wantsMaps || shouldUseWebSearch;
 
     const sanitizeUpstreamMsg = (raw: string): string =>
       raw
@@ -812,7 +938,7 @@ aiRoutes.post(
     let lastStatus = 502;
     let lastErrorMessage = 'AI service is temporarily unavailable.';
     let firstModelError = '';
-    const requestDeadlineMs = Date.now() + 20_000;
+    const requestDeadlineMs = Date.now() + 28_000;
 
     type ModelAttemptResult =
       | {
@@ -839,8 +965,36 @@ aiRoutes.post(
       )}:generateContent`;
 
       const fastBaseBody = callFastBodyForModel(model);
-      const searchBody = {
-        ...fastBaseBody,
+      const retrievalToolConfig = hasValidCoords
+        ? {
+            toolConfig: {
+              retrievalConfig: {
+                latLng: {
+                  latitude: body.clientLatitude!,
+                  longitude: body.clientLongitude!,
+                },
+              },
+            },
+          }
+        : {};
+
+      // Use baseRequestBody (no thinkingConfig) on grounded search/maps calls to avoid HTTP 400 incompatibilities across models.
+      const mapsAndSearchBody = {
+        ...baseRequestBody,
+        tools: [{ googleMaps: {} }, { googleSearch: {} }],
+        ...retrievalToolConfig,
+      };
+      const mapsOnlyBody = {
+        ...baseRequestBody,
+        tools: [{ googleMaps: {} }],
+        ...retrievalToolConfig,
+      };
+      const searchCamelBody = {
+        ...baseRequestBody,
+        tools: [{ googleSearch: {} }],
+      };
+      const searchSnakeBody = {
+        ...baseRequestBody,
         tools: [{ google_search: {} }],
       };
 
@@ -853,17 +1007,26 @@ aiRoutes.post(
                 { payload: baseRequestBody, isSearch: false, isThinking: false },
               ]
             : [{ payload: baseRequestBody, isSearch: false, isThinking: false }]
-          : wantsSearchOrMaps
+          : wantsMaps
             ? [
-                { payload: searchBody, isSearch: true, isThinking: hasDistinctFastBody },
+                { payload: mapsAndSearchBody, isSearch: true, isThinking: false },
+                { payload: mapsOnlyBody, isSearch: true, isThinking: false },
+                { payload: searchCamelBody, isSearch: true, isThinking: false },
+                { payload: searchSnakeBody, isSearch: true, isThinking: false },
                 { payload: fastBaseBody, isSearch: false, isThinking: hasDistinctFastBody },
               ]
-            : hasDistinctFastBody
+            : shouldUseWebSearch
               ? [
-                  { payload: fastBaseBody, isSearch: false, isThinking: true },
-                  { payload: baseRequestBody, isSearch: false, isThinking: false },
+                  { payload: searchCamelBody, isSearch: true, isThinking: false },
+                  { payload: searchSnakeBody, isSearch: true, isThinking: false },
+                  { payload: fastBaseBody, isSearch: false, isThinking: hasDistinctFastBody },
                 ]
-              : [{ payload: baseRequestBody, isSearch: false, isThinking: false }];
+              : hasDistinctFastBody
+                ? [
+                    { payload: fastBaseBody, isSearch: false, isThinking: true },
+                    { payload: baseRequestBody, isSearch: false, isThinking: false },
+                  ]
+                : [{ payload: baseRequestBody, isSearch: false, isThinking: false }];
 
       let modelStatus = 502;
       let modelError = 'AI service is temporarily unavailable.';
@@ -883,12 +1046,12 @@ aiRoutes.post(
         externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
         const targetTimeoutMs = attempt.isSearch
-          ? 6_500
+          ? 12_000
           : isCallMode
-            ? 6_000
+            ? 7_500
             : isComplexReasoning
-              ? 13_000
-              : 7_500;
+              ? 14_000
+              : 8_000;
         const timeoutMs = Math.min(targetTimeoutMs, remainingMs);
         let timedOutThisAttempt = false;
         const timer = setTimeout(() => {
@@ -976,7 +1139,19 @@ aiRoutes.post(
     };
 
     const respondSuccess = (winner: Extract<ModelAttemptResult, { ok: true }>) => {
-      const sources = mode === 'chat' ? extractWebSources(winner.replyJson, winner.replyText) : [];
+      const sources =
+        mode === 'chat'
+          ? extractWebSources(winner.replyJson, winner.replyText, {
+              wantsMaps,
+              hasValidCoords,
+              latitude: body.clientLatitude,
+              longitude: body.clientLongitude,
+              locationLabel: cleanLocLabel,
+              approxGeoText,
+              isSelfLocationQuery,
+              rawMessage: message,
+            })
+          : [];
       const queries = winner.replyJson.candidates?.[0]?.groundingMetadata?.webSearchQueries ?? [];
       return c.json({
         reply: winner.replyText,
@@ -995,7 +1170,13 @@ aiRoutes.post(
         ? candidateModels.find((m) => m !== primaryModel && m === 'gemini-3.5-flash-lite') ??
           candidateModels[1]
         : undefined;
-    const hedgeDelayMs = isCallMode ? 1_600 : wantsSearchOrMaps || isComplexReasoning ? 2_800 : 1_800;
+    const hedgeDelayMs = isCallMode
+      ? 1_800
+      : wantsSearchOrMaps
+        ? 5_500
+        : isComplexReasoning
+          ? 3_800
+          : 2_000;
 
     const triedModels = new Set<string>();
     if (primaryModel && hedgeModel) {

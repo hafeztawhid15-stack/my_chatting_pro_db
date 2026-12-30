@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">קוד שחזור</string>
     <string name="forgot_login_pin_submit">אפס PIN</string>
     <string name="login_pin_reset_success">קוד ה-PIN אופס בהצלחה. ניתן להתחבר עם הקוד החדש.</string>
-    <string name="login_forgot_pin_link">שכחת PIN? אפס עם OTP באימייל</string>
+    <string name="login_forgot_pin_link">שכחת קוד? איפוס באמצעות קוד שחזור</string>
 
     <string name="logout_all_devices_title">נתק את כל המכשירים</string>
     <string name="logout_all_devices_desc">נתק מכשירים אחרים או סיים את כל החיבורים כולל טלפון זה.</string>
@@ -795,12 +795,12 @@
     <string name="err_otp_expired">ה-OTP פג תוקף (מגבלת דקה). בקש חדש.</string>
     <string name="err_otp_locked">יותר מדי ניסיונות OTP שגויים. בקש חדש.</string>
     <string name="pin_reset_step1_title">הזן טלפון רשום</string>
-    <string name="pin_reset_step1_subtitle">הזן את המספר המקושר לחשבונך. נשלח קוד OTP בן 6 ספרות לאימייל.</string>
+    <string name="pin_reset_step1_subtitle">הזן את מספר הטלפון המקושר לחשבונך.</string>
     <string name="pin_reset_send_otp_btn">שלח OTP באימייל</string>
     <string name="pin_reset_use_recovery_code_btn">השתמש בקוד שחזור במקום</string>
     <string name="pin_reset_use_email_otp_btn">השתמש ב-OTP באימייל במקום</string>
-    <string name="pin_reset_step2_title">אימות OTP באימייל</string>
-    <string name="pin_reset_step2_subtitle">שלחנו OTP בן 6 ספרות אל %1$s. פתח את האימייל והזן תוך דקה.</string>
+    <string name="pin_reset_step2_title">הזן קוד שחזור</string>
+    <string name="pin_reset_step2_subtitle">הזן את קוד השחזור בן 12 התווים ששמרת (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">פג תוקף בעוד %1$d שנ\'</string>
     <string name="pin_reset_otp_expired_banner">פג הזמן (דקה). בקש OTP חדש להמשך.</string>
     <string name="pin_reset_otp_input_label">קוד OTP בן 6 ספרות</string>
@@ -816,7 +816,7 @@
     <string name="label_email_optional">כתובת אימייל (אופציונלי)</string>
     <string name="label_email_address">כתובת אימייל</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">משמש לשליחת OTP לדקה אחת אם תשכח את ה-PIN.</string>
+    <string name="email_pin_reset_helper">אימייל אופציונלי להתראות.</string>
     <string name="profile_email_not_set">עדיין לא נוסף</string>
 
     <string name="maintenance_warning_message">עקב המצב הנוכחי, האפליקציה הושהתה זמנית למען בטיחותך. היא תחזור לפעול ברגע שהתנאים ישובו לשגרה.</string>

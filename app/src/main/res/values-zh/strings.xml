@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">恢复码</string>
     <string name="forgot_login_pin_submit">重置登录 PIN</string>
     <string name="login_pin_reset_success">登录 PIN 已重置成功。</string>
-    <string name="login_forgot_pin_link">忘记 PIN？通过邮箱验证码重置</string>
+    <string name="login_forgot_pin_link">忘记 PIN？使用恢复代码重置</string>
 
     <string name="logout_all_devices_title">退出所有设备</string>
     <string name="logout_all_devices_desc">退出其他所有设备，或包含当前手机的全部会话。</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">验证码已过期（1 分钟限制）。</string>
     <string name="err_otp_locked">错误次数过多，请重新获取验证码。</string>
     <string name="pin_reset_step1_title">输入注册手机号</string>
-    <string name="pin_reset_step1_subtitle">我们将向您绑定的邮箱发送 6 位验证码。</string>
+    <string name="pin_reset_step1_subtitle">输入与您账户绑定的手机号以开始重置 PIN。</string>
     <string name="pin_reset_send_otp_btn">发送邮箱验证码</string>
     <string name="pin_reset_use_recovery_code_btn">改用恢复码</string>
     <string name="pin_reset_use_email_otp_btn">改用邮箱验证码</string>
-    <string name="pin_reset_step2_title">验证邮箱验证码</string>
-    <string name="pin_reset_step2_subtitle">我们已向 %1$s 发送 6 位验证码，请在 1 分钟内输入。</string>
+    <string name="pin_reset_step2_title">输入恢复代码</string>
+    <string name="pin_reset_step2_subtitle">输入您保存的 12 位恢复代码（XXXX-XXXX-XXXX）。</string>
     <string name="pin_reset_otp_timer_label">%1$d 秒后过期</string>
     <string name="pin_reset_otp_expired_banner">已过期，请重新获取验证码。</string>
     <string name="pin_reset_otp_input_label">6 位验证码</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">电子邮箱（可选）</string>
     <string name="label_email_address">电子邮箱</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">忘记 PIN 时用于接收 1 分钟验证码。</string>
+    <string name="email_pin_reset_helper">用于接收通知的可选邮箱。</string>
     <string name="profile_email_not_set">尚未添加</string>
     <string name="maintenance_warning_message">由于当前情况，为保障您的安全，本应用已暂时暂停服务，恢复正常后将立即重新开放。</string>
     <string name="server_room_title">服务器机房</string>

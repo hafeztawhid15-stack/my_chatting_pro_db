@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Återställningskod</string>
     <string name="forgot_login_pin_submit">Återställ PIN</string>
     <string name="login_pin_reset_success">PIN återställd.</string>
-    <string name="login_forgot_pin_link">Glömt PIN? Återställ med e-post OTP</string>
+    <string name="login_forgot_pin_link">Glömt PIN? Återställ med återställningskod</string>
 
     <string name="logout_all_devices_title">Logga ut alla enheter</string>
     <string name="logout_all_devices_desc">Logga ut alla andra enheter eller alla inklusive denna.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">OTP har löpt ut (1 minut).</string>
     <string name="err_otp_locked">För många felaktiga OTP-försök.</string>
     <string name="pin_reset_step1_title">Ange registrerat nummer</string>
-    <string name="pin_reset_step1_subtitle">Vi skickar en 6-siffrig OTP till din e-post.</string>
+    <string name="pin_reset_step1_subtitle">Ange telefonnumret som är kopplat till ditt konto.</string>
     <string name="pin_reset_send_otp_btn">Skicka e-post-OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Använd återställningskod</string>
     <string name="pin_reset_use_email_otp_btn">Använd e-post-OTP</string>
-    <string name="pin_reset_step2_title">Verifiera e-post-OTP</string>
-    <string name="pin_reset_step2_subtitle">OTP skickad till %1$s. Ange inom 1 minut.</string>
+    <string name="pin_reset_step2_title">Ange återställningskod</string>
+    <string name="pin_reset_step2_subtitle">Ange din sparade 12-teckens återställningskod (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Löper ut om %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Tiden gick ut (1 minut). Begär en ny OTP.</string>
     <string name="pin_reset_otp_input_label">6-siffrig OTP-kod</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">E-postadress (valfritt)</string>
     <string name="label_email_address">E-postadress</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Används för 1-minuts OTP om du glömmer PIN.</string>
+    <string name="email_pin_reset_helper">Valfri e-post för aviseringar.</string>
     <string name="profile_email_not_set">Inte tillagd ännu</string>
     <string name="maintenance_warning_message">På grund av rådande läge är appen tillfälligt pausad för din säkerhet.</string>
     <string name="server_room_title">Serverrum</string>

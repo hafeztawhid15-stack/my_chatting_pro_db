@@ -35,7 +35,8 @@ data class AiDeviceLocation(
  */
 object GtsacmAiLocationHelper {
     private const val FRESH_MAX_AGE_MS = 5 * 60 * 1000L
-    private const val SINGLE_FIX_TIMEOUT_MS = 1_200L
+    private const val SINGLE_FIX_TIMEOUT_MS = 4_500L
+    private const val GEOCODER_TIMEOUT_MS = 2_000L
 
     fun hasLocationPermission(context: Context): Boolean {
         val fine = ContextCompat.checkSelfPermission(
@@ -66,10 +67,8 @@ object GtsacmAiLocationHelper {
             fresh ?: cached
         } ?: return null
 
-        val addressLabel = withTimeoutOrNull(900L) {
-            withContext(Dispatchers.IO) {
-                resolveAddressLabel(appContext, chosenLocation.latitude, chosenLocation.longitude)
-            }
+        val addressLabel = withTimeoutOrNull(GEOCODER_TIMEOUT_MS) {
+            resolveAddressLabel(appContext, chosenLocation.latitude, chosenLocation.longitude)
         }
 
         return AiDeviceLocation(
@@ -108,74 +107,122 @@ object GtsacmAiLocationHelper {
     @SuppressLint("MissingPermission")
     private suspend fun requestSingleFix(appContext: Context, lm: LocationManager): Location? =
         suspendCancellableCoroutine { cont ->
-            val enabledProvider = when {
-                runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false) ->
-                    LocationManager.NETWORK_PROVIDER
-                runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) ->
-                    LocationManager.GPS_PROVIDER
-                else -> null
+            val enabledProviders = buildList {
+                if (runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+                    add(LocationManager.NETWORK_PROVIDER)
+                }
+                if (runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+                    add(LocationManager.GPS_PROVIDER)
+                }
             }
-            if (enabledProvider == null) {
+            if (enabledProviders.isEmpty()) {
                 if (cont.isActive) cont.resume(null)
                 return@suspendCancellableCoroutine
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val cancellation = android.os.CancellationSignal()
-                cont.invokeOnCancellation { cancellation.cancel() }
-                val started = runCatching {
-                    lm.getCurrentLocation(
-                        enabledProvider,
-                        cancellation,
-                        ContextCompat.getMainExecutor(appContext)
-                    ) { loc ->
-                        if (cont.isActive) cont.resume(loc)
+                val signals = mutableListOf<android.os.CancellationSignal>()
+                val remaining = java.util.concurrent.atomic.AtomicInteger(enabledProviders.size)
+                val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+                cont.invokeOnCancellation {
+                    signals.forEach { runCatching { it.cancel() } }
+                }
+                for (provider in enabledProviders) {
+                    val signal = android.os.CancellationSignal()
+                    signals.add(signal)
+                    val started = runCatching {
+                        lm.getCurrentLocation(
+                            provider,
+                            signal,
+                            ContextCompat.getMainExecutor(appContext)
+                        ) { loc ->
+                            if (loc != null && settled.compareAndSet(false, true)) {
+                                signals.forEach { if (it !== signal) runCatching { it.cancel() } }
+                                if (cont.isActive) cont.resume(loc)
+                            } else if (remaining.decrementAndGet() <= 0 && settled.compareAndSet(false, true)) {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                        }
+                    }.isSuccess
+                    if (!started && remaining.decrementAndGet() <= 0 && settled.compareAndSet(false, true)) {
+                        if (cont.isActive) cont.resume(null)
                     }
-                }.isSuccess
-                if (!started && cont.isActive) {
-                    cont.resume(null)
                 }
             } else {
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        runCatching { lm.removeUpdates(this) }
-                        if (cont.isActive) cont.resume(location)
-                    }
+                val listeners = mutableListOf<LocationListener>()
+                val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+                val cleanup = {
+                    listeners.forEach { runCatching { lm.removeUpdates(it) } }
+                }
+                cont.invokeOnCancellation { cleanup() }
+                var startedCount = 0
+                for (provider in enabledProviders) {
+                    val listener = object : LocationListener {
+                        override fun onLocationChanged(location: Location) {
+                            if (settled.compareAndSet(false, true)) {
+                                cleanup()
+                                if (cont.isActive) cont.resume(location)
+                            }
+                        }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-                    override fun onProviderEnabled(provider: String) {}
-                    override fun onProviderDisabled(provider: String) {}
+                        @Deprecated("Deprecated in Java")
+                        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                        override fun onProviderEnabled(provider: String) {}
+                        override fun onProviderDisabled(provider: String) {}
+                    }
+                    listeners.add(listener)
+                    val started = runCatching {
+                        lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                    }.isSuccess
+                    if (started) startedCount++
                 }
-                cont.invokeOnCancellation {
-                    runCatching { lm.removeUpdates(listener) }
-                }
-                val started = runCatching {
-                    lm.requestSingleUpdate(enabledProvider, listener, Looper.getMainLooper())
-                }.isSuccess
-                if (!started && cont.isActive) {
+                if (startedCount == 0 && settled.compareAndSet(false, true) && cont.isActive) {
                     cont.resume(null)
                 }
             }
         }
 
-    private fun resolveAddressLabel(context: Context, lat: Double, lon: Double): String? {
+    private fun formatAddress(addr: Address): String? {
+        return listOfNotNull(
+            addr.featureName?.takeIf { it.isNotBlank() && !it.matches(Regex("^\\d+$")) },
+            addr.subLocality?.takeIf { it.isNotBlank() },
+            addr.locality?.takeIf { it.isNotBlank() },
+            addr.subAdminArea?.takeIf { it.isNotBlank() && it != addr.locality },
+            addr.adminArea?.takeIf { it.isNotBlank() },
+            addr.countryName?.takeIf { it.isNotBlank() }
+        ).distinct().take(4).joinToString(", ").ifBlank {
+            addr.getAddressLine(0)?.trim()?.take(160)
+        }
+    }
+
+    private suspend fun resolveAddressLabel(context: Context, lat: Double, lon: Double): String? {
         if (!Geocoder.isPresent()) return null
-        return runCatching {
-            val geocoder = Geocoder(context, Locale.getDefault())
-            @Suppress("DEPRECATION")
-            val list: List<Address> = geocoder.getFromLocation(lat, lon, 1).orEmpty()
-            val addr = list.firstOrNull() ?: return@runCatching null
-            listOfNotNull(
-                addr.featureName?.takeIf { it.isNotBlank() && !it.matches(Regex("^\\d+$")) },
-                addr.subLocality?.takeIf { it.isNotBlank() },
-                addr.locality?.takeIf { it.isNotBlank() },
-                addr.subAdminArea?.takeIf { it.isNotBlank() && it != addr.locality },
-                addr.adminArea?.takeIf { it.isNotBlank() },
-                addr.countryName?.takeIf { it.isNotBlank() }
-            ).distinct().take(4).joinToString(", ").ifBlank {
-                addr.getAddressLine(0)?.trim()?.take(160)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            suspendCancellableCoroutine { cont ->
+                val started = runCatching {
+                    val geocoder = Geocoder(context, Locale.getDefault())
+                    geocoder.getFromLocation(lat, lon, 1, object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) {
+                            val label = addresses.firstOrNull()?.let(::formatAddress)
+                            if (cont.isActive) cont.resume(label)
+                        }
+
+                        override fun onError(errorMessage: String?) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    })
+                }.isSuccess
+                if (!started && cont.isActive) cont.resume(null)
             }
-        }.getOrNull()
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val geocoder = Geocoder(context, Locale.getDefault())
+                    @Suppress("DEPRECATION")
+                    val list: List<Address> = geocoder.getFromLocation(lat, lon, 1).orEmpty()
+                    list.firstOrNull()?.let(::formatAddress)
+                }.getOrNull()
+            }
+        }
     }
 }

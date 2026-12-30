@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">รหัสกู้คืน</string>
     <string name="forgot_login_pin_submit">รีเซ็ต PIN</string>
     <string name="login_pin_reset_success">รีเซ็ต PIN สำเร็จ สามารถเข้าสู่ระบบด้วย PIN ใหม่ได้</string>
-    <string name="login_forgot_pin_link">ลืม PIN? รีเซ็ตด้วย OTP ทางอีเมล</string>
+    <string name="login_forgot_pin_link">ลืม PIN? รีเซ็ตด้วยรหัสกู้คืน</string>
 
     <string name="logout_all_devices_title">ออกจากระบบทุกอุปกรณ์</string>
     <string name="logout_all_devices_desc">ออกจากระบบอุปกรณ์อื่นทั้งหมด หรือทุกเซสชันรวมถึงเครื่องนี้</string>
@@ -795,12 +795,12 @@
     <string name="err_otp_expired">OTP นี้หมดอายุแล้ว (จำกัด 1 นาที) โปรดขอรหัสใหม่</string>
     <string name="err_otp_locked">กรอก OTP ผิดหลายครั้ง โปรดขอรหัสใหม่</string>
     <string name="pin_reset_step1_title">กรอกเบอร์ที่ลงทะเบียน</string>
-    <string name="pin_reset_step1_subtitle">กรอกเบอร์ที่ผูกกับบัญชี เราจะส่ง OTP 6 หลักไปยังอีเมลของคุณ</string>
+    <string name="pin_reset_step1_subtitle">กรอกเบอร์โทรศัพท์ที่เชื่อมต่อกับบัญชีของคุณ</string>
     <string name="pin_reset_send_otp_btn">ส่ง OTP ทางอีเมล</string>
     <string name="pin_reset_use_recovery_code_btn">ใช้รหัสกู้คืนแทน</string>
     <string name="pin_reset_use_email_otp_btn">ใช้ OTP ทางอีเมลแทน</string>
-    <string name="pin_reset_step2_title">ยืนยัน OTP ทางอีเมล</string>
-    <string name="pin_reset_step2_subtitle">เราส่ง OTP 6 หลักไปที่ %1$s เปิดอีเมลและกรอกภายใน 1 นาที</string>
+    <string name="pin_reset_step2_title">กรอกรหัสกู้คืน</string>
+    <string name="pin_reset_step2_subtitle">กรอกรหัสกู้คืน 12 หลักที่คุณบันทึกไว้ (XXXX-XXXX-XXXX)</string>
     <string name="pin_reset_otp_timer_label">หมดอายุใน %1$d วิ</string>
     <string name="pin_reset_otp_expired_banner">หมดเวลา (1 นาที) ขอรหัส OTP ใหม่เพื่อดำเนินการต่อ</string>
     <string name="pin_reset_otp_input_label">รหัส OTP 6 หลัก</string>
@@ -816,7 +816,7 @@
     <string name="label_email_optional">ที่อยู่อีเมล (ไม่บังคับ)</string>
     <string name="label_email_address">ที่อยู่อีเมล</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">ใช้ส่ง OTP 1 นาทีหากคุณลืม PIN เข้าสู่ระบบ</string>
+    <string name="email_pin_reset_helper">อีเมลเสริมสำหรับการแจ้งเตือน</string>
     <string name="profile_email_not_set">ยังไม่ได้เพิ่ม</string>
 
     <string name="maintenance_warning_message">เนื่องจากสถานการณ์ปัจจุบัน แอปนี้ถูกหยุดชั่วคราวเพื่อความปลอดภัยของคุณ จะกลับมาเปิดให้บริการเมื่อสถานการณ์ปกติ</string>

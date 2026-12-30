@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Mã khôi phục</string>
     <string name="forgot_login_pin_submit">Đặt lại PIN đăng nhập</string>
     <string name="login_pin_reset_success">Đặt lại PIN thành công. Bạn có thể đăng nhập bằng PIN mới.</string>
-    <string name="login_forgot_pin_link">Quên PIN đăng nhập? Đặt lại bằng OTP email</string>
+    <string name="login_forgot_pin_link">Quên PIN? Đặt lại bằng Mã khôi phục</string>
 
     <string name="logout_all_devices_title">Đăng xuất mọi thiết bị</string>
     <string name="logout_all_devices_desc">Đăng xuất các thiết bị khác hoặc chấm dứt mọi phiên kể cả điện thoại này.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Mã OTP đã hết hạn (giới hạn 1 phút). Vui lòng yêu cầu mã mới.</string>
     <string name="err_otp_locked">Quá nhiều lần nhập sai OTP. Vui lòng yêu cầu mã mới.</string>
     <string name="pin_reset_step1_title">Nhập số điện thoại đã đăng ký</string>
-    <string name="pin_reset_step1_subtitle">Nhập số điện thoại liên kết với tài khoản. Chúng tôi sẽ gửi mã OTP 6 số đến email của bạn.</string>
+    <string name="pin_reset_step1_subtitle">Nhập số điện thoại liên kết với tài khoản của bạn.</string>
     <string name="pin_reset_send_otp_btn">Gửi OTP email</string>
     <string name="pin_reset_use_recovery_code_btn">Dùng mã khôi phục thay thế</string>
     <string name="pin_reset_use_email_otp_btn">Dùng OTP email thay thế</string>
-    <string name="pin_reset_step2_title">Xác minh OTP email</string>
-    <string name="pin_reset_step2_subtitle">Chúng tôi đã gửi OTP 6 số tới %1$s. Hãy nhập trong vòng 1 phút.</string>
+    <string name="pin_reset_step2_title">Nhập Mã khôi phục</string>
+    <string name="pin_reset_step2_subtitle">Nhập Mã khôi phục 12 ký tự bạn đã lưu (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Hết hạn sau %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Hết thời gian (1 phút). Yêu cầu OTP mới để tiếp tục.</string>
     <string name="pin_reset_otp_input_label">Mã OTP 6 chữ số</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Địa chỉ email (tùy chọn)</string>
     <string name="label_email_address">Địa chỉ email</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Dùng để gửi OTP 1 phút nếu bạn quên mã PIN đăng nhập.</string>
+    <string name="email_pin_reset_helper">Email tùy chọn cho thông báo.</string>
     <string name="profile_email_not_set">Chưa thêm</string>
     <string name="maintenance_warning_message">Do tình hình hiện tại, ứng dụng tạm dừng vì sự an toàn của bạn và sẽ khôi phục ngay khi ổn định.</string>
     <string name="server_room_title">Phòng máy chủ</string>

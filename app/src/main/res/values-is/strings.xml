@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Endurheimtarkóði</string>
     <string name="forgot_login_pin_submit">Endurstilla PIN</string>
     <string name="login_pin_reset_success">PIN endurstillt.</string>
-    <string name="login_forgot_pin_link">Gleymt PIN? Endurstilla með tölvupóst-OTP</string>
+    <string name="login_forgot_pin_link">Gleymdirðu PIN? Endurstilla með endurheimtarkóða</string>
 
     <string name="logout_all_devices_title">Útskrá öll tæki</string>
     <string name="logout_all_devices_desc">Útskráðu öll önnur tæki eða allar lotur ásamt þessum síma.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Þessi OTP er útrunninn (1 mínúta).</string>
     <string name="err_otp_locked">Of margar rangar OTP tilraunir.</string>
     <string name="pin_reset_step1_title">Sláðu inn skráð númer</string>
-    <string name="pin_reset_step1_subtitle">Við sendum 6 stafa OTP á netfangið þitt.</string>
+    <string name="pin_reset_step1_subtitle">Sláðu inn símanúmerið sem tengist reikningnum þínum.</string>
     <string name="pin_reset_send_otp_btn">Senda tölvupóst-OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Nota endurheimtarkóða</string>
     <string name="pin_reset_use_email_otp_btn">Nota tölvupóst-OTP</string>
-    <string name="pin_reset_step2_title">Staðfesta OTP</string>
-    <string name="pin_reset_step2_subtitle">Við sendum OTP á %1$s. Sláðu það inn innan 1 mínútu.</string>
+    <string name="pin_reset_step2_title">Sláðu inn endurheimtarkóða</string>
+    <string name="pin_reset_step2_subtitle">Sláðu inn vistaðan 12 stafa endurheimtarkóða (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Rennur út eftir %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Tími útrunninn (1 mínúta). Biðja um nýjan OTP.</string>
     <string name="pin_reset_otp_input_label">6 stafa OTP kóði</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Netfang (valfrjálst)</string>
     <string name="label_email_address">Netfang</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Notað fyrir 1 mínútu OTP ef þú gleymir PIN.</string>
+    <string name="email_pin_reset_helper">Valfrjálst netfang fyrir tilkynningar.</string>
     <string name="profile_email_not_set">Ekki bætt við enn</string>
     <string name="maintenance_warning_message">Vegna núverandi aðstæðna hefur appið verið tímabundið stöðvað vegna öryggis þíns.</string>
     <string name="server_room_title">Netþjónaherbergi</string>

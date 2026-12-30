@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Helyreállítási kód</string>
     <string name="forgot_login_pin_submit">Bejelentkezési PIN visszaállítása</string>
     <string name="login_pin_reset_success">A PIN-kód visszaállítva. Bejelentkezhet az új PIN-kóddal.</string>
-    <string name="login_forgot_pin_link">Elfelejtette a PIN-kódot? Visszaállítás e-mail OTP-vel</string>
+    <string name="login_forgot_pin_link">Elfelejtetted a PIN-t? Visszaállítás helyreállítási kóddal</string>
 
     <string name="logout_all_devices_title">Összes eszköz kijelentkeztetése</string>
     <string name="logout_all_devices_desc">Jelentkeztessen ki minden más eszközt, vagy zárja le az összes aktív munkamenetet, beleértve ezt a telefont is.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Ez az OTP lejárt (1 perces korlát). Kérjen új OTP-t.</string>
     <string name="err_otp_locked">Túl sok hibás OTP próbálkozás. Kérjen új OTP-t.</string>
     <string name="pin_reset_step1_title">Regisztrált telefon megadása</string>
-    <string name="pin_reset_step1_subtitle">Adja meg a fiókjához kapcsolt telefonszámot. Küldünk egy 6 jegyű OTP-t az e-mail-címére.</string>
+    <string name="pin_reset_step1_subtitle">Add meg a fiókodhoz tartozó telefonszámot.</string>
     <string name="pin_reset_send_otp_btn">Email OTP küldése</string>
     <string name="pin_reset_use_recovery_code_btn">Helyreállítási kód használata</string>
     <string name="pin_reset_use_email_otp_btn">Email OTP használata</string>
-    <string name="pin_reset_step2_title">Email OTP ellenőrzése</string>
-    <string name="pin_reset_step2_subtitle">6 jegyű OTP-t küldtünk erre a címre: %1$s. Nyissa meg az e-mailjét és adja meg 1 percen belül.</string>
+    <string name="pin_reset_step2_title">Add meg a helyreállítási kódot</string>
+    <string name="pin_reset_step2_subtitle">Add meg a mentett 12 karakteres helyreállítási kódot (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Lejár %1$ds múlva</string>
     <string name="pin_reset_otp_expired_banner">Lejárt az idő (1 perc). Kérjen új OTP-t a folytatáshoz.</string>
     <string name="pin_reset_otp_input_label">6 jegyű OTP-kód</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">E-mail-cím (opcionális)</string>
     <string name="label_email_address">E-mail-cím</string>
     <string name="hint_email_address">nev@pelda.hu</string>
-    <string name="email_pin_reset_helper">1 perces OTP küldésére szolgál, ha elfelejtené a bejelentkezési PIN-kódját.</string>
+    <string name="email_pin_reset_helper">Opcionális e-mail értesítésekhez.</string>
     <string name="profile_email_not_set">Még nincs megadva</string>
     <string name="maintenance_warning_message">A jelenlegi helyzet miatt ezt az alkalmazást az Ön biztonsága érdekében ideiglenesen szüneteltettük. Amint minden visszaáll a normál kerékvágásba, újra elérhető lesz.</string>
     <string name="server_room_title">Szerverterem</string>

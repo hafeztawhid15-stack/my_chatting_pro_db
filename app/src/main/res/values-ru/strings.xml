@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Код восстановления</string>
     <string name="forgot_login_pin_submit">Сбросить PIN</string>
     <string name="login_pin_reset_success">PIN сброшен. Войдите с новым кодом.</string>
-    <string name="login_forgot_pin_link">Забыли PIN? Сброс через OTP по почте</string>
+    <string name="login_forgot_pin_link">Забыли PIN? Сброс с кодом восстановления</string>
 
     <string name="logout_all_devices_title">Выйти со всех устройств</string>
     <string name="logout_all_devices_desc">Завершите все другие сеансы или вообще все, включая этот телефон.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Срок действия OTP истёк (1 минута).</string>
     <string name="err_otp_locked">Слишком много неверных попыток OTP.</string>
     <string name="pin_reset_step1_title">Введите номер телефона</string>
-    <string name="pin_reset_step1_subtitle">Мы отправим 6-значный OTP на привязанный email.</string>
+    <string name="pin_reset_step1_subtitle">Введите номер телефона, привязанный к вашему аккаунту.</string>
     <string name="pin_reset_send_otp_btn">Отправить OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Использовать код восстановления</string>
     <string name="pin_reset_use_email_otp_btn">Использовать OTP по почте</string>
-    <string name="pin_reset_step2_title">Подтвердите OTP</string>
-    <string name="pin_reset_step2_subtitle">Мы отправили 6-значный OTP на %1$s. Введите его за 1 минуту.</string>
+    <string name="pin_reset_step2_title">Введите код восстановления</string>
+    <string name="pin_reset_step2_subtitle">Введите сохранённый 12-значный код восстановления (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Истекает через %1$dс</string>
     <string name="pin_reset_otp_expired_banner">Время истекло. Запросите новый OTP.</string>
     <string name="pin_reset_otp_input_label">6-значный OTP</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Email (необязательно)</string>
     <string name="label_email_address">Адрес email</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Используется для OTP при восстановлении PIN.</string>
+    <string name="email_pin_reset_helper">Необязательный email для уведомлений.</string>
     <string name="profile_email_not_set">Не добавлен</string>
     <string name="maintenance_warning_message">В связи с текущей ситуацией приложение временно приостановлено для вашей безопасности.</string>
     <string name="server_room_title">Серверная</string>

@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Κωδικός ανάκτησης</string>
     <string name="forgot_login_pin_submit">Επαναφορά PIN</string>
     <string name="login_pin_reset_success">Το PIN επαναφέρθηκε.</string>
-    <string name="login_forgot_pin_link">Ξεχάσατε το PIN; Επαναφορά με email OTP</string>
+    <string name="login_forgot_pin_link">Ξεχάσατε το PIN; Επαναφορά με κωδικό ανάκτησης</string>
 
     <string name="logout_all_devices_title">Αποσύνδεση όλων των συσκευών</string>
     <string name="logout_all_devices_desc">Αποσυνδέστε άλλες συσκευές ή όλες μαζί με αυτή.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Ο OTP έληξε (1 λεπτό).</string>
     <string name="err_otp_locked">Πάρα πολλές λάθος προσπάθειες OTP.</string>
     <string name="pin_reset_step1_title">Εισάγετε εγγεγραμμένο αριθμό</string>
-    <string name="pin_reset_step1_subtitle">Θα στείλουμε ένα 6-ψήφιο OTP στο email σας.</string>
+    <string name="pin_reset_step1_subtitle">Εισαγάγετε τον αριθμό τηλεφώνου του λογαριασμού σας.</string>
     <string name="pin_reset_send_otp_btn">Αποστολή email OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Χρήση κωδικού ανάκτησης</string>
     <string name="pin_reset_use_email_otp_btn">Χρήση email OTP</string>
-    <string name="pin_reset_step2_title">Επαλήθευση email OTP</string>
-    <string name="pin_reset_step2_subtitle">Στάλθηκε OTP στο %1$s. Εισάγετε εντός 1 λεπτού.</string>
+    <string name="pin_reset_step2_title">Εισαγωγή κωδικού ανάκτησης</string>
+    <string name="pin_reset_step2_subtitle">Εισαγάγετε τον αποθηκευμένο κωδικό ανάκτησης 12 χαρακτήρων (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Λήγει σε %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Έληξε ο χρόνος (1 λεπτό).</string>
     <string name="pin_reset_otp_input_label">6-ψήφιος κωδικός OTP</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Διεύθυνση email (προαιρετικό)</string>
     <string name="label_email_address">Διεύθυνση email</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Χρησιμοποιείται για OTP 1 λεπτού αν ξεχάσετε το PIN.</string>
+    <string name="email_pin_reset_helper">Προαιρετικό email για ειδοποιήσεις.</string>
     <string name="profile_email_not_set">Δεν έχει προστεθεί</string>
     <string name="maintenance_warning_message">Λόγω της τρέχουσας κατάστασης η εφαρμογή έχει τεθεί προσωρινά σε παύση για την ασφάλειά σας.</string>
     <string name="server_room_title">Αίθουσα διακομιστών</string>

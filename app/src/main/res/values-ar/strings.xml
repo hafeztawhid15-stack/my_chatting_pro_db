@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">رمز الاسترداد</string>
     <string name="forgot_login_pin_submit">إعادة تعيين رمز PIN</string>
     <string name="login_pin_reset_success">تمت إعادة تعيين رمز PIN بنجاح. يمكنك تسجيل الدخول بالرمز الجديد.</string>
-    <string name="login_forgot_pin_link">نسيت رمز PIN؟ أعد التعيين عبر رمز البريد الإلكتروني</string>
+    <string name="login_forgot_pin_link">هل نسيت رقم التعريف؟ إعادة التعيين برمز الاسترداد</string>
 
     <string name="logout_all_devices_title">تسجيل الخروج من جميع الأجهزة</string>
     <string name="logout_all_devices_desc">تسجيل خروج الأجهزة الأخرى أو إنهاء جميع الجلسات بما فيها هذا الجهاز.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">انتهت صلاحية رمز OTP (الحد الأقصى دقيقة واحدة). اطلب رمزاً جديداً.</string>
     <string name="err_otp_locked">تم إدخال رمز OTP بشكل خاطئ عدة مرات. يرجى طلب رمز جديد.</string>
     <string name="pin_reset_step1_title">أدخل رقم الهاتف المسجل</string>
-    <string name="pin_reset_step1_subtitle">أدخل رقم الهاتف المرتبط بحسابك. سنرسل رمز OTP من 6 أرقام إلى بريدك الإلكتروني المرتبط.</string>
+    <string name="pin_reset_step1_subtitle">أدخل رقم الهاتف المرتبط بحسابك لبدء إعادة تعيين رقم التعريف.</string>
     <string name="pin_reset_send_otp_btn">إرسال رمز OTP للبريد</string>
     <string name="pin_reset_use_recovery_code_btn">استخدام رمز الاسترداد بدلاً من ذلك</string>
     <string name="pin_reset_use_email_otp_btn">استخدام رمز البريد الإلكتروني بدلاً من ذلك</string>
-    <string name="pin_reset_step2_title">تأكيد رمز البريد الإلكتروني</string>
-    <string name="pin_reset_step2_subtitle">تم إرسال رمز OTP من 6 أرقام إلى %1$s. افتح بريدك وأدخله خلال دقيقة واحدة.</string>
+    <string name="pin_reset_step2_title">أدخل رمز الاسترداد</string>
+    <string name="pin_reset_step2_subtitle">أدخل رمز الاسترداد المكوّن من 12 حرفاً (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">تنتهي الصلاحية خلال %1$d ث</string>
     <string name="pin_reset_otp_expired_banner">انتهت الدقيقة الواحدة. اطلب رمز OTP جديداً للمتابعة.</string>
     <string name="pin_reset_otp_input_label">رمز OTP من 6 أرقام</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">البريد الإلكتروني (اختياري)</string>
     <string name="label_email_address">البريد الإلكتروني</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">يُستخدم لإرسال رمز OTP صالح لمدة دقيقة إذا نسيت رمز PIN.</string>
+    <string name="email_pin_reset_helper">بريد إلكتروني اختياري للإشعارات.</string>
     <string name="profile_email_not_set">لم تتم إضافته بعد</string>
     <string name="maintenance_warning_message">نظراً للوضع الحالي، تم إيقاف التطبيق مؤقتاً حرصاً على سلامتكم. سيتم إعادة تشغيله فور عودة الأوضاع إلى طبيعتها.</string>
     <string name="server_room_title">غرفة الخوادم</string>

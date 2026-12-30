@@ -115,6 +115,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class AuthRepositoryImpl(
@@ -706,6 +707,7 @@ class ChatRepositoryImpl(
 ) : ChatRepository {
 
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val recentlyDeletedConversationIds = ConcurrentHashMap<String, Long>()
 
     init {
         syncScope.launch {
@@ -713,6 +715,7 @@ class ChatRepositoryImpl(
                 when (event) {
                     is RealtimeEvent.MessageNew -> {
                         val msg = event.message
+                        recentlyDeletedConversationIds.remove(msg.conversationId)
                         val myId = tokenStore.getSession()?.userId
                         val localConv = conversationDao.getById(msg.conversationId)
                         val effectivePrivate = msg.isPrivate || (localConv?.isPrivate == true)
@@ -842,8 +845,12 @@ class ChatRepositoryImpl(
         }
 
     override suspend fun refreshConversations(): Result<Unit> = runCatching {
+        val nowMs = System.currentTimeMillis()
+        recentlyDeletedConversationIds.entries.removeIf { it.value <= nowMs }
         val resp = api.listConversations()
-        val entities = resp.conversations.map { it.toEntity(forcePrivate = false) }
+        val entities = resp.conversations
+            .filter { !recentlyDeletedConversationIds.containsKey(it.id) }
+            .map { it.toEntity(forcePrivate = false) }
         if (entities.isEmpty()) {
             conversationDao.deleteAllByPrivacy(isPrivate = false)
         } else {
@@ -872,6 +879,7 @@ class ChatRepositoryImpl(
     override suspend fun startDirectChat(targetUserId: String): Result<Conversation> = runCatching {
         val resp = api.createOrGetDirectConversation(DirectConversationRequestDto(targetUserId))
         val entity = resp.conversation.toEntity()
+        recentlyDeletedConversationIds.remove(entity.id)
         conversationDao.upsert(entity)
         entity.toDomain()
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
@@ -923,7 +931,12 @@ class ChatRepositoryImpl(
     }.recoverCatching { throw AppException(errorMapper.map(it)) }
 
     override suspend fun deleteConversation(conversationId: String): Result<Unit> = runCatching {
-        api.deleteConversation(conversationId)
+        try {
+            api.deleteConversation(conversationId)
+        } catch (httpErr: HttpException) {
+            if (httpErr.code() != 404) throw httpErr
+        }
+        recentlyDeletedConversationIds[conversationId] = System.currentTimeMillis() + 10_000L
         messageDao.clearConversationMessages(conversationId, isPrivate = false)
         conversationDao.deleteById(conversationId)
     }.recoverCatching { throw AppException(errorMapper.map(it)) }

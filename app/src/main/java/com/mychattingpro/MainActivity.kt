@@ -379,6 +379,8 @@ private fun MyChattingProNavRoot(
             container.checkSystemStatus()
             container.refreshOfficialWarningsSummary()
             allowAuthAfterLogout = false
+        } else {
+            container.clearOwnerSession()
         }
     }
 
@@ -673,6 +675,7 @@ private fun MyChattingProNavRoot(
                 onOpenActiveDevices = { navController.navigate(AppRoute.ActiveDevices) },
                 onOpenOwnerMonitor = { navController.navigate(AppRoute.OwnerActivity(initialTab = 0)) },
                 onOpenOwnerReports = { navController.navigate(AppRoute.OwnerActivity(initialTab = 1)) },
+                isOwner = session != null && isOwnerSession,
                 onOpenGtsacmAi = { navController.navigate(AppRoute.GtsacmAiChat) },
                 onOpenPrivateChat = { navController.navigate(AppRoute.PrivatePin) },
                 onOpenNotifications = { navController.navigate(AppRoute.Notifications) },

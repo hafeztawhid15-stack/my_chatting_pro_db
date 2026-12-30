@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">রিকভারি কোড</string>
     <string name="forgot_login_pin_submit">লগইন পিন রিসেট করুন</string>
     <string name="login_pin_reset_success">লগইন পিন সফলভাবে রিসেট হয়েছে। নতুন পিন দিয়ে লগইন করুন।</string>
-    <string name="login_forgot_pin_link">লগইন পিন ভুলে গেছেন? ইমেইল ওটিপি দিয়ে রিসেট করুন</string>
+    <string name="login_forgot_pin_link">লগইন পিন ভুলে গেছেন? রিকভারি কোড দিয়ে রিসেট করুন</string>
 
     <string name="logout_all_devices_title">সব ডিভাইস থেকে লগআউট</string>
     <string name="logout_all_devices_desc">অন্য সব ডিভাইস অথবা এই ফোনসহ সব সক্রিয় সেশন বন্ধ করুন।</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">ওটিপির মেয়াদ (১ মিনিট) শেষ হয়ে গেছে। নতুন ওটিপি পাঠান।</string>
     <string name="err_otp_locked">অনেকবার ভুল ওটিপি দেওয়া হয়েছে। অনুগ্রহ করে নতুন ওটিপি পাঠান।</string>
     <string name="pin_reset_step1_title">রেজিস্টার ফোন নাম্বার দিন</string>
-    <string name="pin_reset_step1_subtitle">আপনার অ্যাকাউন্টের রেজিস্টার করা ফোন নাম্বার দিন। যুক্ত ইমেইলে ৬ সংখ্যার ওটিপি পাঠানো হবে।</string>
+    <string name="pin_reset_step1_subtitle">পিন রিসেট শুরু করতে আপনার অ্যাকাউন্টের রেজিস্টার করা ফোন নাম্বার দিন।</string>
     <string name="pin_reset_send_otp_btn">ইমেইলে ওটিপি পাঠান</string>
     <string name="pin_reset_use_recovery_code_btn">এর বদলে রিকভারি কোড ব্যবহার করুন</string>
     <string name="pin_reset_use_email_otp_btn">এর বদলে ইমেইল ওটিপি ব্যবহার করুন</string>
-    <string name="pin_reset_step2_title">ইমেইল ওটিপি ভেরিফাই করুন</string>
-    <string name="pin_reset_step2_subtitle">%1$s ঠিকানায় ৬ সংখ্যার ওটিপি পাঠানো হয়েছে। ইমেইল খুলে ১ মিনিটের মধ্যে বসান।</string>
+    <string name="pin_reset_step2_title">রিকভারি কোড দিন</string>
+    <string name="pin_reset_step2_subtitle">আগে সংরক্ষণ করা আপনার ১২-অক্ষরের রিকভারি কোডটি লিখুন (XXXX-XXXX-XXXX)।</string>
     <string name="pin_reset_otp_timer_label">মেয়াদ বাকি: %1$d সে.</string>
     <string name="pin_reset_otp_expired_banner">১ মিনিট সময় শেষ হয়ে গেছে। নতুন ওটিপি পাঠিয়ে আবার চেষ্টা করুন।</string>
     <string name="pin_reset_otp_input_label">৬ সংখ্যার ওটিপি কোড</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">ইমেইল ঠিকানা (ঐচ্ছিক)</string>
     <string name="label_email_address">ইমেইল ঠিকানা</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">পিন ভুলে গেলে ১ মিনিট মেয়াদের ওটিপি পাঠাতে এই ইমেইল ব্যবহার হবে।</string>
+    <string name="email_pin_reset_helper">ঐচ্ছিক ইমেইল — আপনার অ্যাকাউন্টের সাথে যুক্ত থাকবে।</string>
     <string name="profile_email_not_set">এখনো যুক্ত করা হয়নি</string>
     <string name="maintenance_warning_message">বর্তমান পরিস্থিতি স্বাভাবিক না হওয়ায় আপনাদের নিরাপত্তার স্বার্থে অ্যাপটি সাময়িকভাবে বন্ধ রাখা হয়েছে। পরিস্থিতি স্বাভাবিক হলে এটি পুনরায় চালু করে দেওয়া হবে।</string>
     <string name="server_room_title">সার্ভার রুম</string>

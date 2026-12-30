@@ -36,9 +36,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockReset
-import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -59,7 +57,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,7 +81,6 @@ import com.mychattingpro.features.auth.AuthStepProgressHeader
 import com.mychattingpro.features.auth.AuthSummaryPill
 import com.mychattingpro.features.auth.CountryPickerSheet
 import com.mychattingpro.features.common.FiveDigitPinField
-import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -400,14 +396,12 @@ fun ForgotLoginPinScreen(
     var selectedCountry by remember { mutableStateOf(CountryCatalog.findByIso("BD")) }
     var showCountryPicker by remember { mutableStateOf(false) }
     var phoneInput by remember { mutableStateOf("") }
-    var otpInput by remember { mutableStateOf("") }
     var recoveryCode by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
-    var remainingSeconds by remember { mutableIntStateOf(0) }
 
     val handleBack: () -> Unit = {
-        if (!viewModel.stepBackOtpPinReset()) {
+        if (!viewModel.stepBackRecoveryPinReset()) {
             onBack()
         }
     }
@@ -415,23 +409,7 @@ fun ForgotLoginPinScreen(
     BackHandler(onBack = handleBack)
 
     LaunchedEffect(Unit) {
-        viewModel.initOtpPinResetFlow()
-    }
-
-    // Live exact countdown anchored to monotonic elapsedRealtime (survives switching to Email app)
-    LaunchedEffect(uiState.otpResetDeadlineElapsedMs, uiState.otpResetStep) {
-        val deadline = uiState.otpResetDeadlineElapsedMs
-        if (uiState.otpResetStep != 2 || deadline <= 0L) {
-            remainingSeconds = 0
-            return@LaunchedEffect
-        }
-        while (true) {
-            val leftMs = deadline - android.os.SystemClock.elapsedRealtime()
-            val leftSec = if (leftMs <= 0L) 0 else ((leftMs + 999L) / 1000L).toInt()
-            remainingSeconds = leftSec
-            if (leftSec <= 0) break
-            delay(250L)
-        }
+        viewModel.initRecoveryPinResetFlow()
     }
 
     LaunchedEffect(uiState.pinSecurityNoticeResId) {
@@ -489,449 +467,243 @@ fun ForgotLoginPinScreen(
                 modifier = Modifier.widthIn(max = 520.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (uiState.otpResetUseRecoveryMode) {
-                    Text(
-                        text = stringResource(R.string.forgot_login_pin_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    AuthPhoneEntryBlock(
-                        selectedCountry = selectedCountry,
-                        phoneInput = phoneInput,
-                        onOpenCountryPicker = { showCountryPicker = true },
-                        onPhoneChange = {
-                            phoneInput = it
-                            viewModel.clearPinSecurityFeedback()
-                        },
-                        onSubmitIme = {},
-                        countryTestTag = "forgot_pin_country_selector",
-                        phoneTestTag = "forgot_pin_phone_input"
-                    )
-
-                    OutlinedTextField(
-                        value = recoveryCode,
-                        onValueChange = {
-                            recoveryCode = it.uppercase()
-                            viewModel.clearPinSecurityFeedback()
-                        },
-                        label = { Text(stringResource(R.string.recovery_code_input_label)) },
-                        placeholder = { Text("XXXX-XXXX-XXXX") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("forgot_pin_recovery_code_input")
-                    )
-
-                    Text(stringResource(R.string.change_login_pin_new), fontWeight = FontWeight.SemiBold)
-                    FiveDigitPinField(
-                        pin = newPin,
-                        onPinChange = {
-                            newPin = it
-                            viewModel.clearPinSecurityFeedback()
-                        },
-                        testTag = "forgot_pin_new_pin_input"
-                    )
-
-                    Text(stringResource(R.string.change_login_pin_confirm), fontWeight = FontWeight.SemiBold)
-                    FiveDigitPinField(
-                        pin = confirmPin,
-                        onPinChange = {
-                            confirmPin = it
-                            viewModel.clearPinSecurityFeedback()
-                        },
-                        testTag = "forgot_pin_confirm_pin_input"
-                    )
-
-                    AuthErrorBanner(uiState.pinSecurityError?.toLocalizedMessage(context))
-
-                    Button(
-                        onClick = {
-                            viewModel.resetLoginPinWithRecoveryCode(
-                                country = selectedCountry,
-                                phoneInput = phoneInput,
-                                recoveryCode = recoveryCode,
-                                newPin = newPin,
-                                confirmNewPin = confirmPin
-                            )
-                        },
-                        enabled = !uiState.isPinSecurityBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("forgot_pin_reset_submit"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        if (uiState.isPinSecurityBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
+                AnimatedContent(
+                    targetState = uiState.recoveryResetStep,
+                    transitionSpec = {
+                        if (targetState > initialState) {
+                            (slideInHorizontally { it / 3 } + fadeIn()) togetherWith
+                                (slideOutHorizontally { -it / 3 } + fadeOut())
                         } else {
-                            Icon(Icons.Rounded.LockReset, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.forgot_login_pin_submit))
+                            (slideInHorizontally { -it / 3 } + fadeIn()) togetherWith
+                                (slideOutHorizontally { it / 3 } + fadeOut())
                         }
-                    }
+                    },
+                    label = "pin_reset_recovery_step_transition"
+                ) { step ->
+                    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                        when (step) {
+                            1 -> {
+                                AuthStepProgressHeader(
+                                    currentStep = 1,
+                                    totalSteps = 4,
+                                    title = stringResource(R.string.pin_reset_step1_title),
+                                    subtitle = stringResource(R.string.pin_reset_step1_subtitle),
+                                    icon = Icons.Rounded.PhoneAndroid
+                                )
 
-                    TextButton(
-                        onClick = { viewModel.toggleOtpResetRecoveryMode(false) },
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .testTag("forgot_pin_switch_to_email_otp")
-                    ) {
-                        Text(stringResource(R.string.pin_reset_use_email_otp_btn))
-                    }
-                } else {
-                    AnimatedContent(
-                        targetState = uiState.otpResetStep,
-                        transitionSpec = {
-                            if (targetState > initialState) {
-                                (slideInHorizontally { it / 3 } + fadeIn()) togetherWith
-                                    (slideOutHorizontally { -it / 3 } + fadeOut())
-                            } else {
-                                (slideInHorizontally { -it / 3 } + fadeIn()) togetherWith
-                                    (slideOutHorizontally { it / 3 } + fadeOut())
-                            }
-                        },
-                        label = "pin_reset_otp_step_transition"
-                    ) { step ->
-                        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                            when (step) {
-                                1 -> {
-                                    AuthStepProgressHeader(
-                                        currentStep = 1,
-                                        totalSteps = 4,
-                                        title = stringResource(R.string.pin_reset_step1_title),
-                                        subtitle = stringResource(R.string.pin_reset_step1_subtitle),
-                                        icon = Icons.Rounded.PhoneAndroid
+                                AuthPhoneEntryBlock(
+                                    selectedCountry = selectedCountry,
+                                    phoneInput = phoneInput,
+                                    onOpenCountryPicker = { showCountryPicker = true },
+                                    onPhoneChange = {
+                                        phoneInput = it
+                                        viewModel.clearPinSecurityFeedback()
+                                    },
+                                    onSubmitIme = {
+                                        viewModel.advanceRecoveryResetFromPhone(selectedCountry, phoneInput)
+                                    },
+                                    countryTestTag = "forgot_pin_country_selector",
+                                    phoneTestTag = "forgot_pin_phone_input"
+                                )
+
+                                AuthErrorBanner(uiState.pinSecurityError?.toLocalizedMessage(context))
+
+                                Button(
+                                    onClick = {
+                                        viewModel.advanceRecoveryResetFromPhone(selectedCountry, phoneInput)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("forgot_pin_step1_next"),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.action_continue),
+                                        style = MaterialTheme.typography.titleMedium
                                     )
-
-                                    AuthPhoneEntryBlock(
-                                        selectedCountry = selectedCountry,
-                                        phoneInput = phoneInput,
-                                        onOpenCountryPicker = { showCountryPicker = true },
-                                        onPhoneChange = {
-                                            phoneInput = it
-                                            viewModel.clearPinSecurityFeedback()
-                                        },
-                                        onSubmitIme = {
-                                            if (!uiState.isPinSecurityBusy) {
-                                                otpInput = ""
-                                                viewModel.requestPinResetOtp(selectedCountry, phoneInput)
-                                            }
-                                        },
-                                        countryTestTag = "forgot_pin_country_selector",
-                                        phoneTestTag = "forgot_pin_phone_input"
-                                    )
-
-                                    AuthErrorBanner(uiState.pinSecurityError?.toLocalizedMessage(context))
-
-                                    Button(
-                                        onClick = {
-                                            otpInput = ""
-                                            viewModel.requestPinResetOtp(selectedCountry, phoneInput)
-                                        },
-                                        enabled = !uiState.isPinSecurityBusy,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(54.dp)
-                                            .testTag("forgot_pin_step1_send_otp"),
-                                        shape = RoundedCornerShape(16.dp)
-                                    ) {
-                                        if (uiState.isPinSecurityBusy) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(22.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.onPrimary
-                                            )
-                                        } else {
-                                            Text(
-                                                text = stringResource(R.string.pin_reset_send_otp_btn),
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                        }
-                                    }
-
-                                    TextButton(
-                                        onClick = { viewModel.toggleOtpResetRecoveryMode(true) },
-                                        modifier = Modifier
-                                            .align(Alignment.CenterHorizontally)
-                                            .testTag("forgot_pin_use_recovery_code")
-                                    ) {
-                                        Text(stringResource(R.string.pin_reset_use_recovery_code_btn))
-                                    }
                                 }
+                            }
 
-                                2 -> {
-                                    AuthStepProgressHeader(
-                                        currentStep = 2,
-                                        totalSteps = 4,
-                                        title = stringResource(R.string.pin_reset_step2_title),
-                                        subtitle = stringResource(
-                                            R.string.pin_reset_step2_subtitle,
-                                            uiState.otpResetMaskedEmail
-                                        ),
-                                        icon = Icons.Rounded.MarkEmailRead
+                            2 -> {
+                                AuthStepProgressHeader(
+                                    currentStep = 2,
+                                    totalSteps = 4,
+                                    title = stringResource(R.string.pin_reset_step2_title),
+                                    subtitle = stringResource(R.string.pin_reset_step2_subtitle),
+                                    icon = Icons.Rounded.Key
+                                )
+
+                                AuthSummaryPill(
+                                    flagEmoji = selectedCountry.flagEmoji,
+                                    formattedPhone = uiState.recoveryResetPhoneE164,
+                                    onChangePhone = { viewModel.stepBackRecoveryPinReset() },
+                                    changeTestTag = "forgot_pin_change_phone"
+                                )
+
+                                OutlinedTextField(
+                                    value = recoveryCode,
+                                    onValueChange = {
+                                        recoveryCode = it.uppercase()
+                                        viewModel.clearPinSecurityFeedback()
+                                    },
+                                    label = { Text(stringResource(R.string.recovery_code_input_label)) },
+                                    placeholder = { Text("XXXX-XXXX-XXXX") },
+                                    textStyle = MaterialTheme.typography.titleLarge.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 2.sp,
+                                        textAlign = TextAlign.Center
+                                    ),
+                                    keyboardOptions = KeyboardOptions(
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onNext = {
+                                            viewModel.advanceRecoveryResetFromCode(recoveryCode)
+                                        }
+                                    ),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("forgot_pin_recovery_code_input")
+                                )
+
+                                AuthErrorBanner(uiState.pinSecurityError?.toLocalizedMessage(context))
+
+                                Button(
+                                    onClick = { viewModel.advanceRecoveryResetFromCode(recoveryCode) },
+                                    enabled = recoveryCode.count { it.isLetterOrDigit() } >= 8,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("forgot_pin_step2_next"),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.action_continue),
+                                        style = MaterialTheme.typography.titleMedium
                                     )
+                                }
+                            }
 
-                                    AuthSummaryPill(
-                                        flagEmoji = selectedCountry.flagEmoji,
-                                        formattedPhone = uiState.otpResetPhoneE164,
-                                        displayName = uiState.otpResetMaskedEmail.takeIf { it.isNotBlank() },
-                                        onChangePhone = {
-                                            otpInput = ""
-                                            viewModel.stepBackOtpPinReset()
-                                        },
-                                        changeTestTag = "forgot_pin_change_phone"
+                            3 -> {
+                                AuthStepProgressHeader(
+                                    currentStep = 3,
+                                    totalSteps = 4,
+                                    title = stringResource(R.string.pin_reset_step3_title),
+                                    subtitle = stringResource(R.string.pin_reset_step3_subtitle),
+                                    icon = Icons.Rounded.Lock
+                                )
+
+                                AuthSummaryPill(
+                                    flagEmoji = selectedCountry.flagEmoji,
+                                    formattedPhone = uiState.recoveryResetPhoneE164
+                                )
+
+                                FiveDigitPinField(
+                                    pin = newPin,
+                                    onPinChange = {
+                                        newPin = it
+                                        viewModel.clearPinSecurityFeedback()
+                                    },
+                                    testTag = "forgot_pin_new_pin_input",
+                                    imeAction = ImeAction.Next,
+                                    keyboardActions = KeyboardActions(
+                                        onNext = {
+                                            viewModel.advanceRecoveryResetFromNewPin(newPin)
+                                        }
                                     )
+                                )
 
-                                    // Strict 60-second countdown indicator
-                                    val isExpired = remainingSeconds <= 0
-                                    Surface(
-                                        color = if (isExpired) {
-                                            MaterialTheme.colorScheme.errorContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("forgot_pin_otp_timer_card")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Schedule,
-                                                contentDescription = null,
-                                                tint = if (isExpired) {
-                                                    MaterialTheme.colorScheme.onErrorContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                }
-                                            )
-                                            Text(
-                                                text = if (isExpired) {
-                                                    stringResource(R.string.pin_reset_otp_expired_banner)
-                                                } else {
-                                                    stringResource(
-                                                        R.string.pin_reset_otp_timer_label,
-                                                        remainingSeconds
-                                                    )
-                                                },
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isExpired) {
-                                                    MaterialTheme.colorScheme.onErrorContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            if (!isExpired) {
-                                                Text(
-                                                    text = "00:${remainingSeconds.toString().padStart(2, '0')}",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = MaterialTheme.colorScheme.primary
+                                AuthErrorBanner(uiState.pinSecurityError?.toLocalizedMessage(context))
+
+                                Button(
+                                    onClick = { viewModel.advanceRecoveryResetFromNewPin(newPin) },
+                                    enabled = newPin.length == 5,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("forgot_pin_step3_next"),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.action_continue),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                AuthStepProgressHeader(
+                                    currentStep = 4,
+                                    totalSteps = 4,
+                                    title = stringResource(R.string.pin_reset_step4_title),
+                                    subtitle = stringResource(R.string.pin_reset_step4_subtitle),
+                                    icon = Icons.Rounded.VerifiedUser
+                                )
+
+                                AuthSummaryPill(
+                                    flagEmoji = selectedCountry.flagEmoji,
+                                    formattedPhone = uiState.recoveryResetPhoneE164
+                                )
+
+                                FiveDigitPinField(
+                                    pin = confirmPin,
+                                    onPinChange = {
+                                        confirmPin = it
+                                        viewModel.clearPinSecurityFeedback()
+                                    },
+                                    testTag = "forgot_pin_confirm_pin_input",
+                                    imeAction = ImeAction.Done,
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            if (!uiState.isPinSecurityBusy) {
+                                                viewModel.resetLoginPinWithRecoveryCode(
+                                                    country = selectedCountry,
+                                                    phoneInput = phoneInput,
+                                                    recoveryCode = recoveryCode,
+                                                    newPin = newPin,
+                                                    confirmNewPin = confirmPin
                                                 )
                                             }
                                         }
-                                    }
-
-                                    OutlinedTextField(
-                                        value = otpInput,
-                                        onValueChange = { raw ->
-                                            val digits = raw.filter { it.isDigit() }.take(6)
-                                            otpInput = digits
-                                            viewModel.clearPinSecurityFeedback()
-                                        },
-                                        enabled = !isExpired && !uiState.isPinSecurityBusy,
-                                        label = { Text(stringResource(R.string.pin_reset_otp_input_label)) },
-                                        textStyle = MaterialTheme.typography.headlineSmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 8.sp,
-                                            textAlign = TextAlign.Center
-                                        ),
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.NumberPassword,
-                                            imeAction = ImeAction.Done
-                                        ),
-                                        keyboardActions = KeyboardActions(
-                                            onDone = {
-                                                if (!isExpired && otpInput.length == 6 && !uiState.isPinSecurityBusy) {
-                                                    viewModel.verifyPinResetOtp(otpInput)
-                                                }
-                                            }
-                                        ),
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("forgot_pin_otp_input")
                                     )
+                                )
 
-                                    AuthErrorBanner(uiState.pinSecurityError?.toLocalizedMessage(context))
+                                AuthErrorBanner(uiState.pinSecurityError?.toLocalizedMessage(context))
 
-                                    Button(
-                                        onClick = { viewModel.verifyPinResetOtp(otpInput) },
-                                        enabled = !isExpired && !uiState.isPinSecurityBusy && otpInput.length == 6,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(54.dp)
-                                            .testTag("forgot_pin_step2_verify_otp"),
-                                        shape = RoundedCornerShape(16.dp)
-                                    ) {
-                                        if (uiState.isPinSecurityBusy) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(22.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.onPrimary
-                                            )
-                                        } else {
-                                            Text(
-                                                text = stringResource(R.string.pin_reset_verify_otp_btn),
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                        }
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = {
-                                            otpInput = ""
-                                            viewModel.requestPinResetOtp(selectedCountry, phoneInput, isResend = true)
-                                        },
-                                        enabled = isExpired && !uiState.isPinSecurityBusy,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("forgot_pin_resend_otp"),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) {
-                                        Text(
-                                            if (isExpired) {
-                                                stringResource(R.string.pin_reset_resend_otp_btn)
-                                            } else {
-                                                stringResource(R.string.pin_reset_resend_wait_btn, remainingSeconds)
-                                            }
+                                Button(
+                                    onClick = {
+                                        viewModel.resetLoginPinWithRecoveryCode(
+                                            country = selectedCountry,
+                                            phoneInput = phoneInput,
+                                            recoveryCode = recoveryCode,
+                                            newPin = newPin,
+                                            confirmNewPin = confirmPin
                                         )
-                                    }
-                                }
-
-                                3 -> {
-                                    AuthStepProgressHeader(
-                                        currentStep = 3,
-                                        totalSteps = 4,
-                                        title = stringResource(R.string.pin_reset_step3_title),
-                                        subtitle = stringResource(R.string.pin_reset_step3_subtitle),
-                                        icon = Icons.Rounded.Lock
-                                    )
-
-                                    AuthSummaryPill(
-                                        flagEmoji = selectedCountry.flagEmoji,
-                                        formattedPhone = uiState.otpResetPhoneE164,
-                                        displayName = uiState.otpResetMaskedEmail.takeIf { it.isNotBlank() }
-                                    )
-
-                                    FiveDigitPinField(
-                                        pin = newPin,
-                                        onPinChange = {
-                                            newPin = it
-                                            viewModel.clearPinSecurityFeedback()
-                                        },
-                                        testTag = "forgot_pin_new_pin_input",
-                                        imeAction = ImeAction.Next,
-                                        keyboardActions = KeyboardActions(
-                                            onNext = {
-                                                viewModel.advanceOtpResetToConfirmPin(newPin)
-                                            }
+                                    },
+                                    enabled = !uiState.isPinSecurityBusy && confirmPin.length == 5,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("forgot_pin_reset_submit"),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    if (uiState.isPinSecurityBusy) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
                                         )
-                                    )
-
-                                    AuthErrorBanner(uiState.pinSecurityError?.toLocalizedMessage(context))
-
-                                    Button(
-                                        onClick = { viewModel.advanceOtpResetToConfirmPin(newPin) },
-                                        enabled = newPin.length == 5,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(54.dp)
-                                            .testTag("forgot_pin_step3_next"),
-                                        shape = RoundedCornerShape(16.dp)
-                                    ) {
+                                    } else {
+                                        Icon(Icons.Rounded.LockReset, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = stringResource(R.string.action_continue),
+                                            text = stringResource(R.string.forgot_login_pin_submit),
                                             style = MaterialTheme.typography.titleMedium
                                         )
-                                    }
-                                }
-
-                                else -> {
-                                    AuthStepProgressHeader(
-                                        currentStep = 4,
-                                        totalSteps = 4,
-                                        title = stringResource(R.string.pin_reset_step4_title),
-                                        subtitle = stringResource(R.string.pin_reset_step4_subtitle),
-                                        icon = Icons.Rounded.VerifiedUser
-                                    )
-
-                                    AuthSummaryPill(
-                                        flagEmoji = selectedCountry.flagEmoji,
-                                        formattedPhone = uiState.otpResetPhoneE164,
-                                        displayName = uiState.otpResetMaskedEmail.takeIf { it.isNotBlank() }
-                                    )
-
-                                    FiveDigitPinField(
-                                        pin = confirmPin,
-                                        onPinChange = {
-                                            confirmPin = it
-                                            viewModel.clearPinSecurityFeedback()
-                                        },
-                                        testTag = "forgot_pin_confirm_pin_input",
-                                        imeAction = ImeAction.Done,
-                                        keyboardActions = KeyboardActions(
-                                            onDone = {
-                                                if (!uiState.isPinSecurityBusy) {
-                                                    viewModel.confirmPinResetWithOtp(newPin, confirmPin)
-                                                }
-                                            }
-                                        )
-                                    )
-
-                                    AuthErrorBanner(uiState.pinSecurityError?.toLocalizedMessage(context))
-
-                                    Button(
-                                        onClick = { viewModel.confirmPinResetWithOtp(newPin, confirmPin) },
-                                        enabled = !uiState.isPinSecurityBusy && confirmPin.length == 5,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(54.dp)
-                                            .testTag("forgot_pin_reset_submit"),
-                                        shape = RoundedCornerShape(16.dp)
-                                    ) {
-                                        if (uiState.isPinSecurityBusy) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(22.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.onPrimary
-                                            )
-                                        } else {
-                                            Icon(Icons.Rounded.LockReset, contentDescription = null)
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = stringResource(R.string.forgot_login_pin_submit),
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                        }
                                     }
                                 }
                             }

@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">ریکوری کوڈ</string>
     <string name="forgot_login_pin_submit">لاگ ان PIN ری سیٹ کریں</string>
     <string name="login_pin_reset_success">لاگ ان PIN کامیابی سے ری سیٹ ہو گیا۔</string>
-    <string name="login_forgot_pin_link">PIN بھول گئے؟ ای میل OTP سے ری سیٹ کریں</string>
+    <string name="login_forgot_pin_link">پن بھول گئے؟ ریکوری کوڈ سے ری سیٹ کریں</string>
 
     <string name="logout_all_devices_title">تمام ڈیوائسز سے لاگ آؤٹ</string>
     <string name="logout_all_devices_desc">باقی تمام ڈیوائسز یا اس فون سمیت ہر سیشن ختم کریں۔</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">اس OTP کی مدت ختم ہو گئی (1 منٹ کی حد)۔</string>
     <string name="err_otp_locked">بہت زیادہ غلط OTP کوششیں۔ نیا OTP حاصل کریں۔</string>
     <string name="pin_reset_step1_title">رجسٹرڈ فون نمبر درج کریں</string>
-    <string name="pin_reset_step1_subtitle">ہم آپ کے منسلک ای میل پر 6 ہندسوں کا OTP بھیجیں گے۔</string>
+    <string name="pin_reset_step1_subtitle">پن ری سیٹ شروع کرنے کے لیے اپنے اکاؤنٹ سے منسلک فون نمبر درج کریں۔</string>
     <string name="pin_reset_send_otp_btn">ای میل OTP بھیجیں</string>
     <string name="pin_reset_use_recovery_code_btn">اس کے بجائے ریکوری کوڈ استعمال کریں</string>
     <string name="pin_reset_use_email_otp_btn">اس کے بجائے ای میل OTP استعمال کریں</string>
-    <string name="pin_reset_step2_title">ای میل OTP کی تصدیق کریں</string>
-    <string name="pin_reset_step2_subtitle">ہم نے %1$s پر 6 ہندسوں کا OTP بھیجا ہے۔ 1 منٹ کے اندر درج کریں۔</string>
+    <string name="pin_reset_step2_title">ریکوری کوڈ درج کریں</string>
+    <string name="pin_reset_step2_subtitle">اپنا محفوظ کردہ 12 حروف والا ریکوری کوڈ درج کریں (XXXX-XXXX-XXXX)۔</string>
     <string name="pin_reset_otp_timer_label">%1$d سیکنڈ میں ختم ہوگا</string>
     <string name="pin_reset_otp_expired_banner">وقت ختم ہو گیا۔ نیا OTP حاصل کریں۔</string>
     <string name="pin_reset_otp_input_label">6 ہندسوں کا OTP کوڈ</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">ای میل پتہ (اختیاری)</string>
     <string name="label_email_address">ای میل پتہ</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">PIN بھول جانے پر 1 منٹ کا OTP بھیجنے کے لیے استعمال ہوتا ہے۔</string>
+    <string name="email_pin_reset_helper">اطلاعات کے لیے اختیاری ای میل۔</string>
     <string name="profile_email_not_set">ابھی شامل نہیں</string>
     <string name="maintenance_warning_message">موجودہ صورتحال کے پیش نظر آپ کی حفاظت کے لیے یہ ایپ عارضی طور پر بند کی گئی ہے۔ حالات معمول پر آتے ہی بحال کر دی جائے گی۔</string>
     <string name="server_room_title">سرور روم</string>

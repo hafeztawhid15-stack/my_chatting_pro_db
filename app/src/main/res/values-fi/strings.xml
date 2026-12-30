@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Palautuskoodi</string>
     <string name="forgot_login_pin_submit">Nollaa kirjautumis-PIN</string>
     <string name="login_pin_reset_success">PIN nollattu. Voit kirjautua uudella PIN-koodilla.</string>
-    <string name="login_forgot_pin_link">Unohditko PIN? Nollaa sähköposti-OTP:llä</string>
+    <string name="login_forgot_pin_link">Unohtuiko PIN? Nollaa palautuskoodilla</string>
 
     <string name="logout_all_devices_title">Kirjaa kaikki laitteet ulos</string>
     <string name="logout_all_devices_desc">Kirjaa ulos muut laitteet tai kaikki aktiiviset istunnot tämä puhelin mukaan lukien.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Tämä OTP on vanhentunut (1 minuutin raja). Pyydä uusi.</string>
     <string name="err_otp_locked">Liikaa vääriä OTP-yrityksiä. Pyydä uusi.</string>
     <string name="pin_reset_step1_title">Syötä rekisteröity numero</string>
-    <string name="pin_reset_step1_subtitle">Syötä tiliin liitetty numero. Lähetämme 6-numeroisen OTP-koodin sähköpostiisi.</string>
+    <string name="pin_reset_step1_subtitle">Syötä tiliisi liitetty puhelinnumero.</string>
     <string name="pin_reset_send_otp_btn">Lähetä sähköposti-OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Käytä palautuskoodia</string>
     <string name="pin_reset_use_email_otp_btn">Käytä sähköposti-OTP:tä</string>
-    <string name="pin_reset_step2_title">Vahvista sähköposti-OTP</string>
-    <string name="pin_reset_step2_subtitle">Lähetimme 6-numeroisen OTP:n osoitteeseen %1$s. Syötä se 1 minuutin kuluessa.</string>
+    <string name="pin_reset_step2_title">Syötä palautuskoodi</string>
+    <string name="pin_reset_step2_subtitle">Syötä tallentamasi 12-merkkinen palautuskoodi (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Vanhenee %1$ds kuluttua</string>
     <string name="pin_reset_otp_expired_banner">Aika umpeutui (1 minuutti). Pyydä uusi OTP.</string>
     <string name="pin_reset_otp_input_label">6-numeroinen OTP-koodi</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Sähköpostiosoite (valinnainen)</string>
     <string name="label_email_address">Sähköpostiosoite</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Käytetään 1 minuutin OTP:n lähettämiseen, jos unohdat PIN-koodin.</string>
+    <string name="email_pin_reset_helper">Valinnainen sähköposti ilmoituksille.</string>
     <string name="profile_email_not_set">Ei vielä lisätty</string>
     <string name="maintenance_warning_message">Nykyisen tilanteen vuoksi sovellus on väliaikaisesti keskeytetty turvallisuutesi vuoksi. Se palautetaan heti kun tilanne normalisoituu.</string>
     <string name="server_room_title">Palvelinhuone</string>

@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Código de recuperação</string>
     <string name="forgot_login_pin_submit">Redefinir PIN de login</string>
     <string name="login_pin_reset_success">PIN de login redefinido com sucesso. Você já pode entrar com o novo PIN.</string>
-    <string name="login_forgot_pin_link">Esqueceu o PIN? Redefinir com OTP por e-mail</string>
+    <string name="login_forgot_pin_link">Esqueceu o PIN? Redefinir com código de recuperação</string>
 
     <string name="logout_all_devices_title">Desconectar todos os dispositivos</string>
     <string name="logout_all_devices_desc">Encerre sessões em outros dispositivos ou em todas as sessões, incluindo este celular.</string>
@@ -795,12 +795,12 @@
     <string name="err_otp_expired">Este OTP expirou (limite de 1 minuto). Solicite um novo OTP.</string>
     <string name="err_otp_locked">Muitas tentativas incorretas de OTP. Solicite um novo OTP.</string>
     <string name="pin_reset_step1_title">Digite o telefone cadastrado</string>
-    <string name="pin_reset_step1_subtitle">Digite o número vinculado à sua conta. Enviaremos um OTP de 6 dígitos para seu e-mail.</string>
+    <string name="pin_reset_step1_subtitle">Digite o número de telefone vinculado à sua conta.</string>
     <string name="pin_reset_send_otp_btn">Enviar OTP por e-mail</string>
     <string name="pin_reset_use_recovery_code_btn">Usar código de recuperação</string>
     <string name="pin_reset_use_email_otp_btn">Usar OTP por e-mail</string>
-    <string name="pin_reset_step2_title">Verificar OTP por e-mail</string>
-    <string name="pin_reset_step2_subtitle">Enviamos um OTP de 6 dígitos para %1$s. Abra seu e-mail e digite em até 1 minuto.</string>
+    <string name="pin_reset_step2_title">Digite o código de recuperação</string>
+    <string name="pin_reset_step2_subtitle">Digite seu código de recuperação de 12 caracteres (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Expira em %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Tempo expirado (1 minuto). Solicite um novo OTP para continuar.</string>
     <string name="pin_reset_otp_input_label">Código OTP de 6 dígitos</string>
@@ -816,7 +816,7 @@
     <string name="label_email_optional">Endereço de e-mail (opcional)</string>
     <string name="label_email_address">Endereço de e-mail</string>
     <string name="hint_email_address">nome@exemplo.com</string>
-    <string name="email_pin_reset_helper">Usado para enviar um OTP de 1 minuto se você esquecer seu PIN de login.</string>
+    <string name="email_pin_reset_helper">E-mail opcional para notificações.</string>
     <string name="profile_email_not_set">Ainda não adicionado</string>
 
     <string name="maintenance_warning_message">Devido à situação atual, este app foi temporariamente pausado para sua segurança. Ele será restaurado assim que as condições voltarem ao normal.</string>

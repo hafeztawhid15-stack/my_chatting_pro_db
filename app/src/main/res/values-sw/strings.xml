@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Msimbo wa Urejeshaji</string>
     <string name="forgot_login_pin_submit">Weka Upya PIN ya Kuingia</string>
     <string name="login_pin_reset_success">PIN ya Kuingia imewekwa upya. Unaweza kuingia kwa PIN mpya.</string>
-    <string name="login_forgot_pin_link">Umesahau PIN ya Kuingia? Weka upya kwa OTP ya Barua Pepe</string>
+    <string name="login_forgot_pin_link">Umesahau PIN? Weka upya kwa Msimbo wa Urejeshaji</string>
 
     <string name="logout_all_devices_title">Toa Vifaa Vyote</string>
     <string name="logout_all_devices_desc">Toa vifaa vingine vyote au maliza kila kipindi hai pamoja na simu hii.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">OTP hii imeisha muda (kikomo cha dakika 1). Tafadhali omba OTP mpya.</string>
     <string name="err_otp_locked">Majaribio mengi mabaya ya OTP. Tafadhali omba OTP mpya.</string>
     <string name="pin_reset_step1_title">Weka Namba Iliyosajiliwa</string>
-    <string name="pin_reset_step1_subtitle">Weka namba iliyounganishwa na akaunti yako. Tutakutumia OTP ya tarakimu 6 kwenye barua pepe yako.</string>
+    <string name="pin_reset_step1_subtitle">Weka namba ya simu iliyounganishwa na akaunti yako.</string>
     <string name="pin_reset_send_otp_btn">Tuma OTP ya Barua Pepe</string>
     <string name="pin_reset_use_recovery_code_btn">Tumia Msimbo wa Urejeshaji badala yake</string>
     <string name="pin_reset_use_email_otp_btn">Tumia Email OTP badala yake</string>
-    <string name="pin_reset_step2_title">Thibitisha OTP ya Barua Pepe</string>
-    <string name="pin_reset_step2_subtitle">Tumetuma OTP ya tarakimu 6 kwenda %1$s. Fungua barua pepe yako na uiweke ndani ya dakika 1.</string>
+    <string name="pin_reset_step2_title">Weka Msimbo wa Urejeshaji</string>
+    <string name="pin_reset_step2_subtitle">Weka msimbo wako wa urejeshaji wa herufi 12 (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Inaisha baada ya %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Muda umeisha (dakika 1). Omba OTP mpya kuendelea.</string>
     <string name="pin_reset_otp_input_label">Msimbo wa OTP wa Tarakimu 6</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Anwani ya barua pepe (hiari)</string>
     <string name="label_email_address">Anwani ya barua pepe</string>
     <string name="hint_email_address">jina@mfano.com</string>
-    <string name="email_pin_reset_helper">Hutumika kutuma OTP ya dakika 1 ikiwa utasahau PIN yako ya Kuingia.</string>
+    <string name="email_pin_reset_helper">Barua pepe ya hiari kwa arifa.</string>
     <string name="profile_email_not_set">Haijaongezwa bado</string>
     <string name="maintenance_warning_message">Kutokana na hali ya sasa, programu hii imesitishwa kwa muda kwa usalama wako. Itarejeshwa mara tu hali itakaporudi kuwa ya kawaida.</string>
     <string name="server_room_title">Chumba cha Seva</string>

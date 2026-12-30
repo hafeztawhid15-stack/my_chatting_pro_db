@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Cód aisghabhála</string>
     <string name="forgot_login_pin_submit">Athshocraigh PIN</string>
     <string name="login_pin_reset_success">PIN athshocraithe.</string>
-    <string name="login_forgot_pin_link">Dearmad ar PIN? Athshocraigh le ríomhphost OTP</string>
+    <string name="login_forgot_pin_link">PIN dearmadta? Athshocraigh le cód athshlánaithe</string>
 
     <string name="logout_all_devices_title">Logáil gach gléas amach</string>
     <string name="logout_all_devices_desc">Logáil gach gléas eile nó gach seisiún amach.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Tá an OTP seo imithe in éag (1 nóiméad).</string>
     <string name="err_otp_locked">An iomarca iarrachtaí míchearta OTP.</string>
     <string name="pin_reset_step1_title">Cuir isteach uimhir chláraithe</string>
-    <string name="pin_reset_step1_subtitle">Seolfaimid OTP 6 dhigit chuig do ríomhphost.</string>
+    <string name="pin_reset_step1_subtitle">Cuir isteach an uimhir ghutháin atá nasctha le do chuntas.</string>
     <string name="pin_reset_send_otp_btn">Seol OTP ríomhphoist</string>
     <string name="pin_reset_use_recovery_code_btn">Úsáid cód aisghabhála</string>
     <string name="pin_reset_use_email_otp_btn">Úsáid OTP ríomhphoist</string>
-    <string name="pin_reset_step2_title">Fíoraigh OTP ríomhphoist</string>
-    <string name="pin_reset_step2_subtitle">Seoladh OTP chuig %1$s. Cuir isteach é laistigh de 1 nóiméad.</string>
+    <string name="pin_reset_step2_title">Cuir isteach an cód athshlánaithe</string>
+    <string name="pin_reset_step2_subtitle">Cuir isteach do chód athshlánaithe 12 charachtar (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Imíonn in éag i %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Am istigh (1 nóiméad). Iarr OTP nua.</string>
     <string name="pin_reset_otp_input_label">Cód OTP 6 dhigit</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Seoladh ríomhphoist (roghnach)</string>
     <string name="label_email_address">Seoladh ríomhphoist</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Úsáidte chun OTP 1 nóiméad a sheoladh má dhéanann tú dearmad ar do PIN.</string>
+    <string name="email_pin_reset_helper">Ríomhphost roghnach le haghaidh fógraí.</string>
     <string name="profile_email_not_set">Gan cur leis fós</string>
     <string name="maintenance_warning_message">Mar gheall ar an staid reatha, tá an aip seo curtha ar sos go sealadach ar mhaithe le do shábháilteacht.</string>
     <string name="server_room_title">Seomra Freastalaí</string>

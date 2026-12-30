@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">மீட்புக் குறியீடு</string>
     <string name="forgot_login_pin_submit">உள்நுழைவு PIN மீட்டமை</string>
     <string name="login_pin_reset_success">உள்நுழைவு PIN வெற்றிகரமாக மீட்டமைக்கப்பட்டது. புதிய PIN உடன் உள்நுழையலாம்.</string>
-    <string name="login_forgot_pin_link">PIN மறந்துவிட்டதா? மின்னஞ்சல் OTP மூலம் மீட்டமை</string>
+    <string name="login_forgot_pin_link">PIN மறந்துவிட்டதா? மீட்புக் குறியீட்டில் மீட்டமைக்கவும்</string>
 
     <string name="logout_all_devices_title">அனைத்து சாதனங்களிலிருந்தும் வெளியேறு</string>
     <string name="logout_all_devices_desc">மற்ற அனைத்து சாதனங்களிலிருந்து வெளியேறவும் அல்லது இந்தத் தொலைபேசி உட்பட அனைத்தையும் முடிக்கவும்.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">இந்த OTP காலாவதியாகிவிட்டது (1 நிமிட வரம்பு). புதிய OTP ஐக் கோரவும்.</string>
     <string name="err_otp_locked">பல தவறான OTP முயற்சிகள். புதிய OTP ஐக் கோரவும்.</string>
     <string name="pin_reset_step1_title">பதிவுசெய்த தொலைபேசியை உள்ளிடவும்</string>
-    <string name="pin_reset_step1_subtitle">கணக்குடன் இணைக்கப்பட்ட எண்ணை உள்ளிடவும். உங்கள் மின்னஞ்சலுக்கு 6 இலக்க OTP அனுப்புவோம்.</string>
+    <string name="pin_reset_step1_subtitle">உங்கள் கணக்குடன் இணைக்கப்பட்ட தொலைபேசி எண்ணை உள்ளிடவும்.</string>
     <string name="pin_reset_send_otp_btn">மின்னஞ்சல் OTP அனுப்பு</string>
     <string name="pin_reset_use_recovery_code_btn">மீட்புக் குறியீட்டைப் பயன்படுத்து</string>
     <string name="pin_reset_use_email_otp_btn">மின்னஞ்சல் OTP ஐப் பயன்படுத்து</string>
-    <string name="pin_reset_step2_title">மின்னஞ்சல் OTP சரிபார்</string>
-    <string name="pin_reset_step2_subtitle">%1$s க்கு 6 இலக்க OTP அனுப்பினோம். 1 நிமிடத்திற்குள் உள்ளிடவும்.</string>
+    <string name="pin_reset_step2_title">மீட்புக் குறியீட்டை உள்ளிடவும்</string>
+    <string name="pin_reset_step2_subtitle">நீங்கள் சேமித்த 12 எழுத்து மீட்புக் குறியீட்டை உள்ளிடவும் (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">%1$d வினாடிகளில் காலாவதி</string>
     <string name="pin_reset_otp_expired_banner">நேரம் முடிந்தது (1 நிமிடம்). தொடர புதிய OTP ஐக் கோரவும்.</string>
     <string name="pin_reset_otp_input_label">6 இலக்க OTP குறியீடு</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">மின்னஞ்சல் முகவரி (விருப்பம்)</string>
     <string name="label_email_address">மின்னஞ்சல் முகவரி</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">உள்நுழைவு PIN மறந்தால் 1 நிமிட OTP அனுப்பப் பயன்படும்.</string>
+    <string name="email_pin_reset_helper">அறிவிப்புகளுக்கான விருப்ப மின்னஞ்சல்.</string>
     <string name="profile_email_not_set">இன்னும் சேர்க்கப்படவில்லை</string>
     <string name="maintenance_warning_message">தற்போதைய சூழ்நிலை காரணமாக உங்கள் பாதுகாப்பிற்காக இந்தச் செயலி தற்காலிகமாக நிறுத்தப்பட்டுள்ளது. நிலைமை சீரானதும் மீண்டும் இயங்கும்.</string>
     <string name="server_room_title">சர்வர் அறை</string>

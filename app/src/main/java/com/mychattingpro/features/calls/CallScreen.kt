@@ -2,9 +2,7 @@ package com.mychattingpro.features.calls
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Outline
-import android.view.View
-import android.view.ViewOutlineProvider
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -394,23 +392,10 @@ fun CallScreen(
                     setEnableHardwareScaler(true)
                 }
             }
-            // Small floating corner PiP surface (default: Local user)
+            // Small floating corner PiP surface (TextureView so rounded corners clip cleanly on all devices)
             val pipRenderer = remember {
-                SurfaceViewRenderer(context).apply {
-                    init(viewModel.webRtcManager.eglBase.eglBaseContext, null)
-                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-                    setEnableHardwareScaler(true)
-                    setZOrderMediaOverlay(true)
-                    outlineProvider = object : ViewOutlineProvider() {
-                        override fun getOutline(view: View, outline: Outline) {
-                            val radiusPx = 18f * view.resources.displayMetrics.density
-                            outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
-                        }
-                    }
-                    clipToOutline = true
-                    addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                        view.invalidateOutline()
-                    }
+                TextureViewVideoRenderer(context, cornerRadiusDp = 20f).apply {
+                    init(viewModel.webRtcManager.eglBase.eglBaseContext)
                 }
             }
 
@@ -468,11 +453,11 @@ fun CallScreen(
                     val edgeMarginPx = with(density) { (if (isRingLightActive) 42.dp else 16.dp).toPx() }
                     val topClearancePx = if (isRingLightActive) {
                         maxOf(
-                            statusBarTopPx + with(density) { 18.dp.toPx() },
-                            with(density) { 62.dp.toPx() }
+                            statusBarTopPx + with(density) { 24.dp.toPx() },
+                            with(density) { 64.dp.toPx() }
                         )
                     } else {
-                        statusBarTopPx + with(density) { 16.dp.toPx() }
+                        statusBarTopPx + with(density) { 24.dp.toPx() }
                     }
                     val bottomClearancePx = navBarBottomPx + with(density) {
                         (if (isRingLightActive) 136.dp else 116.dp).toPx()
@@ -490,7 +475,7 @@ fun CallScreen(
                     var offsetY by remember { mutableFloatStateOf(Float.NaN) }
                     val resolvedX = (if (offsetX.isNaN()) maxX else offsetX).coerceIn(minX, maxX)
                     val resolvedY = (if (offsetY.isNaN()) minY else offsetY).coerceIn(minY, maxY)
-                    val pipShape = RoundedCornerShape(18.dp)
+                    val pipShape = RoundedCornerShape(20.dp)
 
                     Box(
                         modifier = Modifier
@@ -514,8 +499,14 @@ fun CallScreen(
                             .testTag("call_pip_swap_container")
                     ) {
                         AndroidView(
-                            factory = { pipRenderer },
-                            modifier = Modifier.fillMaxSize()
+                            factory = {
+                                pipRenderer.apply {
+                                    (parent as? ViewGroup)?.removeView(this)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(pipShape)
                         )
                         // Draw border above the video surface so it remains crisp on all devices
                         Box(

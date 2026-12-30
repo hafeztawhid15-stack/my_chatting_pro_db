@@ -81,13 +81,9 @@ data class SettingsUiState(
     val pinSecurityNoticeResId: Int? = null,
     val generatedRecoveryCode: String? = null,
     val resetPinSuccess: Boolean = false,
-    // 4-step Email OTP PIN Reset
-    val otpResetStep: Int = 1, // 1: Phone, 2: Email OTP (60s), 3: New PIN, 4: Confirm PIN
-    val otpResetPhoneE164: String = "",
-    val otpResetMaskedEmail: String = "",
-    val otpResetDeadlineElapsedMs: Long = 0L,
-    val otpResetToken: String = "",
-    val otpResetUseRecoveryMode: Boolean = false,
+    // 4-step Recovery Code PIN Reset
+    val recoveryResetStep: Int = 1, // 1: Phone, 2: Recovery Code, 3: New PIN, 4: Confirm PIN
+    val recoveryResetPhoneE164: String = "",
     // App Update Check
     val isCheckingUpdate: Boolean = false,
     val appUpdateInfo: AppUpdateInfo? = null,
@@ -403,8 +399,14 @@ class SettingsViewModel(
                 }
                 .onFailure { throwable ->
                     val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
+                    val targetStep = when (appErr) {
+                        AppError.InvalidPhone, AppError.AccountNotFound -> 1
+                        AppError.InvalidRecoveryCode, AppError.RecoveryCodeNotSet -> 2
+                        else -> _uiState.value.recoveryResetStep
+                    }
                     _uiState.value = _uiState.value.copy(
                         isPinSecurityBusy = false,
+                        recoveryResetStep = targetStep,
                         pinSecurityError = appErr
                     )
                 }
@@ -419,14 +421,10 @@ class SettingsViewModel(
         )
     }
 
-    fun initOtpPinResetFlow() {
+    fun initRecoveryPinResetFlow() {
         _uiState.value = _uiState.value.copy(
-            otpResetStep = 1,
-            otpResetPhoneE164 = "",
-            otpResetMaskedEmail = "",
-            otpResetDeadlineElapsedMs = 0L,
-            otpResetToken = "",
-            otpResetUseRecoveryMode = false,
+            recoveryResetStep = 1,
+            recoveryResetPhoneE164 = "",
             pinSecurityError = null,
             pinSecurityNoticeResId = null,
             resetPinSuccess = false,
@@ -434,164 +432,59 @@ class SettingsViewModel(
         )
     }
 
-    fun toggleOtpResetRecoveryMode(useRecovery: Boolean) {
-        _uiState.value = _uiState.value.copy(
-            otpResetUseRecoveryMode = useRecovery,
-            pinSecurityError = null
-        )
-    }
-
-    fun requestPinResetOtp(country: Country, phoneInput: String, isResend: Boolean = false) {
+    fun advanceRecoveryResetFromPhone(country: Country, phoneInput: String) {
         val e164 = CountryCatalog.normalizeToE164(country, phoneInput)
         if (e164 == null) {
             _uiState.value = _uiState.value.copy(pinSecurityError = AppError.InvalidPhone)
             return
         }
-        if (_uiState.value.isPinSecurityBusy) return
         _uiState.value = _uiState.value.copy(
-            isPinSecurityBusy = true,
-            pinSecurityError = null,
-            pinSecurityNoticeResId = null
+            recoveryResetStep = 2,
+            recoveryResetPhoneE164 = e164,
+            pinSecurityError = null
         )
-        viewModelScope.launch {
-            authRepository.requestPinResetOtp(e164)
-                .onSuccess { challenge ->
-                    val ttlSeconds = challenge.expiresInSeconds.coerceIn(1, 60)
-                    val deadlineElapsed = android.os.SystemClock.elapsedRealtime() + ttlSeconds * 1000L
-                    _uiState.value = _uiState.value.copy(
-                        isPinSecurityBusy = false,
-                        otpResetStep = 2,
-                        otpResetPhoneE164 = e164,
-                        otpResetMaskedEmail = challenge.maskedEmail,
-                        otpResetDeadlineElapsedMs = deadlineElapsed,
-                        otpResetToken = "",
-                        pinSecurityError = null,
-                        pinSecurityNoticeResId = if (isResend) R.string.pin_reset_otp_resent_notice else R.string.pin_reset_otp_sent_notice
-                    )
-                }
-                .onFailure { throwable ->
-                    val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
-                    _uiState.value = _uiState.value.copy(
-                        isPinSecurityBusy = false,
-                        pinSecurityError = appErr
-                    )
-                }
-        }
     }
 
-    fun verifyPinResetOtp(otpInput: String) {
-        val state = _uiState.value
-        val e164 = state.otpResetPhoneE164
-        if (e164.isBlank()) {
-            _uiState.value = state.copy(otpResetStep = 1, pinSecurityError = AppError.InvalidPhone)
+    fun advanceRecoveryResetFromCode(recoveryCode: String) {
+        val cleanCode = recoveryCode.trim().uppercase()
+        val alnumCount = cleanCode.count { it.isLetterOrDigit() }
+        if (alnumCount < 8) {
+            _uiState.value = _uiState.value.copy(pinSecurityError = AppError.InvalidRecoveryCode)
             return
         }
-        val cleanOtp = otpInput.trim()
-        if (cleanOtp.length != 6 || !cleanOtp.all { it.isDigit() }) {
-            _uiState.value = state.copy(pinSecurityError = AppError.InvalidOtp)
-            return
-        }
-        if (state.otpResetDeadlineElapsedMs <= 0L ||
-            android.os.SystemClock.elapsedRealtime() > state.otpResetDeadlineElapsedMs
-        ) {
-            _uiState.value = state.copy(pinSecurityError = AppError.OtpExpired)
-            return
-        }
-        if (state.isPinSecurityBusy) return
-        _uiState.value = state.copy(isPinSecurityBusy = true, pinSecurityError = null)
-        viewModelScope.launch {
-            authRepository.verifyPinResetOtp(e164, cleanOtp)
-                .onSuccess { resetToken ->
-                    _uiState.value = _uiState.value.copy(
-                        isPinSecurityBusy = false,
-                        otpResetStep = 3,
-                        otpResetToken = resetToken,
-                        pinSecurityError = null
-                    )
-                }
-                .onFailure { throwable ->
-                    val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
-                    _uiState.value = _uiState.value.copy(
-                        isPinSecurityBusy = false,
-                        pinSecurityError = appErr
-                    )
-                }
-        }
+        _uiState.value = _uiState.value.copy(
+            recoveryResetStep = 3,
+            pinSecurityError = null
+        )
     }
 
-    fun advanceOtpResetToConfirmPin(newPin: String) {
+    fun advanceRecoveryResetFromNewPin(newPin: String) {
         if (newPin.length != 5 || !newPin.all { it.isDigit() }) {
             _uiState.value = _uiState.value.copy(pinSecurityError = AppError.InvalidPin)
             return
         }
-        _uiState.value = _uiState.value.copy(otpResetStep = 4, pinSecurityError = null)
+        _uiState.value = _uiState.value.copy(
+            recoveryResetStep = 4,
+            pinSecurityError = null
+        )
     }
 
-    fun stepBackOtpPinReset(): Boolean {
+    fun stepBackRecoveryPinReset(): Boolean {
         val state = _uiState.value
-        if (state.otpResetUseRecoveryMode) {
-            _uiState.value = state.copy(otpResetUseRecoveryMode = false, pinSecurityError = null)
-            return true
-        }
-        return when (state.otpResetStep) {
+        return when (state.recoveryResetStep) {
             4 -> {
-                _uiState.value = state.copy(otpResetStep = 3, pinSecurityError = null)
+                _uiState.value = state.copy(recoveryResetStep = 3, pinSecurityError = null)
                 true
             }
             3 -> {
-                _uiState.value = state.copy(otpResetStep = 2, pinSecurityError = null)
+                _uiState.value = state.copy(recoveryResetStep = 2, pinSecurityError = null)
                 true
             }
             2 -> {
-                _uiState.value = state.copy(
-                    otpResetStep = 1,
-                    otpResetDeadlineElapsedMs = 0L,
-                    otpResetToken = "",
-                    pinSecurityError = null
-                )
+                _uiState.value = state.copy(recoveryResetStep = 1, pinSecurityError = null)
                 true
             }
             else -> false
-        }
-    }
-
-    fun confirmPinResetWithOtp(newPin: String, confirmNewPin: String) {
-        val state = _uiState.value
-        if (state.otpResetToken.isBlank()) {
-            _uiState.value = state.copy(otpResetStep = 1, pinSecurityError = AppError.OtpExpired)
-            return
-        }
-        if (newPin.length != 5 || !newPin.all { it.isDigit() } ||
-            confirmNewPin.length != 5 || !confirmNewPin.all { it.isDigit() }
-        ) {
-            _uiState.value = state.copy(pinSecurityError = AppError.InvalidPin)
-            return
-        }
-        if (newPin != confirmNewPin) {
-            _uiState.value = state.copy(pinSecurityError = AppError.PinMismatch)
-            return
-        }
-        if (state.isPinSecurityBusy) return
-        _uiState.value = state.copy(isPinSecurityBusy = true, pinSecurityError = null)
-        viewModelScope.launch {
-            authRepository.confirmPinResetWithOtp(state.otpResetToken, newPin, confirmNewPin)
-                .onSuccess {
-                    _uiState.value = _uiState.value.copy(
-                        isPinSecurityBusy = false,
-                        otpResetToken = "",
-                        otpResetDeadlineElapsedMs = 0L,
-                        resetPinSuccess = true,
-                        pinSecurityNoticeResId = R.string.login_pin_reset_success
-                    )
-                }
-                .onFailure { throwable ->
-                    val appErr = (throwable as? AppException)?.appError ?: AppError.ServerError()
-                    _uiState.value = _uiState.value.copy(
-                        isPinSecurityBusy = false,
-                        otpResetStep = if (appErr is AppError.OtpExpired) 1 else _uiState.value.otpResetStep,
-                        pinSecurityError = appErr
-                    )
-                }
         }
     }
 

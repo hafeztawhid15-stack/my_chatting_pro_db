@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -1095,46 +1096,101 @@ private fun AiMessageBubble(
                 if (!isUser && message.sources.isNotEmpty()) {
                     val linkContext = LocalContext.current
                     Spacer(modifier = Modifier.height(6.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        message.sources.take(4).forEach { source ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        message.sources.take(6).forEach { source ->
                             val isMapLink = source.url.contains("google.com/maps", ignoreCase = true) ||
                                 source.url.contains("maps.google.com", ignoreCase = true) ||
-                                source.url.contains("maps.app.goo.gl", ignoreCase = true)
+                                source.url.contains("maps.app.goo.gl", ignoreCase = true) ||
+                                source.url.contains("goo.gl/maps", ignoreCase = true)
                             Surface(
                                 color = if (isMapLink) {
-                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainer
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        val viewIntent = Intent(
+                                        val primaryIntent = Intent(
                                             Intent.ACTION_VIEW,
                                             android.net.Uri.parse(source.url)
-                                        )
-                                        runCatching { linkContext.startActivity(viewIntent) }
+                                        ).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        val opened = runCatching {
+                                            linkContext.startActivity(primaryIntent)
+                                        }.isSuccess
+                                        if (!opened) {
+                                            Toast.makeText(
+                                                linkContext,
+                                                linkContext.getString(R.string.err_no_browser),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
+                                    .testTag(if (isMapLink) "gtsacm_ai_map_pin_card" else "gtsacm_ai_web_source_card")
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
+                                    Surface(
+                                        color = if (isMapLink) {
+                                            MaterialTheme.colorScheme.errorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isMapLink) Icons.Rounded.LocationOn else Icons.Rounded.Public,
+                                                contentDescription = null,
+                                                tint = if (isMapLink) {
+                                                    MaterialTheme.colorScheme.onErrorContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                },
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = source.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isMapLink) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isMapLink) {
+                                            Text(
+                                                text = "Google Maps",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
                                     Icon(
-                                        imageVector = if (isMapLink) Icons.Rounded.LocationOn else Icons.Rounded.Public,
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = if (isMapLink) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                                        } else {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                        },
                                         modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = source.title,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }

@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Код відновлення</string>
     <string name="forgot_login_pin_submit">Скинути PIN</string>
     <string name="login_pin_reset_success">PIN скинуто.</string>
-    <string name="login_forgot_pin_link">Забули PIN? Скинути через email OTP</string>
+    <string name="login_forgot_pin_link">Забули PIN? Скинути кодом відновлення</string>
 
     <string name="logout_all_devices_title">Вийти на всіх пристроях</string>
     <string name="logout_all_devices_desc">Вийти на інших пристроях або на всіх включно з цим.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Цей OTP минув (1 хвилина).</string>
     <string name="err_otp_locked">Забагато невірних спроб OTP.</string>
     <string name="pin_reset_step1_title">Введіть зареєстрований номер</string>
-    <string name="pin_reset_step1_subtitle">Ми надішлемо 6-значний OTP на ваш email.</string>
+    <string name="pin_reset_step1_subtitle">Введіть номер телефону, прив’язаний до вашого акаунту.</string>
     <string name="pin_reset_send_otp_btn">Надіслати email OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Використати код відновлення</string>
     <string name="pin_reset_use_email_otp_btn">Використати email OTP</string>
-    <string name="pin_reset_step2_title">Підтвердьте email OTP</string>
-    <string name="pin_reset_step2_subtitle">OTP надіслано на %1$s. Введіть протягом 1 хвилини.</string>
+    <string name="pin_reset_step2_title">Введіть код відновлення</string>
+    <string name="pin_reset_step2_subtitle">Введіть збережений 12-значний код відновлення (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Діє ще %1$dс</string>
     <string name="pin_reset_otp_expired_banner">Час минув (1 хвилина). Запитайте новий OTP.</string>
     <string name="pin_reset_otp_input_label">6-значний код OTP</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Електронна адреса (необов\'язково)</string>
     <string name="label_email_address">Електронна адреса</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Використовується для 1-хвилинного OTP, якщо забули PIN.</string>
+    <string name="email_pin_reset_helper">Необов’язковий email для сповіщень.</string>
     <string name="profile_email_not_set">Ще не додано</string>
     <string name="maintenance_warning_message">Через поточну ситуацію додаток тимчасово призупинено для вашої безпеки.</string>
     <string name="server_room_title">Серверна</string>

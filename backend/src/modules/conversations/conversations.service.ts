@@ -160,6 +160,28 @@ export class ConversationsService {
       isPrivate
     );
 
+    if (!isPrivate && existingRegularId === convId) {
+      const privacy = await this.db.getUserConversationPrivacyState(convId, currentUserId);
+      if (privacy?.deletedAtMs) {
+        await this.db.upsertUserConversationSettings({
+          userId: currentUserId,
+          conversationId: convId,
+          nowMs: Date.now(),
+          deletedAtMs: null,
+        });
+      }
+    } else if (isPrivate && existingPrivateId === convId) {
+      const privacy = await this.db.getUserConversationPrivacyState(convId, currentUserId);
+      if (privacy?.deletedAtMs) {
+        await this.db.upsertUserConversationSettings({
+          userId: currentUserId,
+          conversationId: convId,
+          nowMs: Date.now(),
+          deletedAtMs: null,
+        });
+      }
+    }
+
     if (isPrivate && existingRegularId && convId !== existingRegularId) {
       const now = Date.now();
       await this.db.upsertUserConversationSettings({
@@ -240,18 +262,29 @@ export class ConversationsService {
   ): Promise<{ deletedAtMs: number }> {
     await this.assertMember(conversationId, userId, isPrivateScope);
     const now = Date.now();
+    // Guard against minor clock skew so a deleted chat never immediately reappears in list_user_conversations.
+    const existingRows = isPrivateScope
+      ? await this.db.listUserPrivateConversations(userId)
+      : await this.db.listUserConversations(userId);
+    const currentRow = existingRows.find((r) => r.id === conversationId);
+    const latestMs = Math.max(
+      currentRow?.last_message_at_ms ?? 0,
+      currentRow?.updated_at_ms ?? 0
+    );
+    const deleteTs = latestMs >= now ? latestMs + 1 : now;
     await this.db.upsertUserConversationSettings({
       userId,
       conversationId,
-      nowMs: now,
-      deletedAtMs: now,
+      nowMs: deleteTs,
+      clearedAtMs: deleteTs,
+      deletedAtMs: deleteTs,
       isPinned: false,
       pinnedAtMs: null,
       isArchived: false,
       archivedAtMs: null,
       markedUnread: false,
     });
-    return { deletedAtMs: now };
+    return { deletedAtMs: deleteTs };
   }
 
   async getPeerProfile(

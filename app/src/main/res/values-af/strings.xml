@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Herstelkode</string>
     <string name="forgot_login_pin_submit">Stel PIN terug</string>
     <string name="login_pin_reset_success">PIN teruggestel.</string>
-    <string name="login_forgot_pin_link">PIN vergeet? Stel terug met e-pos OTP</string>
+    <string name="login_forgot_pin_link">PIN vergeet? Herstel met herstelkode</string>
 
     <string name="logout_all_devices_title">Teken alle toestelle uit</string>
     <string name="logout_all_devices_desc">Teken alle ander toestelle of alle sessies uit.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Hierdie OTP het verval (1 minuut).</string>
     <string name="err_otp_locked">Te veel verkeerde OTP-pogings.</string>
     <string name="pin_reset_step1_title">Voer geregistreerde nommer in</string>
-    <string name="pin_reset_step1_subtitle">Ons stuur \'n 6-syfer OTP na jou e-pos.</string>
+    <string name="pin_reset_step1_subtitle">Voer die telefoonnommer wat aan jou rekening gekoppel is in.</string>
     <string name="pin_reset_send_otp_btn">Stuur e-pos OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Gebruik herstelkode</string>
     <string name="pin_reset_use_email_otp_btn">Gebruik e-pos OTP</string>
-    <string name="pin_reset_step2_title">Verifieer e-pos OTP</string>
-    <string name="pin_reset_step2_subtitle">OTP gestuur na %1$s. Voer dit binne 1 minuut in.</string>
+    <string name="pin_reset_step2_title">Voer herstelkode in</string>
+    <string name="pin_reset_step2_subtitle">Voer jou gestoorde 12-karakter herstelkode in (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Verval oor %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Tyd verstreke (1 minuut). Vra \'n nuwe OTP.</string>
     <string name="pin_reset_otp_input_label">6-syfer OTP-kode</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">E-posadres (opsioneel)</string>
     <string name="label_email_address">E-posadres</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Gebruik vir 1-minuut OTP as jy jou PIN vergeet.</string>
+    <string name="email_pin_reset_helper">Opsionele e-pos vir kennisgewings.</string>
     <string name="profile_email_not_set">Nog nie bygevoeg nie</string>
     <string name="maintenance_warning_message">Weens die huidige situasie is hierdie toep tydelik onderbreek vir jou veiligheid.</string>
     <string name="server_room_title">Bedienerkamer</string>

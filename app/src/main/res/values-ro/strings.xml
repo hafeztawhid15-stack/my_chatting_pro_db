@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Cod de recuperare</string>
     <string name="forgot_login_pin_submit">Resetează PIN-ul</string>
     <string name="login_pin_reset_success">PIN-ul a fost resetat. Te poți autentifica cu noul PIN.</string>
-    <string name="login_forgot_pin_link">Ai uitat PIN-ul? Resetează cu OTP pe e-mail</string>
+    <string name="login_forgot_pin_link">Ai uitat PIN-ul? Resetează cu codul de recuperare</string>
 
     <string name="logout_all_devices_title">Deconectează toate dispozitivele</string>
     <string name="logout_all_devices_desc">Deconectează toate celelalte dispozitive sau încheie fiecare sesiune activă, inclusiv acest telefon.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Acest OTP a expirat (limită de 1 minut). Solicită un nou OTP.</string>
     <string name="err_otp_locked">Prea multe încercări OTP greșite. Solicită un nou OTP.</string>
     <string name="pin_reset_step1_title">Introdu telefonul înregistrat</string>
-    <string name="pin_reset_step1_subtitle">Introdu numărul asociat contului tău. Îți vom trimite un OTP de 6 cifre pe e-mail.</string>
+    <string name="pin_reset_step1_subtitle">Introdu numărul de telefon asociat contului tău.</string>
     <string name="pin_reset_send_otp_btn">Trimite Email OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Folosește codul de recuperare</string>
     <string name="pin_reset_use_email_otp_btn">Folosește Email OTP</string>
-    <string name="pin_reset_step2_title">Verifică Email OTP</string>
-    <string name="pin_reset_step2_subtitle">Am trimis un OTP de 6 cifre la %1$s. Deschide e-mailul și introdu-l în 1 minut.</string>
+    <string name="pin_reset_step2_title">Introdu codul de recuperare</string>
+    <string name="pin_reset_step2_subtitle">Introdu codul de recuperare de 12 caractere salvat (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Expiră în %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Timpul a expirat (1 minut). Solicită un nou OTP pentru a continua.</string>
     <string name="pin_reset_otp_input_label">Cod OTP de 6 cifre</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Adresă de e-mail (opțional)</string>
     <string name="label_email_address">Adresă de e-mail</string>
     <string name="hint_email_address">nume@exemplu.com</string>
-    <string name="email_pin_reset_helper">Folosit pentru a trimite un OTP de 1 minut dacă îți uiți vreodată PIN-ul.</string>
+    <string name="email_pin_reset_helper">E-mail opțional pentru notificări.</string>
     <string name="profile_email_not_set">Neînregistrat încă</string>
     <string name="maintenance_warning_message">Din cauza situației actuale, această aplicație a fost pusă temporar pe pauză pentru siguranța ta. Va fi restabilită imediat ce condițiile revin la normal.</string>
     <string name="server_room_title">Camera serverelor</string>

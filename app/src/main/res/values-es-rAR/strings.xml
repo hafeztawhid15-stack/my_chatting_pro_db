@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Código de recuperación</string>
     <string name="forgot_login_pin_submit">Restablecer PIN</string>
     <string name="login_pin_reset_success">PIN restablecido correctamente.</string>
-    <string name="login_forgot_pin_link">¿Olvidaste tu PIN? Restablecer con OTP</string>
+    <string name="login_forgot_pin_link">¿Olvidaste tu PIN? Restablecer con código de recuperación</string>
 
     <string name="logout_all_devices_title">Cerrar sesión en todos</string>
     <string name="logout_all_devices_desc">Cerrá otros dispositivos o todas las sesiones.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">El OTP venció (1 minuto).</string>
     <string name="err_otp_locked">Demasiados intentos incorrectos.</string>
     <string name="pin_reset_step1_title">Ingresá tu teléfono</string>
-    <string name="pin_reset_step1_subtitle">Enviaremos un OTP de 6 dígitos a tu correo.</string>
+    <string name="pin_reset_step1_subtitle">Ingresá el número de teléfono vinculado a tu cuenta.</string>
     <string name="pin_reset_send_otp_btn">Enviar OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Usar código de recuperación</string>
     <string name="pin_reset_use_email_otp_btn">Usar OTP por correo</string>
-    <string name="pin_reset_step2_title">Verificar OTP</string>
-    <string name="pin_reset_step2_subtitle">Enviamos un OTP a %1$s. Ingresalo en 1 minuto.</string>
+    <string name="pin_reset_step2_title">Ingresá el código de recuperación</string>
+    <string name="pin_reset_step2_subtitle">Ingresá tu código de recuperación de 12 caracteres (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Vence en %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Tiempo agotado.</string>
     <string name="pin_reset_otp_input_label">Código OTP</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Correo (opcional)</string>
     <string name="label_email_address">Correo electrónico</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Usado para OTP si olvidás tu PIN.</string>
+    <string name="email_pin_reset_helper">Correo opcional para notificaciones.</string>
     <string name="profile_email_not_set">No agregado</string>
     <string name="maintenance_warning_message">Por la situación actual, la app está en pausa temporal por tu seguridad.</string>
     <string name="server_room_title">Sala de servidores</string>

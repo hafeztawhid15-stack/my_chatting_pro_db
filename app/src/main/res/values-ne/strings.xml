@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">रिकभरी कोड</string>
     <string name="forgot_login_pin_submit">लगइन पिन रिसेट गर्नुहोस्</string>
     <string name="login_pin_reset_success">लगइन पिन रिसेट भयो। अब नयाँ पिनबाट लगइन गर्न सक्नुहुन्छ।</string>
-    <string name="login_forgot_pin_link">पिन बिर्सनुभयो? इमेल OTP बाट रिसेट गर्नुहोस्</string>
+    <string name="login_forgot_pin_link">पिन बिर्सनुभयो? रिकभरी कोडबाट रिसेट गर्नुहोस्</string>
 
     <string name="logout_all_devices_title">सबै डिभाइसबाट लगआउट</string>
     <string name="logout_all_devices_desc">अन्य सबै डिभाइसहरू लगआउट गर्नुहोस् वा यो फोनसहित सबै सेसन बन्द गर्नुहोस्।</string>
@@ -795,12 +795,12 @@
     <string name="err_otp_expired">यो OTP को म्याद सकियो (१ मिनेट सीमा)। कृपया नयाँ OTP माग्नुहोस्।</string>
     <string name="err_otp_locked">धेरै गलत OTP प्रयासहरू। कृपया नयाँ OTP माग्नुहोस्।</string>
     <string name="pin_reset_step1_title">दर्ता फोन प्रविष्ट गर्नुहोस्</string>
-    <string name="pin_reset_step1_subtitle">आफ्नो खातासँग जोडिएको फोन नम्बर लेख्नुहोस्। हामी इमेलमा ६-अङ्कको OTP पठाउनेछौं।</string>
+    <string name="pin_reset_step1_subtitle">पिन रिसेट सुरु गर्न आफ्नो खातामा जोडिएको फोन नम्बर राख्नुहोस्।</string>
     <string name="pin_reset_send_otp_btn">इमेल OTP पठाउनुहोस्</string>
     <string name="pin_reset_use_recovery_code_btn">बदलामा रिकभरी कोड प्रयोग गर्नुहोस्</string>
     <string name="pin_reset_use_email_otp_btn">बदलामा इमेल OTP प्रयोग गर्नुहोस्</string>
-    <string name="pin_reset_step2_title">इमेल OTP प्रमाणित गर्नुहोस्</string>
-    <string name="pin_reset_step2_subtitle">हामीले %1$s मा ६-अङ्कको OTP पठाएका छौं। इमेल खोलेर १ मिनेटभित्र लेख्नुहोस्।</string>
+    <string name="pin_reset_step2_title">रिकभरी कोड राख्नुहोस्</string>
+    <string name="pin_reset_step2_subtitle">तपाईंले सुरक्षित गर्नुभएको १२-अक्षरको रिकभरी कोड राख्नुहोस् (XXXX-XXXX-XXXX)।</string>
     <string name="pin_reset_otp_timer_label">%1$ds मा सकिन्छ</string>
     <string name="pin_reset_otp_expired_banner">समय सकियो (१ मिनेट)। जारी राख्न नयाँ OTP माग्नुहोस्।</string>
     <string name="pin_reset_otp_input_label">६-अङ्कको OTP कोड</string>
@@ -816,7 +816,7 @@
     <string name="label_email_optional">इमेल ठेगाना (वैकल्पिक)</string>
     <string name="label_email_address">इमेल ठेगाना</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">लगइन पिन बिर्सिएमा १-मिनेटको OTP पठाउन प्रयोग हुन्छ।</string>
+    <string name="email_pin_reset_helper">सूचनाका लागि ऐच्छिक इमेल।</string>
     <string name="profile_email_not_set">अहिलेसम्म थपिएको छैन</string>
 
     <string name="maintenance_warning_message">वर्तमान परिस्थितिका कारण तपाईंको सुरक्षाका लागि यो एप अस्थायी रूपमा रोकिएको छ। अवस्था सामान्य हुनेबित्तिकै पुनः सञ्चालन हुनेछ।</string>

@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Recovery Code</string>
     <string name="forgot_login_pin_submit">I-reset ang Login PIN</string>
     <string name="login_pin_reset_success">Matagumpay na na-reset ang Login PIN. Maaari ka nang mag-login gamit ang bagong PIN.</string>
-    <string name="login_forgot_pin_link">Nakalimutan ang Login PIN? I-reset gamit ang Email OTP</string>
+    <string name="login_forgot_pin_link">Nakalimutan ang PIN? I-reset gamit ang Recovery Code</string>
 
     <string name="logout_all_devices_title">I-log Out ang Lahat ng Device</string>
     <string name="logout_all_devices_desc">I-sign out ang lahat ng ibang device o tapusin ang bawat aktibong session kasama ang teleponong ito.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Nag-expire na ang OTP na ito (limitasyong 1 minuto). Humiling ng bagong OTP.</string>
     <string name="err_otp_locked">Masyadong maraming maling OTP attempt. Humiling ng bagong OTP.</string>
     <string name="pin_reset_step1_title">Ilagay ang Rehistradong Numero</string>
-    <string name="pin_reset_step1_subtitle">Ilagay ang numerong naka-link sa iyong account. Magpapadala kami ng 6-digit na OTP sa iyong email.</string>
+    <string name="pin_reset_step1_subtitle">Ilagay ang numero ng telepono na naka-link sa iyong account.</string>
     <string name="pin_reset_send_otp_btn">Ipadala ang Email OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Gumamit na lang ng Recovery Code</string>
     <string name="pin_reset_use_email_otp_btn">Gumamit na lang ng Email OTP</string>
-    <string name="pin_reset_step2_title">I-verify ang Email OTP</string>
-    <string name="pin_reset_step2_subtitle">Nagpadala kami ng 6-digit na OTP sa %1$s. Buksan ang iyong email at ilagay ito sa loob ng 1 minuto.</string>
+    <string name="pin_reset_step2_title">Ilagay ang Recovery Code</string>
+    <string name="pin_reset_step2_subtitle">Ilagay ang iyong naka-save na 12-character Recovery Code (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Mag-e-expire sa %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Tapos na ang oras (1 minuto). Humiling ng bagong OTP upang magpatuloy.</string>
     <string name="pin_reset_otp_input_label">6-Digit na OTP Code</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Email address (opsyonal)</string>
     <string name="label_email_address">Email address</string>
     <string name="hint_email_address">pangalan@halimbawa.com</string>
-    <string name="email_pin_reset_helper">Ginagamit upang magpadala ng 1-minutong OTP kung makalimutan mo ang iyong Login PIN.</string>
+    <string name="email_pin_reset_helper">Opsyonal na email para sa mga notification.</string>
     <string name="profile_email_not_set">Hindi pa nadadagdag</string>
     <string name="maintenance_warning_message">Dahil sa kasalukuyang sitwasyon, pansamantalang ihininto ang app na ito para sa iyong kaligtasan. Ibabalik ito sa sandaling bumalik sa normal ang lahat.</string>
     <string name="server_room_title">Server Room</string>

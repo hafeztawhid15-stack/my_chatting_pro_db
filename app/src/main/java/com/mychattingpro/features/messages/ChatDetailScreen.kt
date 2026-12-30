@@ -224,8 +224,9 @@ fun ChatDetailScreen(
     var previewCaption by remember { mutableStateOf("") }
     var pendingGallerySaveMessage by remember { mutableStateOf<Message?>(null) }
     val messagesById = remember(messages) { messages.associateBy { it.id } }
-    val messageIndexById = remember(timelineItems) {
-        timelineItems.mapIndexedNotNull { index, item ->
+    val reversedTimeline = remember(timelineItems) { timelineItems.asReversed() }
+    val messageIndexById = remember(reversedTimeline) {
+        reversedTimeline.mapIndexedNotNull { index, item ->
             (item as? ChatTimelineItem.MessageEntry)?.let { it.message.id to index }
         }.toMap()
     }
@@ -319,21 +320,25 @@ fun ChatDetailScreen(
         }
     }
 
-    // Scroll to bottom on initial load or when a new message or call log arrives while near bottom
-    LaunchedEffect(timelineItems.size) {
-        if (timelineItems.isNotEmpty() && !uiState.isLoadingOlder) {
-            val lastIndex = timelineItems.lastIndex
-            val visibleLast = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            if (visibleLast >= (lastIndex - 4).coerceAtLeast(0) || listState.firstVisibleItemIndex == 0) {
-                listState.scrollToItem(lastIndex)
+    // Keep pinned to the very bottom (index 0 in reverseLayout) on open, when I send, or when near bottom
+    val newestItemId = reversedTimeline.firstOrNull()?.timelineId
+    val newestSenderId = (reversedTimeline.firstOrNull() as? ChatTimelineItem.MessageEntry)?.message?.senderId
+    LaunchedEffect(newestItemId) {
+        if (newestItemId != null && !uiState.isLoadingOlder) {
+            val sentByMe = newestSenderId == viewModel.myUserId
+            if (sentByMe || listState.firstVisibleItemIndex <= 3) {
+                listState.scrollToItem(0)
             }
         }
     }
 
-    // Trigger cursor pagination when user scrolls near top
+    // Trigger cursor pagination when user scrolls up toward the oldest messages
     val shouldLoadOlder by remember {
         derivedStateOf {
-            listState.firstVisibleItemIndex <= 2 &&
+            val totalCount = listState.layoutInfo.totalItemsCount
+            val lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            totalCount > 0 &&
+                lastVisibleIndex >= (totalCount - 3).coerceAtLeast(0) &&
                 messages.isNotEmpty() &&
                 uiState.hasMoreOlder &&
                 !uiState.isLoadingOlder
@@ -1129,10 +1134,130 @@ fun ChatDetailScreen(
             } else {
                 LazyColumn(
                     state = listState,
+                    reverseLayout = true,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    itemsIndexed(reversedTimeline, key = { _, item -> item.timelineId }) { index, item ->
+                        val prevDay = reversedTimeline.getOrNull(index + 1)?.let {
+                            DateTimeFormatters.dayBucketKey(it.timestampMs)
+                        }
+                        val currentDay = DateTimeFormatters.dayBucketKey(item.timestampMs)
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (prevDay != currentDay) {
+                                DateSeparatorPill(
+                                    label = DateTimeFormatters.formatDateSeparator(
+                                        context,
+                                        item.timestampMs,
+                                        language
+                                    )
+                                )
+                            }
+
+                            when (item) {
+                                is ChatTimelineItem.CallEntry -> {
+                                    ChatCallTimelineCard(
+                                        call = item.call,
+                                        isBlocked = isBlockedByMe || hasBlockedMe,
+                                        isSelectionMode = uiState.selectedCallIds.isNotEmpty(),
+                                        isSelected = item.call.callId in uiState.selectedCallIds,
+                                        language = language,
+                                        onCallback = {
+                                            if (item.call.isVideo) onStartVideoCall() else onStartAudioCall()
+                                        },
+                                        onToggleSelect = {
+                                            viewModel.toggleCallSelection(item.call.callId)
+                                        },
+                                        onLongPress = {
+                                            selectedCallForActions = item.call
+                                        }
+                                    )
+                                }
+                                is ChatTimelineItem.MessageEntry -> {
+                                    val msg = item.message
+                                    val isMine = msg.senderId == viewModel.myUserId
+                                    val uploadProgress = uiState.uploadProgressByClientId[msg.clientMessageId]
+                                    val repliedMessage = msg.replyToMessageId?.let { messagesById[it] }
+                                    val isAudioActive = uiState.activeAudioMessageId == msg.id
+                                    val isAudioPlaying = isAudioActive && uiState.isAudioPlaying
+                                    val isAudioLoading = isAudioActive && uiState.isAudioLoading
+                                    val audioPositionMs = if (isAudioActive) uiState.audioPositionMs else 0L
+                                    val audioDurationMs = if (isAudioActive && uiState.audioDurationMs > 0L) {
+                                        uiState.audioDurationMs
+                                    } else {
+                                        msg.media?.durationMs ?: 0L
+                                    }
+                                    val hasAudioError = uiState.audioErrorMessageId == msg.id
+                                    MessageBubble(
+                                        message = msg,
+                                        repliedMessage = repliedMessage,
+                                        myUserId = viewModel.myUserId,
+                                        peerName = peerName,
+                                        peerAvatarMediaId = conversation?.peerAvatarMediaId,
+                                        isMine = isMine,
+                                        isPhoneOnline = isOnline,
+                                        canSwipeToReply = msg.deletedForAllAtMs == null && !isBlockedByMe && !hasBlockedMe,
+                                        language = language,
+                                        networkModule = networkModule,
+                                        uploadProgress = uploadProgress,
+                                        isAudioActive = isAudioActive,
+                                        isAudioPlaying = isAudioPlaying,
+                                        isAudioLoading = isAudioLoading,
+                                        audioPositionMs = audioPositionMs,
+                                        audioDurationMs = audioDurationMs,
+                                        hasAudioError = hasAudioError,
+                                        isDownloading = uiState.downloadingMessageId == msg.id,
+                                        onLongPress = { selectedMessageForDetails = msg },
+                                        onSwipeReply = {
+                                            viewModel.startReply(msg)
+                                            if (!voiceState.isRecording && voiceState.recordedFile == null) {
+                                                runCatching { composerFocusRequester.requestFocus() }
+                                            }
+                                        },
+                                        onClickQuotedReply = {
+                                            val targetIdx = msg.replyToMessageId?.let { messageIndexById[it] }
+                                            if (targetIdx != null) {
+                                                scrollScope.launch { listState.animateScrollToItem(targetIdx) }
+                                            }
+                                        },
+                                        onRetry = { viewModel.retryMessage(msg) },
+                                        onCancelUpload = { viewModel.cancelUpload(msg.clientMessageId) },
+                                        onSeekAudio = { posMs -> viewModel.seekVoiceMessage(msg.id, posMs) },
+                                        onLoadVideoThumbnail = { videoMsg -> viewModel.loadVideoThumbnail(videoMsg) },
+                                        onOpenMedia = {
+                                            if (msg.type == MessageType.VOICE || msg.type == MessageType.AUDIO) {
+                                                viewModel.toggleVoiceMessagePlayback(msg)
+                                                return@MessageBubble
+                                            }
+                                            val media = msg.media ?: return@MessageBubble
+                                            if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) {
+                                                onOpenMediaViewer(
+                                                    msg.id,
+                                                    media.id,
+                                                    media.mimeType,
+                                                    media.originalFilename,
+                                                    msg.type == MessageType.VIDEO,
+                                                    isMine
+                                                )
+                                            } else {
+                                                if (MediaUploadHelper.isDangerousFile(media.originalFilename)) {
+                                                    dangerousFileConfirmMessage = msg
+                                                } else {
+                                                    viewModel.downloadAndOpenFile(msg)
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (uiState.isLoadingOlder) {
                         item(key = "loading_older") {
                             Box(
@@ -1142,120 +1267,6 @@ fun ChatDetailScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                            }
-                        }
-                    }
-
-                    itemsIndexed(timelineItems, key = { _, item -> item.timelineId }) { index, item ->
-                        val prevDay = if (index > 0) {
-                            DateTimeFormatters.dayBucketKey(timelineItems[index - 1].timestampMs)
-                        } else null
-                        val currentDay = DateTimeFormatters.dayBucketKey(item.timestampMs)
-
-                        if (prevDay != currentDay) {
-                            DateSeparatorPill(
-                                label = DateTimeFormatters.formatDateSeparator(
-                                    context,
-                                    item.timestampMs,
-                                    language
-                                )
-                            )
-                        }
-
-                        when (item) {
-                            is ChatTimelineItem.CallEntry -> {
-                                ChatCallTimelineCard(
-                                    call = item.call,
-                                    isBlocked = isBlockedByMe || hasBlockedMe,
-                                    isSelectionMode = uiState.selectedCallIds.isNotEmpty(),
-                                    isSelected = item.call.callId in uiState.selectedCallIds,
-                                    language = language,
-                                    onCallback = {
-                                        if (item.call.isVideo) onStartVideoCall() else onStartAudioCall()
-                                    },
-                                    onToggleSelect = {
-                                        viewModel.toggleCallSelection(item.call.callId)
-                                    },
-                                    onLongPress = {
-                                        selectedCallForActions = item.call
-                                    }
-                                )
-                            }
-                            is ChatTimelineItem.MessageEntry -> {
-                                val msg = item.message
-                                val isMine = msg.senderId == viewModel.myUserId
-                                val uploadProgress = uiState.uploadProgressByClientId[msg.clientMessageId]
-                                val repliedMessage = msg.replyToMessageId?.let { messagesById[it] }
-                                val isAudioActive = uiState.activeAudioMessageId == msg.id
-                                val isAudioPlaying = isAudioActive && uiState.isAudioPlaying
-                                val isAudioLoading = isAudioActive && uiState.isAudioLoading
-                                val audioPositionMs = if (isAudioActive) uiState.audioPositionMs else 0L
-                                val audioDurationMs = if (isAudioActive && uiState.audioDurationMs > 0L) {
-                                    uiState.audioDurationMs
-                                } else {
-                                    msg.media?.durationMs ?: 0L
-                                }
-                                val hasAudioError = uiState.audioErrorMessageId == msg.id
-                                MessageBubble(
-                                    message = msg,
-                                    repliedMessage = repliedMessage,
-                                    myUserId = viewModel.myUserId,
-                                    peerName = peerName,
-                                    peerAvatarMediaId = conversation?.peerAvatarMediaId,
-                                    isMine = isMine,
-                                    isPhoneOnline = isOnline,
-                                    canSwipeToReply = msg.deletedForAllAtMs == null && !isBlockedByMe && !hasBlockedMe,
-                                    language = language,
-                                    networkModule = networkModule,
-                                    uploadProgress = uploadProgress,
-                                    isAudioActive = isAudioActive,
-                                    isAudioPlaying = isAudioPlaying,
-                                    isAudioLoading = isAudioLoading,
-                                    audioPositionMs = audioPositionMs,
-                                    audioDurationMs = audioDurationMs,
-                                    hasAudioError = hasAudioError,
-                                    isDownloading = uiState.downloadingMessageId == msg.id,
-                                    onLongPress = { selectedMessageForDetails = msg },
-                                    onSwipeReply = {
-                                        viewModel.startReply(msg)
-                                        if (!voiceState.isRecording && voiceState.recordedFile == null) {
-                                            runCatching { composerFocusRequester.requestFocus() }
-                                        }
-                                    },
-                                    onClickQuotedReply = {
-                                        val targetIdx = msg.replyToMessageId?.let { messageIndexById[it] }
-                                        if (targetIdx != null) {
-                                            scrollScope.launch { listState.animateScrollToItem(targetIdx) }
-                                        }
-                                    },
-                                    onRetry = { viewModel.retryMessage(msg) },
-                                    onCancelUpload = { viewModel.cancelUpload(msg.clientMessageId) },
-                                    onSeekAudio = { posMs -> viewModel.seekVoiceMessage(msg.id, posMs) },
-                                    onLoadVideoThumbnail = { videoMsg -> viewModel.loadVideoThumbnail(videoMsg) },
-                                    onOpenMedia = {
-                                        if (msg.type == MessageType.VOICE || msg.type == MessageType.AUDIO) {
-                                            viewModel.toggleVoiceMessagePlayback(msg)
-                                            return@MessageBubble
-                                        }
-                                        val media = msg.media ?: return@MessageBubble
-                                        if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) {
-                                            onOpenMediaViewer(
-                                                msg.id,
-                                                media.id,
-                                                media.mimeType,
-                                                media.originalFilename,
-                                                msg.type == MessageType.VIDEO,
-                                                isMine
-                                            )
-                                        } else {
-                                            if (MediaUploadHelper.isDangerousFile(media.originalFilename)) {
-                                                dangerousFileConfirmMessage = msg
-                                            } else {
-                                                viewModel.downloadAndOpenFile(msg)
-                                            }
-                                        }
-                                    }
-                                )
                             }
                         }
                     }

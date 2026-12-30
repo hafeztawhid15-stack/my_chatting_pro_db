@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Kod za oporavak</string>
     <string name="forgot_login_pin_submit">Poništi PIN za prijavu</string>
     <string name="login_pin_reset_success">PIN uspješno poništen. Možete se prijaviti novim PIN-om.</string>
-    <string name="login_forgot_pin_link">Zaboravili ste PIN? Poništite putem e-pošte OTP</string>
+    <string name="login_forgot_pin_link">Zaboravili ste PIN? Resetirajte kodom za oporavak</string>
 
     <string name="logout_all_devices_title">Odjavi sve uređaje</string>
     <string name="logout_all_devices_desc">Odjavite sve ostale uređaje ili svaku aktivnu sesiju uključujući ovaj telefon.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Ovaj OTP je istekao (ograničenje 1 minuta). Zatražite novi.</string>
     <string name="err_otp_locked">Previše netočnih OTP pokušaja. Zatražite novi OTP.</string>
     <string name="pin_reset_step1_title">Unesite registrirani broj</string>
-    <string name="pin_reset_step1_subtitle">Unesite broj povezan s računom. Poslat ćemo 6-znamenkasti OTP na vašu e-poštu.</string>
+    <string name="pin_reset_step1_subtitle">Unesite telefonski broj povezan s vašim računom.</string>
     <string name="pin_reset_send_otp_btn">Pošalji OTP e-poštom</string>
     <string name="pin_reset_use_recovery_code_btn">Umjesto toga koristi kod za oporavak</string>
     <string name="pin_reset_use_email_otp_btn">Umjesto toga koristi OTP e-poštom</string>
-    <string name="pin_reset_step2_title">Potvrdi OTP e-poštom</string>
-    <string name="pin_reset_step2_subtitle">Poslali smo 6-znamenkasti OTP na %1$s. Unesite ga unutar 1 minute.</string>
+    <string name="pin_reset_step2_title">Unesite kod za oporavak</string>
+    <string name="pin_reset_step2_subtitle">Unesite spremljeni kod za oporavak od 12 znakova (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Istječe za %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Vrijeme isteklo (1 minuta). Zatražite novi OTP.</string>
     <string name="pin_reset_otp_input_label">6-znamenkasti OTP kod</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Adresa e-pošte (neobavezno)</string>
     <string name="label_email_address">Adresa e-pošte</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Koristi se za slanje 1-minutnog OTP-a ako zaboravite PIN.</string>
+    <string name="email_pin_reset_helper">Neobavezni e-mail za obavijesti.</string>
     <string name="profile_email_not_set">Još nije dodano</string>
     <string name="maintenance_warning_message">Zbog trenutne situacije aplikacija je privremeno pauzirana radi vaše sigurnosti. Bit će vraćena čim se uvjeti normaliziraju.</string>
     <string name="server_room_title">Poslužiteljska soba</string>

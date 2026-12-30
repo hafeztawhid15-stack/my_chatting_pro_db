@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Code de récupération</string>
     <string name="forgot_login_pin_submit">Réinitialiser le PIN</string>
     <string name="login_pin_reset_success">PIN réinitialisé avec succès.</string>
-    <string name="login_forgot_pin_link">PIN oublié ? Réinitialiser par OTP e-mail</string>
+    <string name="login_forgot_pin_link">PIN oublié ? Réinitialiser avec le code de récupération</string>
 
     <string name="logout_all_devices_title">Déconnecter tous les appareils</string>
     <string name="logout_all_devices_desc">Déconnectez les autres appareils ou toutes les sessions.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">OTP expiré (1 minute).</string>
     <string name="err_otp_locked">Trop de tentatives OTP.</string>
     <string name="pin_reset_step1_title">Entrez votre téléphone</string>
-    <string name="pin_reset_step1_subtitle">Nous enverrons un code OTP à votre e-mail.</string>
+    <string name="pin_reset_step1_subtitle">Saisissez le numéro de téléphone lié à votre compte.</string>
     <string name="pin_reset_send_otp_btn">Envoyer OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Utiliser code de récupération</string>
     <string name="pin_reset_use_email_otp_btn">Utiliser OTP e-mail</string>
-    <string name="pin_reset_step2_title">Vérifier l\'OTP</string>
-    <string name="pin_reset_step2_subtitle">OTP envoyé à %1$s. Saisissez-le en 1 minute.</string>
+    <string name="pin_reset_step2_title">Saisissez le code de récupération</string>
+    <string name="pin_reset_step2_subtitle">Saisissez votre code de récupération de 12 caractères (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Expire dans %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Délai expiré.</string>
     <string name="pin_reset_otp_input_label">Code OTP à 6 chiffres</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">E-mail (optionnel)</string>
     <string name="label_email_address">Adresse e-mail</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Utilisé pour réinitialiser le PIN par OTP.</string>
+    <string name="email_pin_reset_helper">E-mail facultatif pour les notifications.</string>
     <string name="profile_email_not_set">Non ajouté</string>
     <string name="maintenance_warning_message">L\'application est temporairement suspendue pour votre sécurité.</string>
     <string name="server_room_title">Salle serveur</string>

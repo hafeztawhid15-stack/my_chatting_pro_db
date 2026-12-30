@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Kód pro obnovení</string>
     <string name="forgot_login_pin_submit">Obnovit přihlašovací PIN</string>
     <string name="login_pin_reset_success">PIN byl obnoven. Nyní se můžete přihlásit novým PINem.</string>
-    <string name="login_forgot_pin_link">Zapomněli jste PIN? Obnovit přes e-mailové OTP</string>
+    <string name="login_forgot_pin_link">Zapomněli jste PIN? Obnovit pomocí kódu obnovení</string>
 
     <string name="logout_all_devices_title">Odhlásit všechna zařízení</string>
     <string name="logout_all_devices_desc">Odhlaste všechna ostatní zařízení nebo ukončete každou aktivní relaci včetně tohoto telefonu.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Platnost tohoto OTP vypršela (limit 1 minuta). Vyžádejte si nové OTP.</string>
     <string name="err_otp_locked">Příliš mnoho nesprávných pokusů o OTP. Vyžádejte si nové OTP.</string>
     <string name="pin_reset_step1_title">Zadejte registrovaný telefon</string>
-    <string name="pin_reset_step1_subtitle">Zadejte číslo propojené s vaším účtem. Na váš e-mail pošleme 6místný OTP kód.</string>
+    <string name="pin_reset_step1_subtitle">Zadejte telefonní číslo propojené s vaším účtem.</string>
     <string name="pin_reset_send_otp_btn">Odeslat Email OTP</string>
     <string name="pin_reset_use_recovery_code_btn">Použít místo toho kód pro obnovení</string>
     <string name="pin_reset_use_email_otp_btn">Použít místo toho Email OTP</string>
-    <string name="pin_reset_step2_title">Ověřit Email OTP</string>
-    <string name="pin_reset_step2_subtitle">Poslali jsme 6místný OTP kód na %1$s. Otevřete e-mail a zadejte ho do 1 minuty.</string>
+    <string name="pin_reset_step2_title">Zadejte kód obnovení</string>
+    <string name="pin_reset_step2_subtitle">Zadejte uložený 12znakový kód obnovení (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Vyprší za %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Čas vypršel (1 minuta). Pro pokračování si vyžádejte nové OTP.</string>
     <string name="pin_reset_otp_input_label">6místný OTP kód</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">E-mailová adresa (volitelné)</string>
     <string name="label_email_address">E-mailová adresa</string>
     <string name="hint_email_address">jmeno@priklad.cz</string>
-    <string name="email_pin_reset_helper">Používá se k odeslání 1minutového OTP, pokud někdy zapomenete svůj přihlašovací PIN.</string>
+    <string name="email_pin_reset_helper">Volitelný e-mail pro oznámení.</string>
     <string name="profile_email_not_set">Zatím nepřidáno</string>
     <string name="maintenance_warning_message">Vzhledem k aktuální situaci byla tato aplikace pro vaši bezpečnost dočasně pozastavena. Bude obnovena, jakmile se podmínky vrátí do normálu.</string>
     <string name="server_room_title">Serverovna</string>

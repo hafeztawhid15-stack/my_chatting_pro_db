@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Codice di recupero</string>
     <string name="forgot_login_pin_submit">Reimposta PIN</string>
     <string name="login_pin_reset_success">PIN reimpostato con successo. Puoi accedere con il nuovo PIN.</string>
-    <string name="login_forgot_pin_link">PIN dimenticato? Reimposta con OTP e-mail</string>
+    <string name="login_forgot_pin_link">PIN dimenticato? Reimposta con codice di recupero</string>
 
     <string name="logout_all_devices_title">Disconnetti tutti i dispositivi</string>
     <string name="logout_all_devices_desc">Disconnetti gli altri dispositivi o termina tutte le sessioni attive incluso questo telefono.</string>
@@ -795,12 +795,12 @@
     <string name="err_otp_expired">Questo OTP è scaduto (limite 1 minuto). Richiedine un altro.</string>
     <string name="err_otp_locked">Troppi tentativi OTP errati. Richiedi un nuovo OTP.</string>
     <string name="pin_reset_step1_title">Inserisci telefono registrato</string>
-    <string name="pin_reset_step1_subtitle">Inserisci il numero collegato al tuo account. Invieremo un OTP di 6 cifre alla tua e-mail.</string>
+    <string name="pin_reset_step1_subtitle">Inserisci il numero di telefono associato al tuo account.</string>
     <string name="pin_reset_send_otp_btn">Invia OTP via e-mail</string>
     <string name="pin_reset_use_recovery_code_btn">Usa invece il codice di recupero</string>
     <string name="pin_reset_use_email_otp_btn">Usa invece l\'OTP via e-mail</string>
-    <string name="pin_reset_step2_title">Verifica OTP e-mail</string>
-    <string name="pin_reset_step2_subtitle">Abbiamo inviato un OTP di 6 cifre a %1$s. Apri la tua e-mail e inseriscilo entro 1 minuto.</string>
+    <string name="pin_reset_step2_title">Inserisci il codice di recupero</string>
+    <string name="pin_reset_step2_subtitle">Inserisci il codice di recupero di 12 caratteri salvato (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Scade tra %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Tempo scaduto (1 minuto). Richiedi un nuovo OTP per continuare.</string>
     <string name="pin_reset_otp_input_label">Codice OTP di 6 cifre</string>
@@ -816,7 +816,7 @@
     <string name="label_email_optional">Indirizzo e-mail (opzionale)</string>
     <string name="label_email_address">Indirizzo e-mail</string>
     <string name="hint_email_address">nome@esempio.it</string>
-    <string name="email_pin_reset_helper">Usato per inviare un OTP di 1 minuto se dimentichi il PIN.</string>
+    <string name="email_pin_reset_helper">Email facoltativa per le notifiche.</string>
     <string name="profile_email_not_set">Non ancora aggiunta</string>
 
     <string name="maintenance_warning_message">A causa della situazione attuale, questa app è stata temporaneamente sospesa per la tua sicurezza. Verrà ripristinata non appena le condizioni torneranno normali.</string>

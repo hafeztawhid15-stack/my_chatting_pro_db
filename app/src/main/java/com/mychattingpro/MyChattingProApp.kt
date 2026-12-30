@@ -839,6 +839,10 @@ class AppContainer(context: Context) {
         }.getOrDefault(!_isMaintenanceMode.value)
     }
 
+    fun clearOwnerSession() {
+        _isOwnerSession.value = false
+    }
+
     fun clearIncomingCall() {
         val currentId = _incomingCall.value?.callId
         stopIncomingCallAlert(currentId)

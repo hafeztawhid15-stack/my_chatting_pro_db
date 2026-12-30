@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">کد بازیابی</string>
     <string name="forgot_login_pin_submit">بازنشانی پین</string>
     <string name="login_pin_reset_success">پین بازنشانی شد.</string>
-    <string name="login_forgot_pin_link">پین را فراموش کردید؟ بازنشانی با OTP ایمیل</string>
+    <string name="login_forgot_pin_link">پین را فراموش کرده‌اید؟ بازنشانی با کد بازیابی</string>
 
     <string name="logout_all_devices_title">خروج از همه دستگاه‌ها</string>
     <string name="logout_all_devices_desc">خروج از سایر دستگاه‌ها یا همه نشست‌ها.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">این OTP منقضی شده است (۱ دقیقه).</string>
     <string name="err_otp_locked">تلاش اشتباه زیاد برای OTP.</string>
     <string name="pin_reset_step1_title">شماره ثبت‌شده را وارد کنید</string>
-    <string name="pin_reset_step1_subtitle">کد ۶ رقمی OTP به ایمیل شما ارسال می‌شود.</string>
+    <string name="pin_reset_step1_subtitle">شماره تلفن متصل به حساب خود را وارد کنید.</string>
     <string name="pin_reset_send_otp_btn">ارسال OTP ایمیل</string>
     <string name="pin_reset_use_recovery_code_btn">استفاده از کد بازیابی</string>
     <string name="pin_reset_use_email_otp_btn">استفاده از OTP ایمیل</string>
-    <string name="pin_reset_step2_title">تأیید OTP ایمیل</string>
-    <string name="pin_reset_step2_subtitle">کد به %1$s ارسال شد. ظرف ۱ دقیقه وارد کنید.</string>
+    <string name="pin_reset_step2_title">کد بازیابی را وارد کنید</string>
+    <string name="pin_reset_step2_subtitle">کد بازیابی ۱۲ کاراکتری ذخیره‌شده خود را وارد کنید (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">انقضا در %1$d ثانیه</string>
     <string name="pin_reset_otp_expired_banner">زمان تمام شد (۱ دقیقه). کد جدید درخواست کنید.</string>
     <string name="pin_reset_otp_input_label">کد ۶ رقمی OTP</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">آدرس ایمیل (اختیاری)</string>
     <string name="label_email_address">آدرس ایمیل</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">برای ارسال OTP یک‌دقیقه‌ای در صورت فراموشی پین.</string>
+    <string name="email_pin_reset_helper">ایمیل اختیاری برای اعلان‌ها.</string>
     <string name="profile_email_not_set">هنوز اضافه نشده</string>
     <string name="maintenance_warning_message">به دلیل شرایط فعلی، این برنامه برای امنیت شما موقتاً متوقف شده است.</string>
     <string name="server_room_title">اتاق سرور</string>

@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">रिकवरी कोड</string>
     <string name="forgot_login_pin_submit">लॉगिन PIN रीसेट करें</string>
     <string name="login_pin_reset_success">लॉगिन PIN रीसेट हो गया।</string>
-    <string name="login_forgot_pin_link">PIN भूल गए? ईमेल OTP से रीसेट करें</string>
+    <string name="login_forgot_pin_link">पिन भूल गए? रिकवरी कोड से रीसेट करें</string>
 
     <string name="logout_all_devices_title">सभी डिवाइस से लॉगआउट</string>
     <string name="logout_all_devices_desc">अन्य सभी डिवाइस या इस फ़ोन सहित सभी सत्र समाप्त करें।</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">OTP समाप्त हो गया (1 मिनट सीमा)।</string>
     <string name="err_otp_locked">बहुत अधिक गलत OTP प्रयास।</string>
     <string name="pin_reset_step1_title">पंजीकृत फ़ोन दर्ज करें</string>
-    <string name="pin_reset_step1_subtitle">हम आपके ईमेल पर 6-अंकों का OTP भेजेंगे।</string>
+    <string name="pin_reset_step1_subtitle">पिन रीसेट शुरू करने के लिए अपने खाते से जुड़ा फ़ोन नंबर दर्ज करें।</string>
     <string name="pin_reset_send_otp_btn">ईमेल OTP भेजें</string>
     <string name="pin_reset_use_recovery_code_btn">रिकवरी कोड का उपयोग करें</string>
     <string name="pin_reset_use_email_otp_btn">ईमेल OTP का उपयोग करें</string>
-    <string name="pin_reset_step2_title">ईमेल OTP सत्यापित करें</string>
-    <string name="pin_reset_step2_subtitle">हमने %1$s पर 6-अंकों का OTP भेजा है। 1 मिनट में दर्ज करें।</string>
+    <string name="pin_reset_step2_title">रिकवरी कोड दर्ज करें</string>
+    <string name="pin_reset_step2_subtitle">अपना सहेजा गया 12-अक्षरों वाला रिकवरी कोड दर्ज करें (XXXX-XXXX-XXXX)।</string>
     <string name="pin_reset_otp_timer_label">%1$d सेकंड में समाप्त</string>
     <string name="pin_reset_otp_expired_banner">समय समाप्त। नया OTP अनुरोध करें।</string>
     <string name="pin_reset_otp_input_label">6-अंकों का OTP कोड</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">ईमेल पता (वैकल्पिक)</string>
     <string name="label_email_address">ईमेल पता</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">PIN भूलने पर 1-मिनट OTP भेजने के लिए उपयोग होता है।</string>
+    <string name="email_pin_reset_helper">सूचनाओं के लिए वैकल्पिक ईमेल।</string>
     <string name="profile_email_not_set">अभी जोड़ा नहीं गया</string>
     <string name="maintenance_warning_message">वर्तमान स्थिति के कारण आपकी सुरक्षा के लिए यह ऐप अस्थायी रूप से रोका गया है। सामान्य होते ही फिर से शुरू कर दिया जाएगा।</string>
     <string name="server_room_title">सर्वर रूम</string>

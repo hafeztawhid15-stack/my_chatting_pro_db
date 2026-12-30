@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Herstelcode</string>
     <string name="forgot_login_pin_submit">Inlogpincode resetten</string>
     <string name="login_pin_reset_success">Inlogpincode gereset. Je kunt nu inloggen met je nieuwe pincode.</string>
-    <string name="login_forgot_pin_link">Pincode vergeten? Reset via e-mail-OTP</string>
+    <string name="login_forgot_pin_link">PIN vergeten? Herstel met herstelcode</string>
 
     <string name="logout_all_devices_title">Alle apparaten uitloggen</string>
     <string name="logout_all_devices_desc">Log alle andere apparaten uit of beëindig elke actieve sessie inclusief deze telefoon.</string>
@@ -795,12 +795,12 @@
     <string name="err_otp_expired">Deze OTP is verlopen (limiet 1 minuut). Vraag een nieuwe OTP aan.</string>
     <string name="err_otp_locked">Te veel onjuiste OTP-pogingen. Vraag een nieuwe OTP aan.</string>
     <string name="pin_reset_step1_title">Voer geregistreerde telefoon in</string>
-    <string name="pin_reset_step1_subtitle">Voer het nummer in dat aan je account is gekoppeld. We sturen een 6-cijferige OTP naar je e-mail.</string>
+    <string name="pin_reset_step1_subtitle">Voer het telefoonnummer in dat aan je account is gekoppeld.</string>
     <string name="pin_reset_send_otp_btn">E-mail-OTP verzenden</string>
     <string name="pin_reset_use_recovery_code_btn">Gebruik herstelcode in plaats daarvan</string>
     <string name="pin_reset_use_email_otp_btn">Gebruik e-mail-OTP in plaats daarvan</string>
-    <string name="pin_reset_step2_title">E-mail-OTP verifiëren</string>
-    <string name="pin_reset_step2_subtitle">We hebben een 6-cijferige OTP gestuurd naar %1$s. Open je e-mail en voer hem binnen 1 minuut in.</string>
+    <string name="pin_reset_step2_title">Voer herstelcode in</string>
+    <string name="pin_reset_step2_subtitle">Voer je opgeslagen herstelcode van 12 tekens in (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Verloopt over %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Tijd verlopen (1 minuut). Vraag een nieuwe OTP aan om door te gaan.</string>
     <string name="pin_reset_otp_input_label">6-cijferige OTP-code</string>
@@ -816,7 +816,7 @@
     <string name="label_email_optional">E-mailadres (optioneel)</string>
     <string name="label_email_address">E-mailadres</string>
     <string name="hint_email_address">naam@voorbeeld.nl</string>
-    <string name="email_pin_reset_helper">Wordt gebruikt om een 1-minuut-OTP te sturen als je je pincode vergeet.</string>
+    <string name="email_pin_reset_helper">Optionele e-mail voor meldingen.</string>
     <string name="profile_email_not_set">Nog niet toegevoegd</string>
 
     <string name="maintenance_warning_message">Vanwege de huidige situatie is deze app tijdelijk gepauzeerd voor jouw veiligheid. De app wordt hersteld zodra de omstandigheden weer normaal zijn.</string>

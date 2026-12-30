@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Kurtarma Kodu</string>
     <string name="forgot_login_pin_submit">Giriş PIN Sıfırla</string>
     <string name="login_pin_reset_success">PIN sıfırlandı. Yeni PIN ile giriş yapabilirsiniz.</string>
-    <string name="login_forgot_pin_link">PIN unuttunuz mu? E-posta OTP ile sıfırlayın</string>
+    <string name="login_forgot_pin_link">PIN\'i unuttunuz mu? Kurtarma Koduyla Sıfırla</string>
 
     <string name="logout_all_devices_title">Tüm Cihazlardan Çıkış Yap</string>
     <string name="logout_all_devices_desc">Diğer tüm cihazlardan veya bu telefon dahil tüm oturumlardan çıkın.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Bu OTP süresi doldu (1 dakika).</string>
     <string name="err_otp_locked">Çok fazla hatalı OTP denemesi.</string>
     <string name="pin_reset_step1_title">Kayıtlı Telefonu Girin</string>
-    <string name="pin_reset_step1_subtitle">E-postanıza 6 haneli OTP göndereceğiz.</string>
+    <string name="pin_reset_step1_subtitle">Hesabınıza bağlı telefon numarasını girin.</string>
     <string name="pin_reset_send_otp_btn">E-posta OTP Gönder</string>
     <string name="pin_reset_use_recovery_code_btn">Kurtarma kodu kullan</string>
     <string name="pin_reset_use_email_otp_btn">E-posta OTP kullan</string>
-    <string name="pin_reset_step2_title">E-posta OTP Doğrula</string>
-    <string name="pin_reset_step2_subtitle">%1$s adresine OTP gönderdik. 1 dakika içinde girin.</string>
+    <string name="pin_reset_step2_title">Kurtarma Kodunu Girin</string>
+    <string name="pin_reset_step2_subtitle">Kaydettiğiniz 12 karakterli Kurtarma Kodunu girin (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">%1$ds içinde sona erer</string>
     <string name="pin_reset_otp_expired_banner">Süre doldu (1 dakika). Yeni OTP isteyin.</string>
     <string name="pin_reset_otp_input_label">6 Haneli OTP Kodu</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">E-posta adresi (isteğe bağlı)</string>
     <string name="label_email_address">E-posta adresi</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">PIN unutursanız 1 dakikalık OTP göndermek için kullanılır.</string>
+    <string name="email_pin_reset_helper">Bildirimler için isteğe bağlı e-posta.</string>
     <string name="profile_email_not_set">Henüz eklenmedi</string>
     <string name="maintenance_warning_message">Mevcut durum nedeniyle güvenliğiniz için bu uygulama geçici olarak durduruldu.</string>
     <string name="server_room_title">Sunucu Odası</string>

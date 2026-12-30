@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Kod odzyskiwania</string>
     <string name="forgot_login_pin_submit">Zresetuj PIN logowania</string>
     <string name="login_pin_reset_success">PIN zresetowany. Możesz zalogować się nowym PIN-em.</string>
-    <string name="login_forgot_pin_link">Zapomniałeś PIN? Zresetuj przez OTP e-mail</string>
+    <string name="login_forgot_pin_link">Nie pamiętasz PIN-u? Zresetuj kodem odzyskiwania</string>
 
     <string name="logout_all_devices_title">Wyloguj wszystkie urządzenia</string>
     <string name="logout_all_devices_desc">Wyloguj wszystkie inne urządzenia lub każdą aktywną sesję wraz z tym telefonem.</string>
@@ -793,12 +793,12 @@
     <string name="err_otp_expired">Kod OTP wygasł (limit 1 minuty). Poproś o nowy.</string>
     <string name="err_otp_locked">Zbyt wiele błędnych prób OTP. Poproś o nowy kod.</string>
     <string name="pin_reset_step1_title">Wpisz zarejestrowany numer</string>
-    <string name="pin_reset_step1_subtitle">Wpisz numer powiązany z kontem. Wyślemy 6-cyfrowy OTP na e-mail.</string>
+    <string name="pin_reset_step1_subtitle">Wpisz numer telefonu powiązany z Twoim kontem.</string>
     <string name="pin_reset_send_otp_btn">Wyślij OTP e-mailem</string>
     <string name="pin_reset_use_recovery_code_btn">Użyj kodu odzyskiwania</string>
     <string name="pin_reset_use_email_otp_btn">Użyj OTP e-mail</string>
-    <string name="pin_reset_step2_title">Zweryfikuj OTP e-mail</string>
-    <string name="pin_reset_step2_subtitle">Wysłaliśmy 6-cyfrowy OTP na %1$s. Wpisz go w ciągu 1 minuty.</string>
+    <string name="pin_reset_step2_title">Wpisz kod odzyskiwania</string>
+    <string name="pin_reset_step2_subtitle">Wpisz zapisany 12-znakowy kod odzyskiwania (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Wygasa za %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Czas minął (1 minuta). Poproś o nowy OTP.</string>
     <string name="pin_reset_otp_input_label">6-cyfrowy kod OTP</string>
@@ -814,7 +814,7 @@
     <string name="label_email_optional">Adres e-mail (opcjonalnie)</string>
     <string name="label_email_address">Adres e-mail</string>
     <string name="hint_email_address">name@example.com</string>
-    <string name="email_pin_reset_helper">Używany do wysłania 1-minutowego OTP, jeśli zapomnisz PIN.</string>
+    <string name="email_pin_reset_helper">Opcjonalny e-mail do powiadomień.</string>
     <string name="profile_email_not_set">Jeszcze nie dodano</string>
     <string name="maintenance_warning_message">Ze względu na obecną sytuację aplikacja została tymczasowo wstrzymana dla Twojego bezpieczeństwa. Wróci, gdy sytuacja wróci do normy.</string>
     <string name="server_room_title">Serwerownia</string>

@@ -477,7 +477,7 @@
     <string name="recovery_code_input_label">Kod Pemulihan</string>
     <string name="forgot_login_pin_submit">Tetap Semula PIN</string>
     <string name="login_pin_reset_success">PIN berjaya ditetapkan semula. Anda boleh log masuk dengan PIN baharu.</string>
-    <string name="login_forgot_pin_link">Lupa PIN? Tetap semula dengan OTP E-mel</string>
+    <string name="login_forgot_pin_link">Terlupa PIN? Tetap semula dengan Kod Pemulihan</string>
 
     <string name="logout_all_devices_title">Log Keluar Semua Peranti</string>
     <string name="logout_all_devices_desc">Log keluar semua peranti lain atau tamatkan setiap sesi aktif termasuk telefon ini.</string>
@@ -795,12 +795,12 @@
     <string name="err_otp_expired">OTP ini telah tamat tempoh (had 1 minit). Sila minta OTP baharu.</string>
     <string name="err_otp_locked">Terlalu banyak percubaan OTP salah. Sila minta OTP baharu.</string>
     <string name="pin_reset_step1_title">Masukkan Telefon Berdaftar</string>
-    <string name="pin_reset_step1_subtitle">Masukkan nombor telefon yang dipautkan ke akaun anda. Kami akan menghantar OTP 6-digit ke e-mel anda.</string>
+    <string name="pin_reset_step1_subtitle">Masukkan nombor telefon yang dipautkan ke akaun anda.</string>
     <string name="pin_reset_send_otp_btn">Hantar OTP E-mel</string>
     <string name="pin_reset_use_recovery_code_btn">Guna Kod Pemulihan sebaliknya</string>
     <string name="pin_reset_use_email_otp_btn">Guna OTP E-mel sebaliknya</string>
-    <string name="pin_reset_step2_title">Sahkan OTP E-mel</string>
-    <string name="pin_reset_step2_subtitle">Kami telah menghantar OTP 6-digit ke %1$s. Buka e-mel anda dan masukkan dalam masa 1 minit.</string>
+    <string name="pin_reset_step2_title">Masukkan Kod Pemulihan</string>
+    <string name="pin_reset_step2_subtitle">Masukkan Kod Pemulihan 12 aksara yang anda simpan (XXXX-XXXX-XXXX).</string>
     <string name="pin_reset_otp_timer_label">Tamat dalam %1$ds</string>
     <string name="pin_reset_otp_expired_banner">Masa tamat (1 minit). Minta OTP baharu untuk meneruskan.</string>
     <string name="pin_reset_otp_input_label">Kod OTP 6-Digit</string>
@@ -816,7 +816,7 @@
     <string name="label_email_optional">Alamat e-mel (pilihan)</string>
     <string name="label_email_address">Alamat e-mel</string>
     <string name="hint_email_address">nama@contoh.com</string>
-    <string name="email_pin_reset_helper">Digunakan untuk menghantar OTP 1 minit jika anda terlupa PIN Log Masuk.</string>
+    <string name="email_pin_reset_helper">E-mel pilihan untuk pemberitahuan.</string>
     <string name="profile_email_not_set">Belum ditambah</string>
 
     <string name="maintenance_warning_message">Disebabkan situasi semasa, aplikasi ini telah dijeda sementara demi keselamatan anda. Ia akan dipulihkan sebaik keadaan kembali normal.</string>
