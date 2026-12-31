@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mychattingpro.core.localization.AppLanguage
+import com.mychattingpro.core.theme.AppFontScale
 import com.mychattingpro.core.theme.ThemePreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -17,6 +18,7 @@ private val Context.appPrefsDataStore by preferencesDataStore(name = "mcp_app_pr
 data class AppPreferences(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
+    val fontScale: AppFontScale = AppFontScale.NORMAL,
     val recentCountryIsoCodes: List<String> = listOf("BD", "US", "GB"),
     val lastRealtimeEventMs: Long = 0L,
     val recoveryCodeConfigured: Boolean = false,
@@ -43,6 +45,7 @@ class AppPreferencesDataStore(private val context: Context) {
 
     private val keyLanguage = stringPreferencesKey("language_code")
     private val keyTheme = stringPreferencesKey("theme_preference")
+    private val keyFontScale = stringPreferencesKey("app_font_scale")
     private val keyRecentCountries = stringPreferencesKey("recent_country_isos")
     private val keyLastRealtimeMs = longPreferencesKey("last_realtime_event_ms")
     private val keyRecoveryCodeConfigured = booleanPreferencesKey("recovery_code_configured")
@@ -72,6 +75,10 @@ class AppPreferencesDataStore(private val context: Context) {
     var latestThemePreference: ThemePreference = ThemePreference.SYSTEM
         private set
 
+    @Volatile
+    var latestFontScale: AppFontScale = AppFontScale.NORMAL
+        private set
+
     val preferencesFlow: Flow<AppPreferences> = context.appPrefsDataStore.data.map { prefs ->
         val lang = AppLanguage.fromCode(prefs[keyLanguage])
         latestLanguage = lang
@@ -81,6 +88,12 @@ class AppPreferencesDataStore(private val context: Context) {
             else -> ThemePreference.SYSTEM
         }
         latestThemePreference = theme
+        val fontScale = when (prefs[keyFontScale]) {
+            AppFontScale.SMALL.name -> AppFontScale.SMALL
+            AppFontScale.LARGE.name -> AppFontScale.LARGE
+            else -> AppFontScale.NORMAL
+        }
+        latestFontScale = fontScale
         val recent = prefs[keyRecentCountries]
             ?.split(",")
             ?.filter { it.isNotBlank() }
@@ -90,6 +103,7 @@ class AppPreferencesDataStore(private val context: Context) {
         AppPreferences(
             language = lang,
             themePreference = theme,
+            fontScale = fontScale,
             recentCountryIsoCodes = recent,
             lastRealtimeEventMs = prefs[keyLastRealtimeMs] ?: 0L,
             recoveryCodeConfigured = prefs[keyRecoveryCodeConfigured] ?: false,
@@ -122,6 +136,11 @@ class AppPreferencesDataStore(private val context: Context) {
     suspend fun setThemePreference(theme: ThemePreference) {
         latestThemePreference = theme
         context.appPrefsDataStore.edit { it[keyTheme] = theme.name }
+    }
+
+    suspend fun setFontScale(fontScale: AppFontScale) {
+        latestFontScale = fontScale
+        context.appPrefsDataStore.edit { it[keyFontScale] = fontScale.name }
     }
 
     suspend fun setRecoveryCodeConfigured(configured: Boolean) {

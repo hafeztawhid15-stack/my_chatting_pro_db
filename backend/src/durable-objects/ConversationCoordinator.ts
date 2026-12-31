@@ -2,13 +2,96 @@ import { DurableObject } from 'cloudflare:workers';
 import { Env } from '../config/env';
 import { RealtimeEnvelope } from '../websocket/events';
 
+interface SharedConversationSettings {
+  wallpaperId: string;
+  updatedAtMs: number;
+  updatedByUserId: string;
+}
+
+const DEFAULT_SHARED_SETTINGS: SharedConversationSettings = {
+  wallpaperId: 'default',
+  updatedAtMs: 0,
+  updatedByUserId: '',
+};
+
+const ALLOWED_WALLPAPER_IDS = new Set<string>([
+  'default',
+  'wp_01', 'wp_02', 'wp_03', 'wp_04', 'wp_05',
+  'wp_06', 'wp_07', 'wp_08', 'wp_09', 'wp_10',
+  'wp_11', 'wp_12', 'wp_13', 'wp_14', 'wp_15',
+  'wp_16', 'wp_17', 'wp_18', 'wp_19', 'wp_20',
+  'wp_21', 'wp_22', 'wp_23', 'wp_24', 'wp_25',
+]);
+
 /**
  * Per-Conversation Durable Object acting as an authoritative fan-out coordinator
- * to ensure sequential event ordering and idempotent dispatch to member UserRealtimeCoordinators.
+ * to ensure sequential event ordering, idempotent dispatch to member UserRealtimeCoordinators,
+ * and shared per-conversation wallpaper visible to both members.
  */
 export class ConversationCoordinator extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/internal/settings' && request.method === 'GET') {
+      const saved = await this.ctx.storage.get<SharedConversationSettings>('sharedSettings');
+      return Response.json({
+        wallpaperId: saved?.wallpaperId ?? DEFAULT_SHARED_SETTINGS.wallpaperId,
+        updatedAtMs: saved?.updatedAtMs ?? 0,
+        updatedByUserId: saved?.updatedByUserId ?? '',
+      });
+    }
+
+    if (url.pathname === '/internal/settings' && request.method === 'POST') {
+      const body = (await request.json()) as {
+        conversationId: string;
+        memberIds: string[];
+        updatedByUserId: string;
+        wallpaperId?: string;
+      };
+      const existing =
+        (await this.ctx.storage.get<SharedConversationSettings>('sharedSettings')) ??
+        DEFAULT_SHARED_SETTINGS;
+      const nowMs = Date.now();
+
+      const nextWallpaperId =
+        typeof body.wallpaperId === 'string' && ALLOWED_WALLPAPER_IDS.has(body.wallpaperId)
+          ? body.wallpaperId
+          : existing.wallpaperId;
+
+      const next: SharedConversationSettings = {
+        wallpaperId: nextWallpaperId,
+        updatedAtMs: nowMs,
+        updatedByUserId: body.updatedByUserId,
+      };
+      await this.ctx.storage.put('sharedSettings', next);
+
+      const envelope: RealtimeEnvelope = {
+        eventId: `conv_settings_${nowMs}_${crypto.randomUUID()}`,
+        type: 'conversation.updated',
+        timestampMs: nowMs,
+        payload: {
+          kind: 'shared_settings',
+          conversationId: body.conversationId,
+          wallpaperId: next.wallpaperId,
+          updatedAtMs: next.updatedAtMs,
+          updatedByUserId: next.updatedByUserId,
+        },
+      };
+
+      const memberIds = Array.isArray(body.memberIds) ? body.memberIds : [];
+      await Promise.all(
+        memberIds.map(async (memberId) => {
+          const stub = this.env.USER_COORDINATOR.get(this.env.USER_COORDINATOR.idFromName(memberId));
+          await stub.fetch('https://do.internal/internal/push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(envelope),
+          });
+        })
+      );
+
+      return Response.json(next);
+    }
+
     if (url.pathname === '/internal/fanout' && request.method === 'POST') {
       const body = (await request.json()) as {
         memberIds: string[];

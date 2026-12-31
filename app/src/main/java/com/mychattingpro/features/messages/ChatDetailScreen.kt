@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -91,6 +92,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -229,6 +231,12 @@ fun ChatDetailScreen(
     var showAttachmentMenu by remember { mutableStateOf(false) }
     var showConversationMenu by remember { mutableStateOf(false) }
     var showMicRationale by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeSearchMatchIndex by remember { mutableStateOf(0) }
+    var showSharedMediaGallery by remember { mutableStateOf(false) }
+    var showWallpaperPicker by remember { mutableStateOf(false) }
+    var showDisappearingDialog by remember { mutableStateOf(false) }
     var previewCaption by remember { mutableStateOf("") }
     var pendingGallerySaveMessage by remember { mutableStateOf<Message?>(null) }
     val messagesById = remember(messages) { messages.associateBy { it.id } }
@@ -238,8 +246,69 @@ fun ChatDetailScreen(
             (item as? ChatTimelineItem.MessageEntry)?.let { it.message.id to index }
         }.toMap()
     }
+    val activeWallpaper = remember(uiState.sharedSettings.wallpaperId) {
+        ChatWallpaperCatalog.findById(uiState.sharedSettings.wallpaperId)
+    }
+    val activeWallpaperLabel = activeWallpaper?.let { stringResource(it.nameRes) }
+    val activeDisappearingLabel = if (uiState.sharedSettings.disappearingSeconds > 0) {
+        ChatSharedSettings.timerLabel(context, uiState.sharedSettings.disappearingSeconds)
+    } else {
+        null
+    }
+    val searchMatchIds = remember(reversedTimeline, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else reversedTimeline.mapNotNull { item ->
+            val msg = (item as? ChatTimelineItem.MessageEntry)?.message ?: return@mapNotNull null
+            if (msg.deletedForAllAtMs != null) return@mapNotNull null
+            val haystack = listOfNotNull(msg.bodyText, msg.media?.originalFilename).joinToString(" ")
+            if (haystack.contains(q, ignoreCase = true)) msg.id else null
+        }
+    }
+    val clampedMatchIndex = if (searchMatchIds.isEmpty()) 0 else activeSearchMatchIndex.coerceIn(0, searchMatchIds.lastIndex)
+    val highlightedMessageId = if (showSearchBar) searchMatchIds.getOrNull(clampedMatchIndex) else null
 
-    val menuCallbacks = remember(viewModel) {
+    LaunchedEffect(searchMatchIds, clampedMatchIndex, showSearchBar) {
+        if (showSearchBar && searchMatchIds.isNotEmpty()) {
+            val targetId = searchMatchIds[clampedMatchIndex]
+            val targetIdx = messageIndexById[targetId]
+            if (targetIdx != null) {
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
+    }
+
+    val exportChatLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            val exportPeer = conversation?.peerDisplayName ?: initialPeerName
+            val text = ChatExportHelper.buildPlainTextExport(
+                context = context,
+                peerName = exportPeer,
+                myUserId = viewModel.myUserId,
+                messages = messages,
+                language = language
+            )
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(context, context.getString(R.string.export_chat_success), Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, context.getString(R.string.export_chat_failed), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    BackHandler(enabled = showSearchBar) {
+        showSearchBar = false
+        searchQuery = ""
+        activeSearchMatchIndex = 0
+    }
+
+    val menuCallbacks = remember(viewModel, activeWallpaperLabel, activeDisappearingLabel) {
         ConversationMenuCallbacks(
             onViewPeerProfile = { viewModel.viewPeerProfile() },
             onSetMute = { _, untilMs -> viewModel.setMutedUntil(untilMs) },
@@ -256,7 +325,24 @@ fun ChatDetailScreen(
             } else null,
             onMoveToRegularChat = if (viewModel.isPrivate) {
                 { viewModel.moveToRegularChat() }
-            } else null
+            } else null,
+            onOpenSearchInChat = {
+                showSearchBar = true
+                activeSearchMatchIndex = 0
+            },
+            onOpenSharedMedia = { showSharedMediaGallery = true },
+            onOpenWallpaperPicker = { showWallpaperPicker = true },
+            onOpenDisappearingMessages = { showDisappearingDialog = true },
+            onExportChat = {
+                val safeName = (conversation?.peerDisplayName ?: initialPeerName)
+                    .replace(Regex("[^a-zA-Z0-9_\\- ]"), "")
+                    .trim()
+                    .replace(" ", "_")
+                    .ifBlank { "chat" }
+                exportChatLauncher.launch("${safeName}_history.txt")
+            },
+            activeWallpaperLabel = activeWallpaperLabel,
+            activeDisappearingLabel = activeDisappearingLabel
         )
     }
 
@@ -546,6 +632,65 @@ fun ChatDetailScreen(
         )
     }
 
+    if (showSharedMediaGallery) {
+        SharedMediaGalleryDialog(
+            messages = messages,
+            networkModule = networkModule,
+            language = language,
+            onOpenMedia = { msg ->
+                val media = msg.media ?: return@SharedMediaGalleryDialog
+                onOpenMediaViewer(
+                    msg.id,
+                    media.id,
+                    media.mimeType,
+                    media.originalFilename,
+                    msg.type == MessageType.VIDEO,
+                    msg.senderId == viewModel.myUserId
+                )
+            },
+            onOpenFile = { msg ->
+                val media = msg.media ?: return@SharedMediaGalleryDialog
+                if (MediaUploadHelper.isDangerousFile(media.originalFilename)) {
+                    dangerousFileConfirmMessage = msg
+                } else {
+                    viewModel.downloadAndOpenFile(msg)
+                }
+            },
+            onOpenUrl = { clickedUrl ->
+                val checked = LinkAndPhoneSafetyHelper.analyzeUrl(
+                    clickedUrl,
+                    isBengali = language == AppLanguage.BENGALI
+                )
+                if (checked.level == LinkSafetyLevel.SAFE && checked.isValidWebUrl) {
+                    LinkAndPhoneSafetyHelper.openSafeBrowser(context, checked.normalizedUrl)
+                } else {
+                    suspiciousLinkWarning = checked
+                }
+            },
+            onDismiss = { showSharedMediaGallery = false }
+        )
+    }
+
+    if (showWallpaperPicker) {
+        ChatWallpaperPickerDialog(
+            selectedWallpaperId = uiState.sharedSettings.wallpaperId,
+            isSaving = uiState.isSavingWallpaper,
+            onSelectWallpaper = { wallpaperId ->
+                viewModel.setSharedWallpaper(wallpaperId)
+                showWallpaperPicker = false
+            },
+            onDismiss = { showWallpaperPicker = false }
+        )
+    }
+
+    if (showDisappearingDialog) {
+        DisappearingMessagesDialog(
+            currentSeconds = uiState.sharedSettings.disappearingSeconds,
+            onSelectSeconds = { seconds -> viewModel.setLocalDisappearingSeconds(seconds) },
+            onDismiss = { showDisappearingDialog = false }
+        )
+    }
+
     selectedMessageForDetails?.let { msg ->
         val saveHandler: (() -> Unit)? = when {
             (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) && msg.deletedForAllAtMs == null -> {
@@ -766,7 +911,32 @@ fun ChatDetailScreen(
             }
         },
         topBar = {
-            if (uiState.selectedCallIds.isNotEmpty()) {
+            if (showSearchBar) {
+                ChatSearchTopBar(
+                    query = searchQuery,
+                    matchCount = searchMatchIds.size,
+                    activeMatchIndex = clampedMatchIndex,
+                    onQueryChange = {
+                        searchQuery = it
+                        activeSearchMatchIndex = 0
+                    },
+                    onPrevMatch = {
+                        if (searchMatchIds.isNotEmpty()) {
+                            activeSearchMatchIndex = if (clampedMatchIndex + 1 >= searchMatchIds.size) 0 else clampedMatchIndex + 1
+                        }
+                    },
+                    onNextMatch = {
+                        if (searchMatchIds.isNotEmpty()) {
+                            activeSearchMatchIndex = if (clampedMatchIndex - 1 < 0) searchMatchIds.lastIndex else clampedMatchIndex - 1
+                        }
+                    },
+                    onClose = {
+                        showSearchBar = false
+                        searchQuery = ""
+                        activeSearchMatchIndex = 0
+                    }
+                )
+            } else if (uiState.selectedCallIds.isNotEmpty()) {
                 TopAppBar(
                     navigationIcon = {
                         IconButton(
@@ -1158,18 +1328,66 @@ fun ChatDetailScreen(
         ) {
             NetworkStatusBanner(isOnline = isOnline, socketState = socketState)
 
-            if (uiState.isLoadingInitial && timelineItems.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    reverseLayout = true,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            if (uiState.sharedSettings.disappearingSeconds > 0) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Timer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.disappearing_active_banner,
+                                ChatSharedSettings.timerLabel(context, uiState.sharedSettings.disappearingSeconds)
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (activeWallpaper != null) {
+                    ChatWallpaperBackground(
+                        wallpaper = activeWallpaper,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (uiState.isLoadingInitial && timelineItems.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        reverseLayout = true,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 10.dp,
+                            bottom = if (uiState.undoDeleteMessageId != null) 72.dp else 10.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                     itemsIndexed(reversedTimeline, key = { _, item -> item.timelineId }) { index, item ->
                         val prevDay = reversedTimeline.getOrNull(index + 1)?.let {
                             DateTimeFormatters.dayBucketKey(it.timestampMs)
@@ -1241,8 +1459,11 @@ fun ChatDetailScreen(
                                         isAudioLoading = isAudioLoading,
                                         audioPositionMs = audioPositionMs,
                                         audioDurationMs = audioDurationMs,
+                                        audioPlaybackSpeed = uiState.audioPlaybackSpeed,
                                         hasAudioError = hasAudioError,
+                                        isHighlighted = highlightedMessageId == msg.id,
                                         isDownloading = uiState.downloadingMessageId == msg.id,
+                                        onCycleAudioSpeed = viewModel::cycleAudioPlaybackSpeed,
                                         onLongPress = { selectedMessageForDetails = msg },
                                         onSwipeReply = {
                                             viewModel.startReply(msg)
@@ -1312,6 +1533,45 @@ fun ChatDetailScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                    }
+                    }
+                }
+
+                if (uiState.undoDeleteMessageId != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .fillMaxWidth()
+                            .widthIn(max = 460.dp)
+                            .testTag("undo_delete_bar")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.msg_deleted_undo_prompt),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = viewModel::undoPendingDeleteForMe,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("undo_delete_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_undo),
+                                    color = MaterialTheme.colorScheme.inversePrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -1510,8 +1770,11 @@ private fun MessageBubble(
     isAudioLoading: Boolean,
     audioPositionMs: Long,
     audioDurationMs: Long,
+    audioPlaybackSpeed: Float = 1.0f,
     hasAudioError: Boolean,
+    isHighlighted: Boolean = false,
     isDownloading: Boolean,
+    onCycleAudioSpeed: () -> Unit = {},
     onLongPress: () -> Unit,
     onSwipeReply: () -> Unit,
     onClickQuotedReply: () -> Unit,
@@ -1647,6 +1910,7 @@ private fun MessageBubble(
                     ),
                     tonalElevation = if (isMine) 0.dp else 2.dp,
                     shadowElevation = 1.dp,
+                    border = if (isHighlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                     modifier = Modifier
                         .widthIn(max = if (isMine) 310.dp else 274.dp)
                         .combinedClickable(
@@ -2008,11 +2272,39 @@ private fun MessageBubble(
                                             totalMs > 0L -> "${DateTimeFormatters.formatDuration(posMs / 1000L)} / ${DateTimeFormatters.formatDuration(totalMs / 1000L)}"
                                             else -> DateTimeFormatters.formatDuration(posMs / 1000L)
                                         }
-                                        Text(
-                                            text = if (hasAudioError) stringResource(R.string.voice_play_error) else timeLabel,
-                                            color = if (hasAudioError) MaterialTheme.colorScheme.errorContainer else contentColor.copy(alpha = 0.8f),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = if (hasAudioError) stringResource(R.string.voice_play_error) else timeLabel,
+                                                color = if (hasAudioError) MaterialTheme.colorScheme.errorContainer else contentColor.copy(alpha = 0.8f),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                            val speedLabel = when {
+                                                audioPlaybackSpeed < 1.25f -> "1x"
+                                                audioPlaybackSpeed < 1.75f -> "1.5x"
+                                                else -> "2x"
+                                            }
+                                            Surface(
+                                                color = contentColor.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable(onClick = onCycleAudioSpeed)
+                                                    .testTag("voice_speed_button_${message.id}")
+                                            ) {
+                                                Text(
+                                                    text = speedLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = contentColor,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

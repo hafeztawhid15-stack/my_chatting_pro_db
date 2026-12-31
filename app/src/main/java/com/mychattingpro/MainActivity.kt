@@ -225,7 +225,10 @@ class MainActivity : ComponentActivity() {
             }
 
             ProvideAppLocalization(language = prefs.language) {
-                MyChattingProTheme(themePreference = prefs.themePreference) {
+                MyChattingProTheme(
+                    themePreference = prefs.themePreference,
+                    appFontScale = prefs.fontScale
+                ) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background

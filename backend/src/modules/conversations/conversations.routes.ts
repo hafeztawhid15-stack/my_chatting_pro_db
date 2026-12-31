@@ -67,3 +67,41 @@ conversationsRoutes.get('/:conversationId/peer-profile', authMiddleware, async (
   const result = await service.getPeerProfile(auth.userId, conversationId, false);
   return c.json(result, 200);
 });
+
+conversationsRoutes.get('/:conversationId/shared-settings', authMiddleware, async (c) => {
+  const auth = c.get('auth');
+  const conversationId = c.req.param('conversationId') ?? '';
+  const service = new ConversationsService(c.get('db'));
+  await service.assertMember(conversationId, auth.userId, false);
+  const stub = c.env.CONVERSATION_COORDINATOR.get(
+    c.env.CONVERSATION_COORDINATOR.idFromName(conversationId)
+  );
+  const resp = await stub.fetch('https://do.internal/internal/settings', { method: 'GET' });
+  const data = await resp.json();
+  return c.json(data, 200);
+});
+
+conversationsRoutes.patch('/:conversationId/shared-settings', authMiddleware, async (c) => {
+  const auth = c.get('auth');
+  const conversationId = c.req.param('conversationId') ?? '';
+  const body = await c.req.json<{
+    wallpaperId?: string;
+  }>();
+  const service = new ConversationsService(c.get('db'));
+  const memberIds = await service.assertMember(conversationId, auth.userId, false);
+  const stub = c.env.CONVERSATION_COORDINATOR.get(
+    c.env.CONVERSATION_COORDINATOR.idFromName(conversationId)
+  );
+  const resp = await stub.fetch('https://do.internal/internal/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId,
+      memberIds,
+      updatedByUserId: auth.userId,
+      wallpaperId: body.wallpaperId,
+    }),
+  });
+  const data = await resp.json();
+  return c.json(data, 200);
+});

@@ -95,6 +95,12 @@ sealed interface RealtimeEvent {
         val message: String,
         val createdAtMs: Long
     ) : RealtimeEvent
+    data class ConversationSharedSettingsUpdated(
+        val conversationId: String,
+        val wallpaperId: String,
+        val updatedAtMs: Long,
+        val updatedByUserId: String
+    ) : RealtimeEvent
 }
 
 class RealtimeSocketManager(
@@ -579,6 +585,22 @@ class RealtimeSocketManager(
                             reason = payload.optString("reason", "Other")
                         )
                     )
+                }
+                "conversation.updated" -> {
+                    if (payload.optString("kind") == "shared_settings") {
+                        val convId = payload.optString("conversationId")
+                        if (convId.isNotBlank()) {
+                            _events.tryEmit(
+                                RealtimeEvent.ConversationSharedSettingsUpdated(
+                                    conversationId = convId,
+                                    wallpaperId = payload.optString("wallpaperId", "default")
+                                        .ifBlank { "default" },
+                                    updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis()),
+                                    updatedByUserId = payload.optString("updatedByUserId", "")
+                                )
+                            )
+                        }
+                    }
                 }
                 "system.maintenance" -> {
                     _events.tryEmit(

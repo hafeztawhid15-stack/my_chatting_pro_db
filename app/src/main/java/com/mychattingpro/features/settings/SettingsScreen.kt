@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
@@ -91,6 +92,7 @@ import com.mychattingpro.core.localization.AppLanguage
 import com.mychattingpro.core.localization.LanguagePickerDialog
 import com.mychattingpro.core.network.NetworkModule
 import com.mychattingpro.core.theme.OnlineGreen
+import com.mychattingpro.core.theme.AppFontScale
 import com.mychattingpro.core.theme.ThemePreference
 import com.mychattingpro.features.common.FiveDigitPinField
 import com.mychattingpro.features.common.UserAvatar
@@ -121,6 +123,7 @@ fun SettingsScreen(
 
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showFontSizeDialog by remember { mutableStateOf(false) }
     var showVersionDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showLogoutAllDialog by remember { mutableStateOf(false) }
@@ -305,6 +308,18 @@ fun SettingsScreen(
                             title = stringResource(R.string.settings_theme),
                             onClick = { showThemeDialog = true },
                             testTag = "settings_theme"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        SettingsRowItem(
+                            icon = Icons.Outlined.FormatSize,
+                            title = stringResource(R.string.settings_font_size),
+                            subtitle = when (prefs.fontScale) {
+                                AppFontScale.SMALL -> stringResource(R.string.font_size_small)
+                                AppFontScale.LARGE -> stringResource(R.string.font_size_large)
+                                else -> stringResource(R.string.font_size_normal)
+                            },
+                            onClick = { showFontSizeDialog = true },
+                            testTag = "settings_font_size"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsRowItem(
@@ -596,6 +611,50 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showThemeDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (showFontSizeDialog) {
+        val options = listOf(
+            AppFontScale.SMALL to stringResource(R.string.font_size_small),
+            AppFontScale.NORMAL to stringResource(R.string.font_size_normal),
+            AppFontScale.LARGE to stringResource(R.string.font_size_large)
+        )
+        AlertDialog(
+            onDismissRequest = { showFontSizeDialog = false },
+            title = { Text(stringResource(R.string.settings_font_size)) },
+            text = {
+                Column {
+                    options.forEach { (scale, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.setFontScale(scale)
+                                    showFontSizeDialog = false
+                                }
+                                .padding(vertical = 10.dp)
+                                .testTag("font_size_option_${scale.name.lowercase()}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = prefs.fontScale == scale,
+                                onClick = {
+                                    viewModel.setFontScale(scale)
+                                    showFontSizeDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFontSizeDialog = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }

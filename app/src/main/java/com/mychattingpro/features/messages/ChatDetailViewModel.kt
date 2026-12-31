@@ -8,6 +8,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.StringRes
@@ -76,6 +77,7 @@ data class ChatDetailUiState(
     val isAudioLoading: Boolean = false,
     val audioPositionMs: Long = 0L,
     val audioDurationMs: Long = 0L,
+    val audioPlaybackSpeed: Float = 1.0f,
     val audioErrorMessageId: String? = null,
     val pendingMediaPreviewUri: Uri? = null,
     val pendingMediaIsVideo: Boolean = false,
@@ -84,6 +86,9 @@ data class ChatDetailUiState(
     val peerProfileModal: PeerProfileModalState? = null,
     val selectedCallIds: Set<String> = emptySet(),
     val conversationDeleted: Boolean = false,
+    val sharedSettings: ChatSharedSettings = ChatSharedSettings(),
+    val isSavingWallpaper: Boolean = false,
+    val undoDeleteMessageId: String? = null,
     val error: AppError? = null,
     val infoToast: String? = null
 )
@@ -169,9 +174,15 @@ class ChatDetailViewModel(
             flowOf(emptyList())
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _hiddenMessageIds = MutableStateFlow<Set<String>>(emptySet())
+    private val autoDeletedIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private var pendingUndoDeleteJob: Job? = null
+    private var pendingUndoDeleteId: String? = null
+
     val timelineItems: StateFlow<List<ChatTimelineItem>> =
-        combine(messages, peerCalls) { msgs, calls ->
-            ChatTimelineItem.buildTimeline(msgs, calls)
+        combine(messages, peerCalls, _hiddenMessageIds) { msgs, calls, hidden ->
+            val visibleMsgs = if (hidden.isEmpty()) msgs else msgs.filterNot { it.id in hidden }
+            ChatTimelineItem.buildTimeline(visibleMsgs, calls)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val language: StateFlow<AppLanguage> = prefsStore.preferencesFlow
@@ -206,12 +217,37 @@ class ChatDetailViewModel(
     private val playbackFocusListener = AudioManager.OnAudioFocusChangeListener { }
 
     init {
+        val cachedShared = ChatSharedSettingsStore.loadCached(context, conversationId)
+        _uiState.value = _uiState.value.copy(sharedSettings = cachedShared)
+
         viewModelScope.launch {
             if (isPrivate && privateChatRepository != null) {
                 privateChatRepository.refreshPrivateConversations()
             } else {
                 chatRepository.refreshConversations()
                 callRepository?.refreshCallHistory(CallHistoryFilter.ALL)
+            }
+        }
+
+        // Sync shared wallpaper from server (disappearing timer stays strictly local/one-sided)
+        viewModelScope.launch {
+            ChatSharedSettingsStore.fetchRemoteWallpaper(
+                context = context,
+                okHttpClient = okHttpClient,
+                baseUrl = baseUrl,
+                tokenStore = tokenStore,
+                conversationId = conversationId,
+                isPrivate = isPrivate
+            ).onSuccess { merged ->
+                _uiState.value = _uiState.value.copy(sharedSettings = merged)
+            }
+        }
+
+        // Enforce one-sided auto-delete timer on messages created after the timer was enabled
+        viewModelScope.launch {
+            while (isActive) {
+                enforceLocalAutoDelete(messages.value)
+                delay(30_000L)
             }
         }
 
@@ -241,6 +277,7 @@ class ChatDetailViewModel(
                 if (list.isNotEmpty() && _uiState.value.isLoadingInitial) {
                     _uiState.value = _uiState.value.copy(isLoadingInitial = false)
                 }
+                enforceLocalAutoDelete(list)
                 val mine = myUserId ?: tokenStore.currentSessionOrNull()?.userId ?: return@collect
                 val unreadIds = list
                     .filter {
@@ -277,6 +314,18 @@ class ChatDetailViewModel(
                     is RealtimeEvent.CallMissed -> {
                         if (!isPrivate) {
                             callRepository?.refreshCallHistory(CallHistoryFilter.ALL)
+                        }
+                    }
+                    is RealtimeEvent.ConversationSharedSettingsUpdated -> {
+                        if (ev.conversationId == conversationId) {
+                            val merged = ChatSharedSettingsStore.applyRemoteWallpaper(
+                                context = context,
+                                conversationId = conversationId,
+                                wallpaperId = ev.wallpaperId,
+                                updatedAtMs = ev.updatedAtMs,
+                                updatedByUserId = ev.updatedByUserId
+                            )
+                            _uiState.value = _uiState.value.copy(sharedSettings = merged)
                         }
                     }
                     else -> Unit
@@ -713,6 +762,7 @@ class ChatDetailViewModel(
                     val realDuration = mp.duration.takeIf { it > 0 }?.toLong()
                         ?: _uiState.value.audioDurationMs
                     mp.start()
+                    applyPlaybackSpeed(mp, _uiState.value.audioPlaybackSpeed)
                     _uiState.value = _uiState.value.copy(
                         isAudioLoading = false,
                         isAudioPlaying = true,
@@ -1148,19 +1198,157 @@ class ChatDetailViewModel(
         if (_uiState.value.activeAudioMessageId == messageId) {
             stopAudioPlayback()
         }
+        // If another delete was awaiting undo, commit it immediately before starting the new window.
+        val previousPending = pendingUndoDeleteId
+        if (previousPending != null && previousPending != messageId) {
+            commitPendingDeleteNow(previousPending)
+        }
+        pendingUndoDeleteJob?.cancel()
+        pendingUndoDeleteId = messageId
+        _hiddenMessageIds.value = _hiddenMessageIds.value + messageId
+        _uiState.value = _uiState.value.copy(undoDeleteMessageId = messageId)
+        pendingUndoDeleteJob = viewModelScope.launch {
+            delay(4_000L)
+            if (pendingUndoDeleteId == messageId) {
+                commitPendingDeleteNow(messageId)
+            }
+        }
+    }
+
+    fun undoPendingDeleteForMe() {
+        val targetId = pendingUndoDeleteId ?: return
+        pendingUndoDeleteJob?.cancel()
+        pendingUndoDeleteJob = null
+        pendingUndoDeleteId = null
+        _hiddenMessageIds.value = _hiddenMessageIds.value - targetId
+        _uiState.value = _uiState.value.copy(undoDeleteMessageId = null)
+    }
+
+    fun commitPendingDeleteForMe() {
+        val targetId = pendingUndoDeleteId ?: return
+        pendingUndoDeleteJob?.cancel()
+        pendingUndoDeleteJob = null
+        commitPendingDeleteNow(targetId)
+    }
+
+    private fun commitPendingDeleteNow(messageId: String) {
+        if (pendingUndoDeleteId == messageId) {
+            pendingUndoDeleteId = null
+        }
+        _uiState.value = _uiState.value.copy(
+            undoDeleteMessageId = if (_uiState.value.undoDeleteMessageId == messageId) null else _uiState.value.undoDeleteMessageId
+        )
         viewModelScope.launch {
             val res = if (isPrivate && privateChatRepository != null) {
                 privateChatRepository.deletePrivateMessageForMe(messageId)
             } else {
                 messageRepository.deleteMessageForMe(messageId)
             }
-            res.onSuccess {
-                _uiState.value = _uiState.value.copy(
-                    infoToast = lStr(R.string.msg_deleted_for_me_notice)
-                )
-            }.onFailure { err ->
+            res.onFailure { err ->
+                _hiddenMessageIds.value = _hiddenMessageIds.value - messageId
                 val appErr = (err as? AppException)?.appError ?: AppError.ServerError()
                 _uiState.value = _uiState.value.copy(error = appErr)
+            }
+        }
+    }
+
+    fun cycleAudioPlaybackSpeed() {
+        val current = _uiState.value.audioPlaybackSpeed
+        val next = when {
+            current < 1.25f -> 1.5f
+            current < 1.75f -> 2.0f
+            else -> 1.0f
+        }
+        _uiState.value = _uiState.value.copy(audioPlaybackSpeed = next)
+        audioPlayer?.let { player ->
+            if (runCatching { player.isPlaying }.getOrDefault(false)) {
+                applyPlaybackSpeed(player, next)
+            }
+        }
+    }
+
+    private fun applyPlaybackSpeed(player: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val params = player.playbackParams ?: PlaybackParams()
+                params.speed = speed.coerceIn(0.5f, 2.5f)
+                player.playbackParams = params
+            }
+        }
+    }
+
+    fun setSharedWallpaper(wallpaperId: String) {
+        touchPrivateActivity()
+        val previous = _uiState.value.sharedSettings
+        val optimistic = previous.copy(
+            wallpaperId = wallpaperId,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        ChatSharedSettingsStore.saveCached(context, conversationId, optimistic)
+        _uiState.value = _uiState.value.copy(sharedSettings = optimistic, isSavingWallpaper = true)
+        viewModelScope.launch {
+            ChatSharedSettingsStore.updateRemoteWallpaper(
+                context = context,
+                okHttpClient = okHttpClient,
+                baseUrl = baseUrl,
+                tokenStore = tokenStore,
+                conversationId = conversationId,
+                isPrivate = isPrivate,
+                wallpaperId = wallpaperId
+            ).onSuccess { saved ->
+                _uiState.value = _uiState.value.copy(
+                    sharedSettings = saved,
+                    isSavingWallpaper = false,
+                    infoToast = lStr(R.string.wallpaper_updated_notice)
+                )
+            }.onFailure {
+                ChatSharedSettingsStore.saveCached(context, conversationId, previous)
+                _uiState.value = _uiState.value.copy(
+                    sharedSettings = previous,
+                    isSavingWallpaper = false,
+                    error = AppError.NetworkUnavailable
+                )
+            }
+        }
+    }
+
+    fun setLocalDisappearingSeconds(seconds: Int) {
+        touchPrivateActivity()
+        val updated = ChatSharedSettingsStore.updateLocalDisappearing(context, conversationId, seconds)
+        _uiState.value = _uiState.value.copy(
+            sharedSettings = updated,
+            infoToast = lStrSync(
+                R.string.disappearing_updated_notice,
+                ChatSharedSettings.timerLabel(context, updated.disappearingSeconds)
+            )
+        )
+        enforceLocalAutoDelete(messages.value)
+    }
+
+    private fun enforceLocalAutoDelete(list: List<Message>) {
+        val settings = _uiState.value.sharedSettings
+        val seconds = settings.disappearingSeconds
+        val sinceMs = settings.disappearingSinceMs
+        if (seconds <= 0 || sinceMs <= 0L) return
+        val ttlMs = seconds * 1000L
+        val nowMs = System.currentTimeMillis()
+        val expiredIds = list.filter { msg ->
+            !msg.id.startsWith("pending_") &&
+                msg.createdAtMs >= sinceMs &&
+                nowMs >= msg.createdAtMs + ttlMs &&
+                autoDeletedIds.add(msg.id)
+        }.map { it.id }
+        if (expiredIds.isEmpty()) return
+        _hiddenMessageIds.value = _hiddenMessageIds.value + expiredIds
+        viewModelScope.launch {
+            expiredIds.forEach { id ->
+                runCatching {
+                    if (isPrivate && privateChatRepository != null) {
+                        privateChatRepository.deletePrivateMessageForMe(id)
+                    } else {
+                        messageRepository.deleteMessageForMe(id)
+                    }
+                }
             }
         }
     }
@@ -1571,6 +1759,22 @@ class ChatDetailViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        pendingUndoDeleteJob?.cancel()
+        val pendingId = pendingUndoDeleteId
+        if (pendingId != null) {
+            pendingUndoDeleteId = null
+            // Commit pending one-sided delete cleanly via GlobalScope-free short IO call?
+            // Use messageRepository directly in a standalone CoroutineScope so it persists even after leaving.
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                runCatching {
+                    if (isPrivate && privateChatRepository != null) {
+                        privateChatRepository.deletePrivateMessageForMe(pendingId)
+                    } else {
+                        messageRepository.deleteMessageForMe(pendingId)
+                    }
+                }
+            }
+        }
         stopAudioPlayback()
         voiceRecorder.release()
         uploadJobs.values.forEach { it.cancel() }

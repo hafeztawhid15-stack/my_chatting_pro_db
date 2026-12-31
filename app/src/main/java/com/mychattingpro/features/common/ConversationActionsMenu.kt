@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -35,9 +36,13 @@ import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,7 +85,14 @@ data class ConversationMenuCallbacks(
     val onReportUser: (Conversation, String, String?) -> Unit,
     val onDeleteChat: (Conversation) -> Unit,
     val onMoveToPrivateChat: ((Conversation) -> Unit)? = null,
-    val onMoveToRegularChat: ((Conversation) -> Unit)? = null
+    val onMoveToRegularChat: ((Conversation) -> Unit)? = null,
+    val onOpenSearchInChat: (() -> Unit)? = null,
+    val onOpenSharedMedia: (() -> Unit)? = null,
+    val onOpenWallpaperPicker: (() -> Unit)? = null,
+    val onOpenDisappearingMessages: (() -> Unit)? = null,
+    val onExportChat: (() -> Unit)? = null,
+    val activeWallpaperLabel: String? = null,
+    val activeDisappearingLabel: String? = null
 )
 
 class ConversationMenuController {
@@ -126,6 +138,85 @@ fun ConversationActionsDropdownMenu(
             },
             modifier = Modifier.testTag("chat_action_view_profile")
         )
+        // Chat-only tools (Search, Media Gallery, Wallpaper, Disappearing Messages, Export)
+        // Passed exclusively from ChatDetailScreen so they appear in one place with zero duplicates.
+        if (callbacks.onOpenSearchInChat != null) {
+            ReliableMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                text = { Text(stringResource(R.string.chat_menu_search_in_chat)) },
+                onClick = {
+                    onDismiss()
+                    callbacks.onOpenSearchInChat.invoke()
+                },
+                modifier = Modifier.testTag("chat_action_search")
+            )
+        }
+        if (callbacks.onOpenSharedMedia != null) {
+            ReliableMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.PermMedia, contentDescription = null) },
+                text = { Text(stringResource(R.string.chat_menu_shared_media)) },
+                onClick = {
+                    onDismiss()
+                    callbacks.onOpenSharedMedia.invoke()
+                },
+                modifier = Modifier.testTag("chat_action_shared_media")
+            )
+        }
+        if (callbacks.onOpenWallpaperPicker != null) {
+            ReliableMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.Wallpaper, contentDescription = null) },
+                text = {
+                    Column {
+                        Text(stringResource(R.string.chat_menu_wallpaper))
+                        if (!callbacks.activeWallpaperLabel.isNullOrBlank()) {
+                            Text(
+                                text = callbacks.activeWallpaperLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                },
+                onClick = {
+                    onDismiss()
+                    callbacks.onOpenWallpaperPicker.invoke()
+                },
+                modifier = Modifier.testTag("chat_action_wallpaper")
+            )
+        }
+        if (callbacks.onOpenDisappearingMessages != null) {
+            ReliableMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.Timer, contentDescription = null) },
+                text = {
+                    Column {
+                        Text(stringResource(R.string.chat_menu_disappearing))
+                        if (!callbacks.activeDisappearingLabel.isNullOrBlank()) {
+                            Text(
+                                text = callbacks.activeDisappearingLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                },
+                onClick = {
+                    onDismiss()
+                    callbacks.onOpenDisappearingMessages.invoke()
+                },
+                modifier = Modifier.testTag("chat_action_disappearing")
+            )
+        }
+        if (callbacks.onExportChat != null) {
+            ReliableMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                text = { Text(stringResource(R.string.chat_menu_export_chat)) },
+                onClick = {
+                    onDismiss()
+                    callbacks.onExportChat.invoke()
+                },
+                modifier = Modifier.testTag("chat_action_export_chat")
+            )
+        }
         // 2. Mute / Unmute Notifications
         ReliableMenuItem(
             leadingIcon = {

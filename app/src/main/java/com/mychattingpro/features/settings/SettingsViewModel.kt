@@ -14,6 +14,7 @@ import com.mychattingpro.core.localization.AppLanguage
 import com.mychattingpro.core.localization.LocaleManager
 import com.mychattingpro.core.security.EncryptedTokenStore
 import com.mychattingpro.core.security.StoredSession
+import com.mychattingpro.core.theme.AppFontScale
 import com.mychattingpro.core.theme.ThemePreference
 import com.mychattingpro.data.repository.AppException
 import com.mychattingpro.domain.models.ActiveDeviceSession
@@ -143,6 +144,10 @@ class SettingsViewModel(
 
     fun setThemePreference(theme: ThemePreference) {
         viewModelScope.launch { prefsStore.setThemePreference(theme) }
+    }
+
+    fun setFontScale(fontScale: AppFontScale) {
+        viewModelScope.launch { prefsStore.setFontScale(fontScale) }
     }
 
     // 14 Notification Settings Mutators
