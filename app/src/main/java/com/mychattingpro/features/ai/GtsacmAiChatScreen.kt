@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -168,6 +169,7 @@ fun GtsacmAiChatScreen(
     val isPhoneOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val videoProgressSeconds by viewModel.videoProgressSeconds.collectAsStateWithLifecycle()
     val activeEditProject by viewModel.activeEditProject.collectAsStateWithLifecycle()
+    val quotaStatus by viewModel.quotaStatus.collectAsStateWithLifecycle()
     val appLanguage = viewModel.appLanguage()
 
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -648,6 +650,19 @@ fun GtsacmAiChatScreen(
                 .imePadding()
                 .navigationBarsPadding()
         ) {
+            AnimatedVisibility(visible = quotaStatus != null) {
+                quotaStatus?.let { status ->
+                    AiQuotaExhaustedBox(
+                        status = status,
+                        appLanguage = appLanguage,
+                        onDismiss = viewModel::dismissQuotaStatus,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
             AnimatedVisibility(visible = errorMessage != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -1201,13 +1216,19 @@ private fun AiMessageBubble(
         }
     }
     val resolvedMessageParts = remember(message.id, message.text, message.projectBundle) {
-        if (!isUser && (message.projectBundle == null || message.text.contains("```"))) {
-            val extracted = GtsacmAiProjectHelper.extractProjectFromReply(message.text)
-            if (message.projectBundle != null) {
-                extracted.first to message.projectBundle
+        if (!isUser) {
+            val extracted = if (message.projectBundle == null || message.text.contains("```") || message.text.contains("<html", ignoreCase = true)) {
+                GtsacmAiProjectHelper.extractProjectFromReply(message.text)
             } else {
-                extracted
+                message.text to message.projectBundle
             }
+            val bundle = message.projectBundle ?: extracted.second
+            val cleanedText = if (bundle != null) {
+                GtsacmAiProjectHelper.stripResidualCodeForProjectChat(extracted.first)
+            } else {
+                extracted.first
+            }
+            cleanedText to bundle
         } else {
             message.text to message.projectBundle
         }
@@ -2325,3 +2346,193 @@ fun GtsacmAiOrb(
         )
     }
 }
+
+@Composable
+private fun AiQuotaExhaustedBox(
+    status: AiQuotaStatus,
+    appLanguage: AppLanguage,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var nowMs by remember(status.resetAtMs) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(status.resetAtMs) {
+        while (nowMs < status.resetAtMs) {
+            kotlinx.coroutines.delay(1_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val remainingSec = ((status.resetAtMs - nowMs).coerceAtLeast(0L) + 999L) / 1_000L
+    val isReady = remainingSec <= 0L
+    val countdownText = remember(remainingSec) {
+        val hours = remainingSec / 3600L
+        val mins = (remainingSec % 3600L) / 60L
+        val secs = remainingSec % 60L
+        if (hours > 0L) {
+            String.format(Locale.ROOT, "%02d:%02d:%02d", hours, mins, secs)
+        } else {
+            String.format(Locale.ROOT, "%02d:%02d", mins, secs)
+        }
+    }
+    val endedAtText = remember(status.exhaustedAtMs, appLanguage) {
+        DateTimeFormatters.formatExactDateTime(status.exhaustedAtMs, appLanguage)
+    }
+    val resetAtText = remember(status.resetAtMs, appLanguage) {
+        DateTimeFormatters.formatExactDateTime(status.resetAtMs, appLanguage)
+    }
+
+    val containerColor = if (isReady) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.tertiaryContainer
+    }
+    val contentColor = if (isReady) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    }
+    val borderColor = if (isReady) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+    }
+
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 2.dp,
+        modifier = modifier.testTag("gtsacm_ai_quota_exhausted_box")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    color = contentColor.copy(alpha = 0.14f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isReady) Icons.Rounded.Check else Icons.Rounded.HourglassEmpty,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.gtsacm_ai_quota_box_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = contentColor
+                    )
+                    Text(
+                        text = stringResource(
+                            if (status.isDaily) R.string.gtsacm_ai_quota_scope_daily
+                            else R.string.gtsacm_ai_quota_scope_minute
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.82f)
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("gtsacm_ai_quota_dismiss_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.gtsacm_ai_quota_dismiss_cd),
+                        tint = contentColor
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gtsacm_ai_quota_ended_at_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = endedAtText,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2
+                        )
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gtsacm_ai_quota_reset_at_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = resetAtText,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(end = 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (isReady) {
+                        stringResource(R.string.gtsacm_ai_quota_ready_now)
+                    } else {
+                        stringResource(R.string.gtsacm_ai_quota_countdown_label, countdownText)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor
+                )
+            }
+        }
+    }
+}
+

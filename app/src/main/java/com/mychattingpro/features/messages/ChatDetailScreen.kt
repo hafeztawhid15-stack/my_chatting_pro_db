@@ -146,6 +146,12 @@ import com.mychattingpro.domain.models.MessageType
 import com.mychattingpro.features.common.ConversationActionModals
 import com.mychattingpro.features.common.ConversationActionsDropdownMenu
 import com.mychattingpro.features.common.ConversationMenuCallbacks
+import com.mychattingpro.features.common.DialPhoneConfirmDialog
+import com.mychattingpro.features.common.InteractiveMessageText
+import com.mychattingpro.features.common.LinkAndPhoneSafetyHelper
+import com.mychattingpro.features.common.LinkOpenWarningDialog
+import com.mychattingpro.features.common.LinkSafetyLevel
+import com.mychattingpro.features.common.LinkSafetyResult
 import com.mychattingpro.features.common.NetworkStatusBanner
 import com.mychattingpro.features.common.UserAvatar
 import com.mychattingpro.features.common.rememberConversationMenuController
@@ -214,6 +220,8 @@ fun ChatDetailScreen(
     var selectedMessageForDetails by remember { mutableStateOf<Message?>(null) }
     var messagePendingReport by remember { mutableStateOf<Message?>(null) }
     var dangerousFileConfirmMessage by remember { mutableStateOf<Message?>(null) }
+    var suspiciousLinkWarning by remember { mutableStateOf<LinkSafetyResult?>(null) }
+    var dialPhoneConfirm by remember { mutableStateOf<String?>(null) }
     var selectedCallForActions by remember { mutableStateOf<CallHistoryItem?>(null) }
     var callConfirmDeleteOne by remember { mutableStateOf<CallHistoryItem?>(null) }
     var showConfirmDeleteSelectedCalls by remember { mutableStateOf(false) }
@@ -512,6 +520,29 @@ fun ChatDetailScreen(
                     Text(stringResource(R.string.action_cancel))
                 }
             }
+        )
+    }
+
+    suspiciousLinkWarning?.let { warningResult ->
+        LinkOpenWarningDialog(
+            result = warningResult,
+            onConfirmOpen = {
+                val targetUrl = warningResult.normalizedUrl
+                suspiciousLinkWarning = null
+                LinkAndPhoneSafetyHelper.openSafeBrowser(context, targetUrl)
+            },
+            onDismiss = { suspiciousLinkWarning = null }
+        )
+    }
+
+    dialPhoneConfirm?.let { phoneNumber ->
+        DialPhoneConfirmDialog(
+            phoneNumber = phoneNumber,
+            onConfirm = {
+                dialPhoneConfirm = null
+                LinkAndPhoneSafetyHelper.openDialPad(context, phoneNumber)
+            },
+            onDismiss = { dialPhoneConfirm = null }
         )
     }
 
@@ -1251,6 +1282,20 @@ fun ChatDetailScreen(
                                                     viewModel.downloadAndOpenFile(msg)
                                                 }
                                             }
+                                        },
+                                        onUrlClick = { clickedUrl ->
+                                            val checked = LinkAndPhoneSafetyHelper.analyzeUrl(
+                                                clickedUrl,
+                                                isBengali = language == AppLanguage.BENGALI
+                                            )
+                                            if (checked.level == LinkSafetyLevel.SAFE && checked.isValidWebUrl) {
+                                                LinkAndPhoneSafetyHelper.openSafeBrowser(context, checked.normalizedUrl)
+                                            } else {
+                                                suspiciousLinkWarning = checked
+                                            }
+                                        },
+                                        onPhoneClick = { phoneNumber ->
+                                            dialPhoneConfirm = phoneNumber
                                         }
                                     )
                                 }
@@ -1474,7 +1519,9 @@ private fun MessageBubble(
     onCancelUpload: () -> Unit,
     onSeekAudio: (Long) -> Unit,
     onLoadVideoThumbnail: suspend (Message) -> File?,
-    onOpenMedia: () -> Unit
+    onOpenMedia: () -> Unit,
+    onUrlClick: (String) -> Unit = {},
+    onPhoneClick: (String) -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val bubbleColor = when {
@@ -1776,7 +1823,14 @@ private fun MessageBubble(
                             }
                             if (!message.bodyText.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Text(message.bodyText, color = contentColor, style = MaterialTheme.typography.bodyMedium)
+                                InteractiveMessageText(
+                                    text = message.bodyText,
+                                    color = contentColor,
+                                    linkColor = if (isMine) ReadTickCyan else MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    onUrlClick = onUrlClick,
+                                    onPhoneClick = onPhoneClick
+                                )
                             }
                         }
 
@@ -1877,7 +1931,14 @@ private fun MessageBubble(
                             }
                             if (!message.bodyText.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Text(message.bodyText, color = contentColor, style = MaterialTheme.typography.bodyMedium)
+                                InteractiveMessageText(
+                                    text = message.bodyText,
+                                    color = contentColor,
+                                    linkColor = if (isMine) ReadTickCyan else MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    onUrlClick = onUrlClick,
+                                    onPhoneClick = onPhoneClick
+                                )
                             }
                         }
 
@@ -2009,10 +2070,13 @@ private fun MessageBubble(
                         }
 
                         else -> {
-                            Text(
+                            InteractiveMessageText(
                                 text = message.bodyText.orEmpty(),
                                 color = contentColor,
-                                style = MaterialTheme.typography.bodyLarge
+                                linkColor = if (isMine) ReadTickCyan else MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.bodyLarge,
+                                onUrlClick = onUrlClick,
+                                onPhoneClick = onPhoneClick
                             )
                         }
                     }

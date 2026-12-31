@@ -105,6 +105,138 @@ interface GeminiApiResponse {
     code?: number;
     message?: string;
     status?: string;
+    details?: Array<{
+      '@type'?: string;
+      retryDelay?: string;
+      violations?: Array<{
+        quotaId?: string;
+        quotaMetric?: string;
+      }>;
+    }>;
+  };
+}
+
+interface QuotaResetInfo {
+  quotaExhausted: true;
+  exhaustedAtMs: number;
+  resetAtMs: number;
+  retryAfterSeconds: number;
+  quotaScope: 'daily' | 'minute';
+}
+
+function nextPacificMidnightMs(nowMs: number): number {
+  // Gemini API daily (RPD) quotas reset at midnight Pacific Time (00:00 PT).
+  // Approximate DST using US rule (second Sunday of March through first Sunday of November -> PDT UTC-7, else PST UTC-8).
+  const d = new Date(nowMs);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth(); // 0-based
+  const day = d.getUTCDate();
+  const isPdt = month > 2 && month < 10
+    ? true
+    : month < 2 || month > 10
+      ? false
+      : month === 2
+        ? day >= 14 - new Date(Date.UTC(year, 2, 1)).getUTCDay()
+        : day < 7 - new Date(Date.UTC(year, 10, 1)).getUTCDay();
+  const ptOffsetHours = isPdt ? -7 : -8;
+  const ptMs = nowMs + ptOffsetHours * 3_600_000;
+  const ptDate = new Date(ptMs);
+  const nextMidnightPtAsUtc = Date.UTC(
+    ptDate.getUTCFullYear(),
+    ptDate.getUTCMonth(),
+    ptDate.getUTCDate() + 1,
+    0,
+    0,
+    0,
+    0
+  );
+  return nextMidnightPtAsUtc - ptOffsetHours * 3_600_000;
+}
+
+function parseQuotaResetInfo(
+  errJson: GeminiApiResponse | null,
+  retryAfterHeader: string | null,
+  message: string,
+  nowMs: number = Date.now()
+): QuotaResetInfo {
+  let delayMs = 0;
+  let isDaily = false;
+
+  const combinedText = `${message} ${errJson?.error?.message ?? ''} ${JSON.stringify(
+    errJson?.error?.details ?? []
+  )}`.toLowerCase();
+
+  if (
+    combinedText.includes('perday') ||
+    combinedText.includes('per day') ||
+    combinedText.includes('per_day') ||
+    combinedText.includes('daily') ||
+    combinedText.includes('rpd') ||
+    combinedText.includes('requestsperday') ||
+    combinedText.includes('tokensperday')
+  ) {
+    isDaily = true;
+  }
+
+  // 1) Official Retry-After header (seconds or HTTP date)
+  if (retryAfterHeader) {
+    const trimmed = retryAfterHeader.trim();
+    const numericSec = Number(trimmed);
+    if (Number.isFinite(numericSec) && numericSec > 0) {
+      delayMs = Math.ceil(numericSec) * 1000;
+    } else {
+      const parsedDate = Date.parse(trimmed);
+      if (Number.isFinite(parsedDate) && parsedDate > nowMs) {
+        delayMs = parsedDate - nowMs;
+      }
+    }
+  }
+
+  // 2) Google RPC RetryInfo.retryDelay (e.g. "42s" or "12.5s")
+  if (delayMs <= 0 && Array.isArray(errJson?.error?.details)) {
+    for (const detail of errJson.error.details) {
+      if (typeof detail?.retryDelay === 'string') {
+        const match = detail.retryDelay.trim().match(/^(\d+(?:\.\d+)?)s$/i);
+        if (match) {
+          delayMs = Math.ceil(parseFloat(match[1]) * 1000);
+          break;
+        }
+      }
+    }
+  }
+
+  // 3) Upstream error message pattern: "retry in 38.2s" / "retry after 2 minutes"
+  if (delayMs <= 0) {
+    const secMatch = combinedText.match(/retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*(?:s|sec|seconds?)\b/i);
+    if (secMatch) {
+      delayMs = Math.ceil(parseFloat(secMatch[1]) * 1000);
+    } else {
+      const minMatch = combinedText.match(/retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*(?:m|min|minutes?)\b/i);
+      if (minMatch) {
+        delayMs = Math.ceil(parseFloat(minMatch[1]) * 60_000);
+      } else {
+        const hrMatch = combinedText.match(/retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*(?:h|hr|hours?)\b/i);
+        if (hrMatch) {
+          delayMs = Math.ceil(parseFloat(hrMatch[1]) * 3_600_000);
+        }
+      }
+    }
+  }
+
+  if (isDaily && delayMs < 300_000) {
+    delayMs = Math.max(60_000, nextPacificMidnightMs(nowMs) - nowMs);
+  }
+  if (delayMs <= 0) {
+    delayMs = isDaily ? Math.max(60_000, nextPacificMidnightMs(nowMs) - nowMs) : 60_000;
+  }
+
+  const clampedDelayMs = Math.min(Math.max(delayMs, 10_000), 24 * 3_600_000);
+  return {
+    quotaExhausted: true,
+    exhaustedAtMs: nowMs,
+    resetAtMs: nowMs + clampedDelayMs,
+    retryAfterSeconds: Math.ceil(clampedDelayMs / 1000),
+    quotaScope: isDaily ? 'daily' : 'minute',
   };
 }
 
@@ -318,7 +450,10 @@ function isProjectBuildPrompt(raw: string): boolean {
     'chrome extension', 'browser extension', 'wordpress plugin', 'saas', 'full project', 'complete project',
     'html css js', 'with ads', 'adsense', 'admob', 'multi file', 'multi-file',
     'ওয়েবসাইট বানা', 'ওয়েবসাইট বানা', 'ওয়েবসাইট তৈরি', 'ওয়েবসাইট তৈরি', 'ওয়েবসাইট বানিয়ে', 'ওয়েবসাইট বানিয়ে',
-    'ওয়েবসাইট তৈরী', 'ওয়েবসাইট তৈরী', 'ওয়েবসাইট করে দাও', 'ওয়েবসাইট করে দাও',
+    'ওয়েবসাইট তৈরী', 'ওয়েবসাইট তৈরী', 'ওয়েবসাইট করে দাও', 'ওয়েবসাইট করে দাও', 'ওয়েবসাইট দাও', 'ওয়েবসাইট দাও',
+    'ওয়েব বানা', 'ওয়েব বানা', 'ওয়েব তৈরি', 'ওয়েব তৈরি', 'ওয়েব তৈরী', 'ওয়েব তৈরী',
+    'ওয়েব বানিয়ে', 'ওয়েব বানিয়ে', 'ওয়েব করে দাও', 'ওয়েব করে দাও', 'ওয়েব দাও', 'ওয়েব দাও',
+    'ওয়েব লাগবে', 'ওয়েব লাগবে', 'একটা ওয়েব', 'একটা ওয়েব', 'একটা সাইট', 'সাইট বানা', 'সাইট দাও',
     'সফটওয়্যার বানা', 'সফটওয়্যার বানা', 'সফটওয়্যার তৈরি', 'সফটওয়্যার তৈরি', 'সফটওয়্যার বানিয়ে', 'সফটওয়্যার বানিয়ে',
     'সফটওয়্যার তৈরী', 'সফটওয়্যার তৈরী', 'সফটওয়্যার করে দাও', 'সফটওয়্যার করে দাও', 'সফ্টওয়্যার বানা',
     'অ্যাপ বানা', 'অ্যাপ তৈরি', 'অ্যাপ তৈরী', 'অ্যাপ বানিয়ে', 'অ্যাপ বানিয়ে', 'এপ বানা', 'এপ তৈরি', 'এপ বানিয়ে',
@@ -326,8 +461,8 @@ function isProjectBuildPrompt(raw: string): boolean {
     'জিপ ফাইল', 'জিপ বানিয়ে', 'জিপ বানিয়ে', 'জিপ তৈরি', 'জিপ করে দাও', 'প্রোজেক্ট বানা', 'প্রোজেক্ট তৈরি', 'প্রজেক্ট বানা', 'প্রজেক্ট তৈরি',
     'বিজ্ঞাপন যুক্ত', 'বিজ্ঞাপন সহ', 'বিজ্ঞাপনসহ', 'অ্যাডসেন্স', 'এডসেন্স', 'অ্যাডমব', 'এডমব',
     'ল্যান্ডিং পেজ', 'পোর্টফোলিও সাইট', 'ওয়েব অ্যাপ', 'ওয়েব অ্যাপ', 'ই-কমার্স সাইট', 'বুকিং সিস্টেম', 'ম্যানেজমেন্ট সিস্টেম',
-    'website banao', 'website baniye', 'website toiri', 'app banao', 'app baniye', 'app toiri',
-    'software banao', 'software toiri', 'game banao', 'zip file dao', 'zip banao', 'project banao',
+    'website banao', 'website baniye', 'website toiri', 'website dao', 'web banao', 'web baniye', 'web toiri', 'web dao', 'web lagbe',
+    'app banao', 'app baniye', 'app toiri', 'software banao', 'software toiri', 'game banao', 'zip file dao', 'zip banao', 'project banao',
     'वेबसाइट बनाओ', 'सॉफ्टवेयर बनाओ', 'ऐप बनाओ', 'ज़िप फाइल', 'ویب سائٹ بناؤ', 'سافٹ ویئر بناؤ', 'ایپ بناؤ',
   ];
   if (projectPhrases.some((kw) => lower.includes(kw))) return true;
@@ -515,11 +650,11 @@ PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL — MULTI-FILE QUALITY OVER SPEED
   - Be honest when asked about APK compilation: explain politely that you provide complete ready-to-build Android source ZIP files, and compiling a signed APK requires GitHub Actions or Android Studio.
   - If the user asked for ads/বিজ্ঞাপন/AdMob, include clean AdMob test/placeholder configuration comments.
   - Keep \`previewHtml\` as \`null\` (do NOT invent a fake preview for native apps).
-- OUTSIDE the \`\`\`gtsacm_project block: write a clean, well-organized, friendly summary in the reply language explaining:
+- OUTSIDE the \`\`\`gtsacm_project block: write ONLY a short, clean, friendly summary (3 to 5 lines) in the reply language explaining:
   1. ${isProjectEdit ? 'Exactly what changes/fixes you made inside the ZIP files.' : 'What project/website was built and its key features.'}
-  2. Which code was written/updated in which file (brief clear list).
-  3. That the user can tap the **Preview** button at the top-right corner to test Mobile/Laptop live view, inspect every file pin, download the updated ZIP, or send another photo/voice/text edit request.
-- NEVER dump duplicate raw code blocks outside the \`\`\`gtsacm_project block.
+  2. Brief bullet list of the exact file names (e.g. \`index.html\`, \`styles.css\`, \`app.js\`) and what lives in each.
+  3. Tell the user that ALL code is packaged inside the ZIP card pins below — tap any file pin to inspect its code, tap **Preview** at the top-right corner (or inside the card) to view Mobile/Laptop live preview, download the ZIP, or send a photo/voice/text edit request.
+- ABSOLUTELY ZERO RAW CODE OUTSIDE \`\`\`gtsacm_project: NEVER output \`\`\`html, \`\`\`css, \`\`\`js, \`\`\`javascript, \`\`\`json, \`\`\`kotlin, \`\`\`xml, or any other fenced code block or raw HTML/CSS/JS snippet outside the single \`\`\`gtsacm_project block! 100% of source code belongs ONLY inside the JSON "files" array so the chat stays spotless like Google AI Studio.
 `
     : ''
 }
@@ -1165,6 +1300,17 @@ aiRoutes.post(
           generatedImages: imgResult.images,
         });
       }
+      if (imgResult.status === 429) {
+        const quotaInfo = parseQuotaResetInfo(null, null, imgResult.message);
+        return c.json(
+          {
+            error: imgResult.code,
+            message: imgResult.message,
+            ...quotaInfo,
+          },
+          429
+        );
+      }
       return c.json(
         {
           error: imgResult.code,
@@ -1287,9 +1433,20 @@ aiRoutes.post(
     const configuredModel = rawConfiguredModel && !isRetiredModel(rawConfiguredModel)
       ? rawConfiguredModel
       : '';
-    const allCandidateModels = Array.from(
-      new Set(
-        [
+    const isProjectBuild =
+      mode === 'chat' && (isEditingExistingProject || isProjectBuildPrompt(message));
+    const orderedModels = isProjectBuild
+      ? [
+          requestedModel && requestedModel !== 'gemini-3.5-flash-lite' ? requestedModel : '',
+          configuredModel && configuredModel !== 'gemini-3.5-flash-lite' ? configuredModel : '',
+          'gemini-3.8-flash',
+          'gemini-3.7-flash',
+          'gemini-flash-latest',
+          'gemini-3.6-flash',
+          'gemini-4-hydrogen',
+          'gemini-3.5-flash-lite',
+        ]
+      : [
           requestedModel,
           'gemini-3.5-flash-lite',
           configuredModel,
@@ -1298,16 +1455,14 @@ aiRoutes.post(
           'gemini-3.7-flash',
           'gemini-3.6-flash',
           'gemini-4-hydrogen',
-        ].filter((m): m is string => Boolean(m && m.length > 0))
-      )
+        ];
+    const allCandidateModels = Array.from(
+      new Set(orderedModels.filter((m): m is string => Boolean(m && m.length > 0)))
     );
     const nowCheckMs = Date.now();
     const healthyModels = allCandidateModels.filter((m) => !isModelCoolingDown(m, nowCheckMs));
     const cooledModels = allCandidateModels.filter((m) => isModelCoolingDown(m, nowCheckMs));
     const candidateModels = [...healthyModels, ...cooledModels];
-
-    const isProjectBuild =
-      mode === 'chat' && (isEditingExistingProject || isProjectBuildPrompt(message));
     const msgLower = message.toLowerCase();
     const isComplexReasoning =
       isProjectBuild ||
@@ -1462,6 +1617,7 @@ aiRoutes.post(
 
     let lastStatus = 502;
     let lastErrorMessage = 'AI service is temporarily unavailable.';
+    let lastQuotaInfo: QuotaResetInfo | null = null;
     let firstModelError = '';
     const requestDeadlineMs = Date.now() + (isProjectBuild ? 56_000 : 28_000);
 
@@ -1479,6 +1635,7 @@ aiRoutes.post(
           status: number;
           message: string;
           isTimeout: boolean;
+          quotaInfo?: QuotaResetInfo | null;
         };
 
     const runModel = async (
@@ -1637,14 +1794,19 @@ aiRoutes.post(
         }
 
         modelStatus = res.status;
+        let parsedErrJson: GeminiApiResponse | null = null;
         try {
-          const errJson = (await res.json()) as GeminiApiResponse;
-          if (errJson.error?.message) {
-            modelError = sanitizeUpstreamMsg(errJson.error.message);
+          parsedErrJson = (await res.json()) as GeminiApiResponse;
+          if (parsedErrJson.error?.message) {
+            modelError = sanitizeUpstreamMsg(parsedErrJson.error.message);
           }
         } catch {
           // Keep generic message
         }
+        const attemptQuotaInfo =
+          res.status === 429
+            ? parseQuotaResetInfo(parsedErrJson, res.headers.get('Retry-After'), modelError)
+            : null;
 
         if (attempt.isSearch) {
           continue;
@@ -1652,7 +1814,15 @@ aiRoutes.post(
         if (attempt.isThinking && res.status === 400) {
           continue;
         }
-        break;
+        recordModelFailure(model, modelStatus, modelError, modelTimedOut);
+        return {
+          ok: false,
+          model,
+          status: modelStatus,
+          message: modelError,
+          isTimeout: modelTimedOut,
+          quotaInfo: attemptQuotaInfo,
+        };
       }
 
       recordModelFailure(model, modelStatus, modelError, modelTimedOut);
@@ -1662,6 +1832,8 @@ aiRoutes.post(
         status: modelStatus,
         message: modelError,
         isTimeout: modelTimedOut,
+        quotaInfo:
+          modelStatus === 429 ? parseQuotaResetInfo(null, null, modelError) : null,
       };
     };
 
@@ -1694,13 +1866,16 @@ aiRoutes.post(
     const primaryModel = candidateModels[0];
     const hedgeModel =
       candidateModels.length > 1
-        ? candidateModels.find((m) => m !== primaryModel && m === 'gemini-3.5-flash-lite') ??
-          candidateModels[1]
+        ? isProjectBuild
+          ? candidateModels.find((m) => m !== primaryModel && m !== 'gemini-3.5-flash-lite') ??
+            candidateModels[1]
+          : candidateModels.find((m) => m !== primaryModel && m === 'gemini-3.5-flash-lite') ??
+            candidateModels[1]
         : undefined;
     const hedgeDelayMs = isCallMode
       ? 1_800
       : isProjectBuild
-        ? 6_000
+        ? 26_000
         : wantsSearchOrMaps
           ? 5_500
           : isComplexReasoning
@@ -1737,6 +1912,7 @@ aiRoutes.post(
           if (fail.status !== 499) {
             lastStatus = fail.status;
             lastErrorMessage = fail.message;
+            if (fail.quotaInfo) lastQuotaInfo = fail.quotaInfo;
             if (!firstModelError) {
               firstModelError = `${fail.model} (${fail.status}): ${fail.message}`;
             }
@@ -1793,6 +1969,7 @@ aiRoutes.post(
       }
       lastStatus = result.status;
       lastErrorMessage = result.message;
+      if (result.quotaInfo) lastQuotaInfo = result.quotaInfo;
       if (!firstModelError) {
         firstModelError = `${model} (${lastStatus}): ${lastErrorMessage}`;
       }
@@ -1809,12 +1986,24 @@ aiRoutes.post(
       firstModelError && !firstModelError.includes(lastErrorMessage)
         ? `${firstModelError} | ${lastErrorMessage}`
         : lastErrorMessage;
+    if (mappedStatus === 429) {
+      const quotaPayload =
+        lastQuotaInfo ?? parseQuotaResetInfo(null, null, combinedMsg);
+      return c.json(
+        {
+          error: 'ai_rate_limited',
+          message: sanitizeUpstreamMsg(combinedMsg),
+          ...quotaPayload,
+        },
+        429
+      );
+    }
     return c.json(
       {
-        error: mappedStatus === 429 ? 'ai_rate_limited' : 'ai_upstream_error',
+        error: 'ai_upstream_error',
         message: sanitizeUpstreamMsg(combinedMsg),
       },
-      mappedStatus as 400 | 401 | 403 | 429 | 502
+      mappedStatus as 400 | 401 | 403 | 502
     );
   }
 );
@@ -2175,16 +2364,26 @@ aiRoutes.post(
       }
     }
 
+    if (sawQuotaOrBilling) {
+      const quotaPayload = parseQuotaResetInfo(null, null, lastError);
+      return c.json(
+        {
+          error: 'ai_video_quota',
+          message: sanitizeVideoErrMsg(lastError),
+          ...quotaPayload,
+        },
+        429
+      );
+    }
     return c.json(
       {
-        error: sawQuotaOrBilling ? 'ai_video_quota' : 'ai_video_failed',
+        error: 'ai_video_failed',
         message: sanitizeVideoErrMsg(lastError),
       },
-      (sawQuotaOrBilling ? 429 : lastStatus === 400 || lastStatus === 401 || lastStatus === 403 ? lastStatus : 502) as
+      (lastStatus === 400 || lastStatus === 401 || lastStatus === 403 ? lastStatus : 502) as
         | 400
         | 401
         | 403
-        | 429
         | 502
     );
   }

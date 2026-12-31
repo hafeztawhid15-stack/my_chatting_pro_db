@@ -99,6 +99,9 @@ class GtsacmAiViewModel(
     )
     val selectedModel: StateFlow<AiModelOption> = _selectedModel.asStateFlow()
 
+    private val _quotaStatus = MutableStateFlow(settingsStore.loadQuotaStatus())
+    val quotaStatus: StateFlow<AiQuotaStatus?> = _quotaStatus.asStateFlow()
+
     private val _fallbackOnline = MutableStateFlow(true)
     val isOnline: StateFlow<Boolean> = networkMonitor?.isOnline ?: _fallbackOnline.asStateFlow()
 
@@ -176,6 +179,16 @@ class GtsacmAiViewModel(
 
     fun dismissEditProject() {
         _activeEditProject.value = null
+    }
+
+    fun dismissQuotaStatus() {
+        settingsStore.clearQuotaStatus()
+        _quotaStatus.value = null
+    }
+
+    private fun recordQuotaExhausted(status: AiQuotaStatus) {
+        settingsStore.saveQuotaStatus(status)
+        _quotaStatus.value = status
     }
 
     private fun syncActiveEditProjectFromMessages(messagesList: List<AiChatMessage>) {
@@ -595,17 +608,25 @@ class GtsacmAiViewModel(
                         )
                     }
 
-                    val (cleanReplyText, rawParsedProject) = GtsacmAiProjectHelper.extractProjectFromReply(
+                    val (rawCleanReplyText, rawParsedProject) = GtsacmAiProjectHelper.extractProjectFromReply(
                         response.reply.trim()
                     )
                     val parsedProject = rawParsedProject?.let {
                         GtsacmAiProjectHelper.ensureMultiFileBundle(it)
+                    }
+                    val cleanReplyText = if (parsedProject != null) {
+                        GtsacmAiProjectHelper.stripResidualCodeForProjectChat(rawCleanReplyText)
+                    } else {
+                        rawCleanReplyText
                     }
                     if (cleanReplyText.isBlank() && savedImagePaths.isEmpty() && parsedProject == null) {
                         throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
                     }
                     if (parsedProject != null && requestEpoch == historyClearEpoch) {
                         _activeEditProject.value = parsedProject
+                    }
+                    if (_quotaStatus.value != null) {
+                        dismissQuotaStatus()
                     }
                     val aiMsg = AiChatMessage(
                         isUser = false,
@@ -653,7 +674,13 @@ class GtsacmAiViewModel(
                         newStatus = if (isOfflineError) "SENDING" else "FAILED"
                     )
                 }
-                _errorMessage.value = mapErrorMessage(t)
+                val quotaBefore = _quotaStatus.value
+                val mappedErr = mapErrorMessage(t)
+                val quotaAfter = _quotaStatus.value
+                val handledByQuotaBox = quotaAfter != null &&
+                    (t is HttpException && t.code() == 429 || quotaAfter !== quotaBefore)
+                // If quota exhausted box is shown, avoid duplicating generic red error banner
+                _errorMessage.value = if (handledByQuotaBox) null else mappedErr
             } finally {
                 _isSending.value = false
                 _isSearchingWeb.value = false
@@ -778,6 +805,9 @@ class GtsacmAiViewModel(
                 AiSessionsState(activeSessionId = _activeSessionId.value, sessions = finalSessions)
             )
         } catch (t: Throwable) {
+            if (t is HttpException) {
+                mapErrorMessage(t)
+            }
             val isOfflineError = t is IOException || networkMonitor?.isOnline?.value == false
             updateUserMessageStatus(
                 sessionId = sessionId,
@@ -971,10 +1001,99 @@ class GtsacmAiViewModel(
         }
     }
 
+    private fun parseQuotaStatusFromHttp(
+        code: Int,
+        errBody: String,
+        retryAfterHeader: String?
+    ): AiQuotaStatus? {
+        val lower = errBody.lowercase(Locale.ROOT)
+        val isQuota = code == 429 ||
+            lower.contains("ai_rate_limited") ||
+            lower.contains("ai_image_quota") ||
+            lower.contains("ai_video_quota") ||
+            lower.contains("quotaexhausted") ||
+            lower.contains("resource_exhausted") ||
+            lower.contains("quota exceeded")
+        if (!isQuota) return null
+
+        val now = System.currentTimeMillis()
+        var exhaustedAt = now
+        var resetAt = 0L
+        var isDaily = lower.contains("perday") ||
+            lower.contains("per day") ||
+            lower.contains("per_day") ||
+            lower.contains("daily") ||
+            lower.contains("rpd")
+        var reason = ""
+
+        runCatching {
+            val obj = org.json.JSONObject(errBody)
+            val parsedExhausted = obj.optLong("exhaustedAtMs", 0L)
+            val parsedReset = obj.optLong("resetAtMs", 0L)
+            val retryAfterSec = obj.optLong("retryAfterSeconds", 0L)
+            val scope = obj.optString("quotaScope", "").lowercase(Locale.ROOT)
+            if (scope == "daily") isDaily = true
+            if (parsedExhausted > 0L) exhaustedAt = parsedExhausted
+            if (parsedReset > now) {
+                resetAt = parsedReset
+            } else if (retryAfterSec > 0L) {
+                resetAt = exhaustedAt + retryAfterSec * 1000L
+            }
+            reason = obj.optString("message", "").trim()
+        }
+
+        if (resetAt <= now && !retryAfterHeader.isNullOrBlank()) {
+            val headerSec = retryAfterHeader.trim().toLongOrNull()
+            if (headerSec != null && headerSec > 0L) {
+                resetAt = now + headerSec * 1000L
+            }
+        }
+
+        if (resetAt <= now) {
+            resetAt = if (isDaily) {
+                nextPacificMidnightMillis(now)
+            } else {
+                val secMatch = Regex("retry\\s+(?:in|after)\\s+(\\d+(?:\\.\\d+)?)\\s*(?:s|sec|seconds?)\\b", RegexOption.IGNORE_CASE)
+                    .find(lower)
+                val minMatch = Regex("retry\\s+(?:in|after)\\s+(\\d+(?:\\.\\d+)?)\\s*(?:m|min|minutes?)\\b", RegexOption.IGNORE_CASE)
+                    .find(lower)
+                when {
+                    secMatch != null -> now + (secMatch.groupValues[1].toDoubleOrNull()?.times(1000)?.toLong() ?: 60_000L)
+                    minMatch != null -> now + (minMatch.groupValues[1].toDoubleOrNull()?.times(60_000)?.toLong() ?: 60_000L)
+                    else -> now + 60_000L
+                }
+            }
+        }
+
+        return AiQuotaStatus(
+            exhaustedAtMs = exhaustedAt,
+            resetAtMs = resetAt.coerceAtLeast(now + 10_000L),
+            isDaily = isDaily,
+            reason = reason.replace(Regex("AIza[0-9A-Za-z_-]{10,}"), "[redacted]").take(160)
+        )
+    }
+
+    private fun nextPacificMidnightMillis(nowMs: Long): Long {
+        val ptTz = TimeZone.getTimeZone("America/Los_Angeles")
+        val cal = java.util.Calendar.getInstance(ptTz).apply {
+            timeInMillis = nowMs
+            add(java.util.Calendar.DAY_OF_YEAR, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return cal.timeInMillis
+    }
+
     private fun mapErrorMessage(t: Throwable): String {
         return when (t) {
             is HttpException -> {
                 val errBody = runCatching { t.response()?.errorBody()?.string() }.getOrNull().orEmpty()
+                val retryHeader = runCatching { t.response()?.headers()?.get("Retry-After") }.getOrNull()
+                parseQuotaStatusFromHttp(t.code(), errBody, retryHeader)?.let { status ->
+                    recordQuotaExhausted(status)
+                }
                 val detail = extractSafeErrorDetail(errBody)
                 when {
                     errBody.contains("ai_video_quota") ->
@@ -1249,12 +1368,17 @@ class GtsacmAiViewModel(
             "news portal", "dashboard", "management system", "booking system", "pos system", "chrome extension",
             "ecommerce website", "e-commerce website", "blog website", "html css js", "with ads", "adsense", "admob",
             "ওয়েবসাইট বানা", "ওয়েবসাইট তৈরি", "ওয়েবসাইট তৈরী", "ওয়েবসাইট করে দাও", "ওয়েবসাইট বানা", "ওয়েবসাইট তৈরি",
-            "ওয়েবসাইট করে দাও", "সফটওয়্যার বানা", "সফটওয়্যার তৈরি", "সফটওয়্যার তৈরী", "সফটওয়্যার বানা", "সফটওয়্যার তৈরি",
+            "ওয়েবসাইট করে দাও", "ওয়েবসাইট দাও", "ওয়েবসাইট দাও",
+            "ওয়েব বানা", "ওয়েব বানা", "ওয়েব তৈরি", "ওয়েব তৈরি", "ওয়েব তৈরী", "ওয়েব তৈরী",
+            "ওয়েব বানিয়ে", "ওয়েব বানিয়ে", "ওয়েব করে দাও", "ওয়েব করে দাও", "ওয়েব দাও", "ওয়েব দাও",
+            "ওয়েব লাগবে", "ওয়েব লাগবে", "একটা ওয়েব", "একটা ওয়েব", "একটা সাইট", "সাইট বানা", "সাইট দাও",
+            "সফটওয়্যার বানা", "সফটওয়্যার তৈরি", "সফটওয়্যার তৈরী", "সফটওয়্যার বানা", "সফটওয়্যার তৈরি",
             "অ্যাপ বানা", "অ্যাপ তৈরি", "অ্যাপ তৈরী", "এপ বানা", "এপ তৈরি", "অ্যান্ড্রয়েড অ্যাপ", "অ্যান্ড্রয়েড অ্যাপ",
             "গেম বানা", "গেম তৈরি", "ড্যাশবোর্ড বানা", "পোর্টাল বানা", "ই-কমার্স সাইট", "বুকিং সিস্টেম", "ম্যানেজমেন্ট সিস্টেম",
             "জিপ ফাইল", "জিপ বানা", "জিপ করে দাও", "সম্পূর্ণ প্রজেক্ট", "সম্পূর্ণ কোড", "বিজ্ঞাপনসহ", "বিজ্ঞাপন যুক্ত",
             "এডসেন্স", "অ্যাডসেন্স", "এডমব", "অ্যাডমব",
-            "website banao", "website banie", "website baniye", "website toiri",
+            "website banao", "website banie", "website baniye", "website toiri", "website dao",
+            "web banao", "web banie", "web baniye", "web toiri", "web dao", "web lagbe",
             "app banao", "app banie", "app baniye", "app toiri",
             "software banao", "software toiri", "game banao", "zip file dao", "zip banao", "project banao",
             "वेबसाइट बनाओ", "ऐप बनाओ", "सॉफ्टवेयर बनाओ", "ज़िप फाइल", "ویب سائٹ بناؤ", "سافٹ ویئر بناؤ", "ایپ بناؤ"

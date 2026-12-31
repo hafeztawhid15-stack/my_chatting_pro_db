@@ -44,14 +44,18 @@ object GtsacmAiProjectHelper {
         isLenient = true
     }
 
-    private val PROJECT_BLOCK_REGEX = Regex("```gtsacm_project\\s*\\r?\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
-    private val JSON_PROJECT_FALLBACK_REGEX = Regex("```json\\s*\\r?\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
-    private val GENERIC_CODE_BLOCK_REGEX = Regex("```([a-zA-Z0-9_+#.-]*)\\r?\\n([\\s\\S]*?)```")
+    private val PROJECT_BLOCK_REGEX = Regex("```gtsacm_project[\\t ]*\\r?\\n?([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+    private val PROJECT_BLOCK_UNCLOSED_REGEX = Regex("```gtsacm_project[\\t ]*\\r?\\n?([\\s\\S]+)$", RegexOption.IGNORE_CASE)
+    private val JSON_PROJECT_FALLBACK_REGEX = Regex("```json[\\t ]*\\r?\\n?([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+    private val JSON_PROJECT_UNCLOSED_REGEX = Regex("```json[\\t ]*\\r?\\n?(\\{[\\s\\S]+)$", RegexOption.IGNORE_CASE)
+    private val GENERIC_CODE_BLOCK_REGEX = Regex("```([^\\r\\n`]*)\\r?\\n([\\s\\S]*?)```")
+    private val UNCLOSED_CODE_BLOCK_REGEX = Regex("```([^\\r\\n`]*)\\r?\\n([\\s\\S]+)$")
 
     /**
      * Parses a structured `gtsacm_project` JSON bundle from an AI reply.
-     * Falls back to `json` project objects, named multi-file code blocks, or a standalone HTML page.
-     * Strips duplicate raw code blocks from the chat prose so the bubble stays clean and readable.
+     * Falls back to `json` project objects, unclosed/truncated project JSON,
+     * named multi-file code blocks, or a standalone HTML page.
+     * Strips ALL raw code/JSON blocks from the chat prose so the bubble stays spotless.
      */
     fun extractProjectFromReply(rawReply: String): Pair<String, AiProjectBundle?> {
         if (rawReply.isBlank()) return "" to null
@@ -61,36 +65,86 @@ object GtsacmAiProjectHelper {
                 val body = candidate.groupValues[1]
                 body.contains("\"files\"") && body.contains("\"path\"") && body.contains("\"content\"")
             }
+            ?: PROJECT_BLOCK_UNCLOSED_REGEX.find(rawReply)
+            ?: JSON_PROJECT_UNCLOSED_REGEX.findAll(rawReply).firstOrNull { candidate ->
+                val body = candidate.groupValues[1]
+                body.contains("\"files\"") && body.contains("\"path\"") && body.contains("\"content\"")
+            }
+
         if (match != null) {
             val rawJson = match.groupValues[1].trim()
-            val parsed = parseProjectJson(rawJson)
+            val parsed = repairAndParseProjectJson(rawJson)
             if (parsed != null && parsed.files.isNotEmpty()) {
                 val prose = buildString {
                     val before = rawReply.substring(0, match.range.first).trim()
-                    val after = rawReply.substring(match.range.last + 1).trim()
+                    val after = if (match.range.last + 1 < rawReply.length) {
+                        rawReply.substring(match.range.last + 1).trim()
+                    } else {
+                        ""
+                    }
                     if (before.isNotEmpty()) append(before)
                     if (after.isNotEmpty()) {
                         if (isNotEmpty()) append("\n\n")
                         append(after)
                     }
                 }.trim()
-                return prose to parsed
+                return stripResidualCodeForProjectChat(prose) to parsed
+            }
+        }
+
+        // Raw unfenced JSON project object containing "files", "path", and "content"
+        val rawJsonObjectStart = rawReply.indexOf('{')
+        if (rawJsonObjectStart >= 0) {
+            val tail = rawReply.substring(rawJsonObjectStart)
+            if (tail.contains("\"files\"") && tail.contains("\"path\"") && tail.contains("\"content\"")) {
+                val parsed = repairAndParseProjectJson(tail)
+                if (parsed != null && parsed.files.isNotEmpty()) {
+                    val before = rawReply.substring(0, rawJsonObjectStart).trim()
+                    return stripResidualCodeForProjectChat(before) to parsed
+                }
             }
         }
 
         // Fallback: detect multiple explicitly named code blocks (e.g., index.html / styles.css / app.js)
-        // OR a single complete standalone HTML document.
+        // OR a single complete standalone HTML document (even if unclosed).
         val fallbackResult = parseFallbackNamedFiles(rawReply)
         if (fallbackResult != null) {
-            return fallbackResult
+            return stripResidualCodeForProjectChat(fallbackResult.first) to fallbackResult.second
         }
 
         // Last-resort fallback: raw unfenced <!DOCTYPE html> ... </html> or <html> ... </html>
         val rawHtmlFallback = parseRawUnfencedHtml(rawReply)
         if (rawHtmlFallback != null) {
-            return rawHtmlFallback
+            return stripResidualCodeForProjectChat(rawHtmlFallback.first) to rawHtmlFallback.second
         }
         return rawReply to null
+    }
+
+    /**
+     * Strips any lingering fenced code blocks, raw `gtsacm_project` JSON fragments,
+     * or unfenced HTML documents from chat prose once a project ZIP card is attached.
+     */
+    fun stripResidualCodeForProjectChat(prose: String): String {
+        if (prose.isBlank()) return ""
+        var cleaned = prose
+        cleaned = PROJECT_BLOCK_REGEX.replace(cleaned, "")
+        cleaned = PROJECT_BLOCK_UNCLOSED_REGEX.replace(cleaned, "")
+        cleaned = GENERIC_CODE_BLOCK_REGEX.replace(cleaned, "")
+        cleaned = UNCLOSED_CODE_BLOCK_REGEX.replace(cleaned, "")
+        cleaned = Regex("(<!DOCTYPE\\s+html[\\s\\S]*?</html>|<html\\b[\\s\\S]*?</html>)", RegexOption.IGNORE_CASE)
+            .replace(cleaned, "")
+        cleaned = Regex("```[a-zA-Z0-9_+#.-]*").replace(cleaned, "")
+        cleaned = cleaned.lines()
+            .filterNot { line ->
+                val trimmed = line.trim().lowercase(Locale.ROOT)
+                trimmed.matches(
+                    Regex("^(?:\\*\\*|#+|\\d+[.)])?\\s*`?[a-z0-9_./-]+\\.(?:html|htm|css|js|mjs|ts|tsx|kt|java|xml|py|php|sql|json|kts|gradle)`?\\s*:?\\s*(?:\\*\\*)?$")
+                )
+            }
+            .joinToString("\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+        return cleaned
     }
 
     /**
@@ -333,21 +387,174 @@ object GtsacmAiProjectHelper {
         }.getOrNull()
     }
 
+    private fun repairAndParseProjectJson(rawJson: String): AiProjectBundle? {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return null
+
+        parseProjectJson(trimmed)?.let { return it }
+
+        // Trim any prose before first '{' or after last '}' and remove trailing commas
+        val firstBrace = trimmed.indexOf('{')
+        val lastBrace = trimmed.lastIndexOf('}')
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            val sliced = trimmed.substring(firstBrace, lastBrace + 1)
+                .replace(Regex(",\\s*([}\\]])"), "$1")
+            parseProjectJson(sliced)?.let { return it }
+        }
+
+        // Loose state-machine extractor for truncated or slightly malformed JSON containing "path" & "content"
+        return extractProjectBundleLoosely(trimmed)
+    }
+
+    private fun extractProjectBundleLoosely(rawJson: String): AiProjectBundle? {
+        val files = mutableListOf<AiProjectFile>()
+        val usedPaths = mutableSetOf<String>()
+        val pathRegex = Regex("\"path\"\\s*:\\s*\"([^\"]{1,160})\"")
+        val contentKeyRegex = Regex("\"content\"\\s*:\\s*\"")
+        val langRegex = Regex("\"language\"\\s*:\\s*\"([^\"]{1,40})\"")
+        val descRegex = Regex("\"description\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+
+        val pathMatches = pathRegex.findAll(rawJson).toList()
+        pathMatches.forEachIndexed { idx, pathMatch ->
+            val safePath = sanitizeRelativeFilePath(pathMatch.groupValues[1]) ?: return@forEachIndexed
+            val windowEnd = if (idx + 1 < pathMatches.size) pathMatches[idx + 1].range.first else rawJson.length
+            val objSlice = rawJson.substring(pathMatch.range.first, windowEnd)
+            val contentStartMatch = contentKeyRegex.find(objSlice) ?: return@forEachIndexed
+            val contentStart = contentStartMatch.range.last + 1
+            val decoded = decodeLooseJsonString(objSlice, contentStart)
+            if (decoded.isBlank()) return@forEachIndexed
+
+            val key = safePath.lowercase(Locale.ROOT)
+            if (usedPaths.add(key)) {
+                val lang = langRegex.find(objSlice)?.groupValues?.get(1)?.trim()
+                    ?.ifBlank { inferLanguageFromPath(safePath) }
+                    ?: inferLanguageFromPath(safePath)
+                val desc = descRegex.find(objSlice)?.groupValues?.get(1)?.let { unescapeJsonString(it) }.orEmpty()
+                files.add(AiProjectFile(path = safePath, content = decoded, language = lang, description = desc))
+            }
+        }
+
+        if (files.isEmpty()) return null
+
+        val nameMatch = Regex("\"name\"\\s*:\\s*\"([^\"]{1,80})\"").find(rawJson)
+        val typeMatch = Regex("\"type\"\\s*:\\s*\"([^\"]{1,30})\"").find(rawJson)
+        val nextStepsMatch = Regex("\"nextSteps\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"").find(rawJson)
+        val safeName = sanitizeFolderName(nameMatch?.groupValues?.get(1)?.trim().orEmpty().ifBlank { "gtsacm_project" })
+        val rawType = typeMatch?.groupValues?.get(1)?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val inferredType = when {
+            rawType.contains("web") || rawType.contains("html") || rawType.contains("site") -> "website"
+            rawType.contains("android") || rawType.contains("kotlin") -> "android"
+            files.any { it.path.endsWith(".html", ignoreCase = true) || it.path.endsWith(".htm", ignoreCase = true) } -> "website"
+            files.any { it.path.endsWith(".kt", ignoreCase = true) || it.path.endsWith("AndroidManifest.xml", ignoreCase = true) } -> "android"
+            else -> "software"
+        }
+        val normalizedFiles = if (inferredType == "website") autoSplitSingleHtmlIntoFiles(files) else files
+        return AiProjectBundle(
+            name = safeName,
+            type = inferredType,
+            files = normalizedFiles,
+            previewHtml = if (inferredType == "website") buildInlinedWebPreview(normalizedFiles) else null,
+            nextSteps = nextStepsMatch?.groupValues?.get(1)?.let { unescapeJsonString(it) }.orEmpty()
+        )
+    }
+
+    private fun decodeLooseJsonString(source: String, startIndex: Int): String {
+        val sb = StringBuilder()
+        var i = startIndex
+        while (i < source.length) {
+            val ch = source[i]
+            if (ch == '\\' && i + 1 < source.length) {
+                val next = source[i + 1]
+                when (next) {
+                    'n' -> { sb.append('\n'); i += 2 }
+                    'r' -> { sb.append('\r'); i += 2 }
+                    't' -> { sb.append('\t'); i += 2 }
+                    '"' -> { sb.append('"'); i += 2 }
+                    '\\' -> { sb.append('\\'); i += 2 }
+                    '/' -> { sb.append('/'); i += 2 }
+                    'u' -> {
+                        if (i + 5 < source.length) {
+                            val hex = source.substring(i + 2, i + 6)
+                            val code = hex.toIntOrNull(16)
+                            if (code != null) {
+                                sb.append(code.toChar())
+                                i += 6
+                            } else {
+                                sb.append(next); i += 2
+                            }
+                        } else {
+                            sb.append(next); i += 2
+                        }
+                    }
+                    else -> { sb.append(next); i += 2 }
+                }
+            } else if (ch == '"') {
+                // Only treat as string terminator if followed by whitespace + ',' / '}' / ']' or EOF
+                val lookAhead = source.substring(i + 1).trimStart()
+                if (lookAhead.isEmpty() || lookAhead[0] == ',' || lookAhead[0] == '}' || lookAhead[0] == ']') {
+                    break
+                }
+                // Likely an unescaped quote inside HTML/JS attribute; keep it and continue
+                sb.append(ch)
+                i += 1
+            } else {
+                sb.append(ch)
+                i += 1
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun unescapeJsonString(raw: String): String {
+        return decodeLooseJsonString("$raw\"", 0)
+    }
+
     private fun parseFallbackNamedFiles(rawReply: String): Pair<String, AiProjectBundle>? {
-        val matches = GENERIC_CODE_BLOCK_REGEX.findAll(rawReply).toList()
-        if (matches.isEmpty()) return null
+        val closedMatches = GENERIC_CODE_BLOCK_REGEX.findAll(rawReply).toList()
+        val allMatches = if (closedMatches.isNotEmpty()) {
+            val tailStart = closedMatches.last().range.last + 1
+            val tailUnclosed = if (tailStart < rawReply.length) {
+                UNCLOSED_CODE_BLOCK_REGEX.find(rawReply, startIndex = tailStart)
+            } else null
+            if (tailUnclosed != null) {
+                closedMatches + listOf(tailUnclosed)
+            } else {
+                closedMatches
+            }
+        } else {
+            val singleUnclosed = UNCLOSED_CODE_BLOCK_REGEX.find(rawReply)
+            if (singleUnclosed != null) listOf(singleUnclosed) else emptyList()
+        }
+        if (allMatches.isEmpty()) return null
 
         val fileNameRegex = Regex("([a-zA-Z0-9_./-]+\\.(?:html|htm|css|js|mjs|ts|tsx|jsx|json|kt|java|xml|kts|py|php|sql|md|txt|gradle))", RegexOption.IGNORE_CASE)
         val extracted = mutableListOf<AiProjectFile>()
         val usedPaths = mutableSetOf<String>()
 
-        matches.forEachIndexed { idx, match ->
-            val lang = match.groupValues[1].trim().lowercase(Locale.ROOT)
+        allMatches.forEachIndexed { idx, match ->
+            val infoHeader = match.groupValues[1].trim()
+            val headerTokens = infoHeader.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val rawLangToken = headerTokens.firstOrNull().orEmpty().lowercase(Locale.ROOT)
+            val lang = if (rawLangToken.contains('.')) {
+                inferLanguageFromPath(rawLangToken)
+            } else {
+                rawLangToken
+            }
             val code = match.groupValues[2].trimEnd('\r', '\n')
-            if (code.isBlank()) return@forEachIndexed
-            val lookbackStart = (match.range.first - 140).coerceAtLeast(0)
-            val beforeSnippet = rawReply.substring(lookbackStart, match.range.first)
-            val candidateName = fileNameRegex.findAll(beforeSnippet).lastOrNull()?.groupValues?.get(1)
+            if (code.isBlank() || rawLangToken == "gtsacm_project") return@forEachIndexed
+
+            // 1) Filename right in the fence info header (e.g. ```html index.html or ```index.html)
+            val headerFileName = fileNameRegex.find(infoHeader)?.groupValues?.get(1)
+            // 2) Filename in first 2 lines comment inside the snippet (e.g. <!-- index.html -->, /* styles.css */, // app.js)
+            val topLines = code.lineSequence().take(2).joinToString("\n")
+            val innerCommentFileName = fileNameRegex.find(topLines)?.groupValues?.get(1)
+            // 3) Filename in the 220-character lookback before the fence
+            val safeRangeStart = match.range.first.coerceIn(0, rawReply.length)
+            val lookbackStart = (safeRangeStart - 220).coerceAtLeast(0)
+            val beforeSnippet = rawReply.substring(lookbackStart, safeRangeStart)
+            val lookbackFileName = fileNameRegex.findAll(beforeSnippet).lastOrNull()?.groupValues?.get(1)
+
+            val candidateName = headerFileName ?: innerCommentFileName ?: lookbackFileName
             val path = sanitizeRelativeFilePath(candidateName.orEmpty())
                 ?: defaultFilenameForLang(lang, idx + 1)
             val key = path.lowercase(Locale.ROOT)
@@ -366,7 +573,9 @@ object GtsacmAiProjectHelper {
             (extracted[0].path.endsWith(".html", ignoreCase = true) || extracted[0].path.endsWith(".htm", ignoreCase = true)) &&
             (extracted[0].content.contains("<html", ignoreCase = true) ||
                 extracted[0].content.contains("<!doctype", ignoreCase = true) ||
-                extracted[0].content.contains("<body", ignoreCase = true))
+                extracted[0].content.contains("<body", ignoreCase = true) ||
+                extracted[0].content.contains("<style", ignoreCase = true) ||
+                extracted[0].content.contains("<div", ignoreCase = true))
 
         if (extracted.size < 2 && !isSingleStandaloneHtml) return null
 
@@ -381,20 +590,8 @@ object GtsacmAiProjectHelper {
             else -> "software"
         }
 
-        // Remove raw duplicated code blocks from the chat bubble prose so users see a clean explanation + clickable file cards.
-        val cleanedProse = GENERIC_CODE_BLOCK_REGEX.replace(rawReply, "")
-            .replace(Regex("\\n{3,}"), "\n\n")
-            .lines()
-            .filterNot { line ->
-                val trimmed = line.trim().lowercase(Locale.ROOT)
-                trimmed.matches(Regex("^(?:\\*\\*|#+|\\d+[.)])?\\s*`?[a-z0-9_./-]+\\.(?:html|htm|css|js|kt|java|xml|py|php|sql|json)`?\\s*:?\\s*(?:\\*\\*)?$"))
-            }
-            .joinToString("\n")
-            .replace(Regex("\\n{3,}"), "\n\n")
-            .trim()
-
         val finalFiles = if (isWeb) autoSplitSingleHtmlIntoFiles(extracted) else extracted
-        return cleanedProse to AiProjectBundle(
+        return stripResidualCodeForProjectChat(rawReply) to AiProjectBundle(
             name = "gtsacm_ai_project",
             type = type,
             files = finalFiles,

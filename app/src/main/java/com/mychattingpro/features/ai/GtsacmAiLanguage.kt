@@ -225,6 +225,40 @@ class GtsacmAiSettingsStore(context: Context) {
             .apply()
     }
 
+    fun loadQuotaStatus(): AiQuotaStatus? {
+        val exhaustedAt = prefs.getLong(KEY_QUOTA_EXHAUSTED_AT_MS, 0L)
+        val resetAt = prefs.getLong(KEY_QUOTA_RESET_AT_MS, 0L)
+        if (exhaustedAt <= 0L || resetAt <= 0L) return null
+        if (System.currentTimeMillis() >= resetAt) {
+            clearQuotaStatus()
+            return null
+        }
+        return AiQuotaStatus(
+            exhaustedAtMs = exhaustedAt,
+            resetAtMs = resetAt,
+            isDaily = prefs.getBoolean(KEY_QUOTA_IS_DAILY, false),
+            reason = prefs.getString(KEY_QUOTA_REASON, "").orEmpty()
+        )
+    }
+
+    fun saveQuotaStatus(status: AiQuotaStatus) {
+        prefs.edit()
+            .putLong(KEY_QUOTA_EXHAUSTED_AT_MS, status.exhaustedAtMs)
+            .putLong(KEY_QUOTA_RESET_AT_MS, status.resetAtMs)
+            .putBoolean(KEY_QUOTA_IS_DAILY, status.isDaily)
+            .putString(KEY_QUOTA_REASON, status.reason.take(200))
+            .apply()
+    }
+
+    fun clearQuotaStatus() {
+        prefs.edit()
+            .remove(KEY_QUOTA_EXHAUSTED_AT_MS)
+            .remove(KEY_QUOTA_RESET_AT_MS)
+            .remove(KEY_QUOTA_IS_DAILY)
+            .remove(KEY_QUOTA_REASON)
+            .apply()
+    }
+
     fun registerChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) {
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
@@ -243,5 +277,16 @@ class GtsacmAiSettingsStore(context: Context) {
         const val KEY_LAST_IS_CALL = "ai_last_is_call"
         const val KEY_LAST_IS_USER = "ai_last_is_user"
         const val KEY_LAST_STATUS = "ai_last_status"
+        const val KEY_QUOTA_EXHAUSTED_AT_MS = "ai_quota_exhausted_at_ms"
+        const val KEY_QUOTA_RESET_AT_MS = "ai_quota_reset_at_ms"
+        const val KEY_QUOTA_IS_DAILY = "ai_quota_is_daily"
+        const val KEY_QUOTA_REASON = "ai_quota_reason"
     }
 }
+
+data class AiQuotaStatus(
+    val exhaustedAtMs: Long,
+    val resetAtMs: Long,
+    val isDaily: Boolean = false,
+    val reason: String = ""
+)

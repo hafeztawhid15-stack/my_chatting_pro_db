@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -138,6 +139,7 @@ fun AiProjectCard(
         else -> Icons.Rounded.FolderZip
     }
     val totalLines = remember(normalizedBundle.files) { GtsacmAiProjectHelper.totalLineCount(normalizedBundle) }
+    val canPreview = remember(normalizedBundle) { GtsacmAiProjectHelper.hasWebPreview(normalizedBundle) }
     val zipSavedMsg = stringResource(R.string.gtsacm_ai_project_zip_saved)
     val zipFailedMsg = stringResource(R.string.gtsacm_ai_project_zip_failed)
 
@@ -197,9 +199,9 @@ fun AiProjectCard(
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.gtsacm_ai_project_ready_badge),
+                        text = stringResource(R.string.gtsacm_ai_project_zip_badge),
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
@@ -208,7 +210,7 @@ fun AiProjectCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-            // File-by-file explanation rows (every row clearly clickable to inspect its code)
+            // AI Studio-style quick file pin strip (exact filenames with pin icon)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = stringResource(R.string.gtsacm_ai_project_file_map_title),
@@ -216,6 +218,51 @@ fun AiProjectCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    normalizedBundle.files.forEachIndexed { idx, file ->
+                        val shortName = file.path.substringAfterLast('/')
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onOpenWorkspace(AiWorkspaceTab.CODE, idx) }
+                                .testTag("gtsacm_ai_project_pin_chip_$idx")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = shortName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Detailed file-by-file rows (every row clearly clickable to inspect its code)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 normalizedBundle.files.forEachIndexed { idx, file ->
                     val fileDesc = remember(file, isBengali) {
                         GtsacmAiProjectHelper.inferFileDescription(file, isBengali)
@@ -283,27 +330,59 @@ fun AiProjectCard(
                 }
             }
 
-            // Clean actions: Open Workspace, Quick ZIP Download, and Iterative Edit
-            OutlinedButton(
-                onClick = { onOpenWorkspace(AiWorkspaceTab.CODE, 0) },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("gtsacm_ai_project_open_workspace_btn")
+            // Clean primary actions: Live Preview (for website bundles) + Open Code Workspace
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Code,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.gtsacm_ai_project_open_workspace),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (canPreview) {
+                    Button(
+                        onClick = { onOpenWorkspace(AiWorkspaceTab.PREVIEW, 0) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("gtsacm_ai_project_card_preview_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.gtsacm_ai_project_top_preview_btn),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { onOpenWorkspace(AiWorkspaceTab.CODE, 0) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("gtsacm_ai_project_open_workspace_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Code,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (canPreview) {
+                            stringResource(R.string.gtsacm_ai_project_tab_code)
+                        } else {
+                            stringResource(R.string.gtsacm_ai_project_open_workspace)
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),

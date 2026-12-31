@@ -50,7 +50,10 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Report
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -106,6 +109,7 @@ import com.mychattingpro.features.ai.GtsacmAiSettingsStore
 import com.mychattingpro.features.common.ConversationActionModals
 import com.mychattingpro.features.common.ConversationActionsDropdownMenu
 import com.mychattingpro.features.common.ConversationMenuCallbacks
+import com.mychattingpro.features.common.LinkSafetyCheckerDialog
 import com.mychattingpro.features.common.NetworkStatusBanner
 import com.mychattingpro.features.common.PresenceBadge
 import com.mychattingpro.features.common.UserAvatar
@@ -195,6 +199,7 @@ fun ChatsScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showArchivedSection by remember { mutableStateOf(false) }
+    var showLinkCheckerDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(actionNotice) {
         actionNotice?.let {
@@ -234,6 +239,13 @@ fun ChatsScreen(
         networkModule = networkModule,
         language = language
     )
+
+    if (showLinkCheckerDialog) {
+        LinkSafetyCheckerDialog(
+            isBengali = language == AppLanguage.BENGALI,
+            onDismiss = { showLinkCheckerDialog = false }
+        )
+    }
 
     if (showClearCacheDialog) {
         AlertDialog(
@@ -512,6 +524,21 @@ fun ChatsScreen(
                             modifier = Modifier.testTag("menu_gtsacm_ai")
                         )
                         com.mychattingpro.features.common.ReliableMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Security,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            text = { Text(stringResource(R.string.link_checker_title)) },
+                            onClick = {
+                                menuExpanded = false
+                                showLinkCheckerDialog = true
+                            },
+                            modifier = Modifier.testTag("menu_link_checker")
+                        )
+                        com.mychattingpro.features.common.ReliableMenuItem(
                             text = { Text(stringResource(R.string.menu_clear_cache)) },
                             onClick = {
                                 menuExpanded = false
@@ -688,6 +715,64 @@ fun ChatsScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp)
         ) {
+            item(key = "link_safety_checker_entry") {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { showLinkCheckerDialog = true }
+                        .testTag("chats_link_checker_banner")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = CircleShape,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Security,
+                                    contentDescription = stringResource(R.string.link_checker_banner_title),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.link_checker_banner_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = stringResource(R.string.link_checker_banner_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             if (archivedConversations.isNotEmpty()) {
                 item(key = "archived_header") {
                     Surface(
