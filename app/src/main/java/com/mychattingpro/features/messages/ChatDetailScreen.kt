@@ -1829,7 +1829,8 @@ private fun MessageBubble(
                                     linkColor = if (isMine) ReadTickCyan else MaterialTheme.colorScheme.primary,
                                     style = MaterialTheme.typography.bodyMedium,
                                     onUrlClick = onUrlClick,
-                                    onPhoneClick = onPhoneClick
+                                    onPhoneClick = onPhoneClick,
+                                    onLongClick = onLongPress
                                 )
                             }
                         }
@@ -1937,7 +1938,8 @@ private fun MessageBubble(
                                     linkColor = if (isMine) ReadTickCyan else MaterialTheme.colorScheme.primary,
                                     style = MaterialTheme.typography.bodyMedium,
                                     onUrlClick = onUrlClick,
-                                    onPhoneClick = onPhoneClick
+                                    onPhoneClick = onPhoneClick,
+                                    onLongClick = onLongPress
                                 )
                             }
                         }
@@ -2076,7 +2078,8 @@ private fun MessageBubble(
                                 linkColor = if (isMine) ReadTickCyan else MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.bodyLarge,
                                 onUrlClick = onUrlClick,
-                                onPhoneClick = onPhoneClick
+                                onPhoneClick = onPhoneClick,
+                                onLongClick = onLongPress
                             )
                         }
                     }

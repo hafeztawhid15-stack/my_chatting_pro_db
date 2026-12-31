@@ -96,28 +96,62 @@ data class AiModelOption(
     val id: String,
     val shortLabel: String,
     val displayName: String,
-    val categoryLabel: String
+    val categoryLabel: String,
+    val shortLabelRes: Int,
+    val displayNameRes: Int,
+    val descriptionRes: Int
 ) {
     companion object {
-        val DEFAULT = AiModelOption(
-            id = "gemini-3.8-flash",
-            shortLabel = "GTSACM 3.8",
-            displayName = "GTSACM 3.8 Flash",
-            categoryLabel = "Smart & Fast"
+        const val ID_FAST = "fast"
+        const val ID_ULTRA_FAST = "ultra_fast"
+        const val ID_MEGA_FAST = "mega_fast"
+
+        val FAST = AiModelOption(
+            id = ID_FAST,
+            shortLabel = "Fast",
+            displayName = "Fast",
+            categoryLabel = "Smart & Fast",
+            shortLabelRes = com.example.R.string.gtsacm_ai_model_fast_name,
+            displayNameRes = com.example.R.string.gtsacm_ai_model_fast_name,
+            descriptionRes = com.example.R.string.gtsacm_ai_model_fast_desc
         )
 
+        val ULTRA_FAST = AiModelOption(
+            id = ID_ULTRA_FAST,
+            shortLabel = "Ultra Fast",
+            displayName = "Ultra Fast",
+            categoryLabel = "Extra Fast",
+            shortLabelRes = com.example.R.string.gtsacm_ai_model_ultra_fast_name,
+            displayNameRes = com.example.R.string.gtsacm_ai_model_ultra_fast_name,
+            descriptionRes = com.example.R.string.gtsacm_ai_model_ultra_fast_desc
+        )
+
+        val MEGA_FAST = AiModelOption(
+            id = ID_MEGA_FAST,
+            shortLabel = "Mega Fast",
+            displayName = "Mega Fast",
+            categoryLabel = "Max Speed",
+            shortLabelRes = com.example.R.string.gtsacm_ai_model_mega_fast_name,
+            displayNameRes = com.example.R.string.gtsacm_ai_model_mega_fast_name,
+            descriptionRes = com.example.R.string.gtsacm_ai_model_mega_fast_desc
+        )
+
+        val DEFAULT = FAST
+
         val ALL_MODELS: List<AiModelOption> = listOf(
-            AiModelOption("gemini-3.8-flash", "GTSACM 3.8", "GTSACM 3.8 Flash", "Smart & Fast"),
-            AiModelOption("gemini-3.7-flash", "GTSACM 3.7", "GTSACM 3.7 Flash", "Coding & Chat"),
-            AiModelOption("gemini-3.6-flash", "GTSACM 3.6", "GTSACM 3.6 Flash", "Balanced"),
-            AiModelOption("gemini-3.5-flash-lite", "GTSACM Lite", "GTSACM 3.5 Lite", "Ultra Fast"),
-            AiModelOption("gemini-4-hydrogen", "GTSACM 4H", "GTSACM 4 Hydrogen", "Deep Logic"),
-            AiModelOption("gemini-flash-latest", "GTSACM Auto", "GTSACM Latest", "Auto Update")
+            FAST,
+            ULTRA_FAST,
+            MEGA_FAST
         )
 
         fun fromId(id: String?): AiModelOption {
-            val cleaned = id?.trim().orEmpty()
-            return ALL_MODELS.firstOrNull { it.id == cleaned } ?: DEFAULT
+            val cleaned = id?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            return when (cleaned) {
+                ID_FAST, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-2.5-flash" -> FAST
+                ID_ULTRA_FAST, "gemini-3.5-flash-lite", "gemini-2.5-flash-lite" -> ULTRA_FAST
+                ID_MEGA_FAST, "gemini-4-hydrogen", "gemini-flash-latest" -> MEGA_FAST
+                else -> DEFAULT
+            }
         }
     }
 }

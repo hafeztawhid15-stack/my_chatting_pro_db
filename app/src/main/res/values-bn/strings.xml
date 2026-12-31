@@ -1010,5 +1010,11 @@
     <string name="dialpad_ok_btn">ওকে</string>
     <string name="dialpad_open_failed">ডায়াল পেড খোলা যায়নি</string>
     <string name="action_close">বন্ধ করুন</string>
+    <string name="gtsacm_ai_model_fast_name">ফাস্ট</string>
+    <string name="gtsacm_ai_model_fast_desc">স্মার্ট, নির্ভুল ও দ্রুত উত্তর</string>
+    <string name="gtsacm_ai_model_ultra_fast_name">আল্ট্রাফাস্ট</string>
+    <string name="gtsacm_ai_model_ultra_fast_desc">আরও দ্রুত হালকা ও ঝটপট উত্তর</string>
+    <string name="gtsacm_ai_model_mega_fast_name">মেগা ফাস্ট</string>
+    <string name="gtsacm_ai_model_mega_fast_desc">সর্বোচ্চ গতি ও শক্তিশালী ব্যাকআপ</string>
     <string name="owner_reports_auto_cleanup_note">সমাধান বা বাতিল করা রিপোর্ট ৩ দিন পর অটো-রিমুভ হবে। সাসপেন্ড থাকা অ্যাকাউন্টের রিপোর্ট ঠিক না করা পর্যন্ত জমা থাকবে।</string>
 </resources>

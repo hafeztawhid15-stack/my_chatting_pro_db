@@ -1010,5 +1010,11 @@
     <string name="dialpad_ok_btn">OK</string>
     <string name="dialpad_open_failed">Could not open dial pad</string>
     <string name="action_close">Close</string>
+    <string name="gtsacm_ai_model_fast_name">Fast</string>
+    <string name="gtsacm_ai_model_fast_desc">Smart, accurate &amp; fast replies</string>
+    <string name="gtsacm_ai_model_ultra_fast_name">Ultra Fast</string>
+    <string name="gtsacm_ai_model_ultra_fast_desc">Extra quick lightweight replies</string>
+    <string name="gtsacm_ai_model_mega_fast_name">Mega Fast</string>
+    <string name="gtsacm_ai_model_mega_fast_desc">Maximum speed with smart backup</string>
     <string name="owner_reports_auto_cleanup_note">Resolved or dismissed reports auto-remove after 3 days. Reports for suspended accounts stay saved until restored.</string>
 </resources>

@@ -1000,7 +1000,7 @@ fun GtsacmAiChatScreen(
                                 modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)
                             ) {
                                 Text(
-                                    text = selectedModel.shortLabel,
+                                    text = stringResource(selectedModel.shortLabelRes),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1009,7 +1009,7 @@ fun GtsacmAiChatScreen(
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.ArrowDropDown,
-                                    contentDescription = selectedModel.displayName,
+                                    contentDescription = stringResource(selectedModel.displayNameRes),
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -1029,7 +1029,7 @@ fun GtsacmAiChatScreen(
                                     text = {
                                         Column {
                                             Text(
-                                                text = option.displayName,
+                                                text = stringResource(option.displayNameRes),
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                                 color = if (isActive) {
@@ -1040,7 +1040,7 @@ fun GtsacmAiChatScreen(
                                                 maxLines = 1
                                             )
                                             Text(
-                                                text = option.categoryLabel,
+                                                text = stringResource(option.descriptionRes),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1

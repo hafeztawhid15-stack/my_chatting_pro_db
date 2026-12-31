@@ -3,6 +3,9 @@ package com.mychattingpro.features.common
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,16 +44,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -60,9 +69,48 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 
+private const val TAG_URL = "interactive_url"
+private const val TAG_PHONE = "interactive_phone"
+
+private fun findInteractiveTargetAt(
+    layout: TextLayoutResult,
+    annotated: AnnotatedString,
+    position: Offset
+): Pair<String, String>? {
+    if (annotated.isEmpty() || layout.layoutInput.text != annotated) return null
+    if (position.y < 0f || position.y > layout.size.height.toFloat()) return null
+    val line = layout.getLineForVerticalPosition(position.y)
+    if (position.y < layout.getLineTop(line) || position.y > layout.getLineBottom(line)) {
+        return null
+    }
+    if (position.x < layout.getLineLeft(line) || position.x > layout.getLineRight(line)) {
+        return null
+    }
+    val rawOffset = layout.getOffsetForPosition(position)
+    val candidates = listOfNotNull(
+        rawOffset.takeIf { it in 0 until annotated.length },
+        (rawOffset - 1).takeIf { it in 0 until annotated.length }
+    )
+    for (offset in candidates) {
+        val box = layout.getBoundingBox(offset)
+        if (position.x >= box.left - 4f && position.x <= box.right + 4f &&
+            position.y >= box.top - 4f && position.y <= box.bottom + 4f
+        ) {
+            annotated.getStringAnnotations(TAG_URL, offset, offset + 1).firstOrNull()?.let {
+                return TAG_URL to it.item
+            }
+            annotated.getStringAnnotations(TAG_PHONE, offset, offset + 1).firstOrNull()?.let {
+                return TAG_PHONE to it.item
+            }
+        }
+    }
+    return null
+}
+
 /**
  * Renders chat message text with clickable URLs (opens directly when safe, warns if suspicious/fake)
  * and clickable phone numbers (opens confirmation popup before launching dialpad).
+ * Preserves long-press behavior on both links and phone numbers so the message action sheet opens reliably.
  */
 @Composable
 fun InteractiveMessageText(
@@ -72,6 +120,7 @@ fun InteractiveMessageText(
     style: TextStyle,
     onUrlClick: (String) -> Unit,
     onPhoneClick: (String) -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val tokens = remember(text) { LinkAndPhoneSafetyHelper.parseMessageInteractiveTokens(text) }
@@ -89,53 +138,100 @@ fun InteractiveMessageText(
         return
     }
 
-    val linkStyles = remember(linkColor) {
-        TextLinkStyles(
-            style = SpanStyle(
-                color = linkColor,
-                textDecoration = TextDecoration.Underline,
-                fontWeight = FontWeight.Medium
-            )
+    val linkSpanStyle = remember(linkColor) {
+        SpanStyle(
+            color = linkColor,
+            textDecoration = TextDecoration.Underline,
+            fontWeight = FontWeight.Medium
         )
     }
 
-    val annotated = remember(tokens, linkStyles) {
+    val annotated = remember(tokens, linkSpanStyle) {
         buildAnnotatedString {
             tokens.forEach { token ->
                 when (token) {
                     is MessageToken.Plain -> append(token.text)
                     is MessageToken.Url -> {
-                        pushLink(
-                            LinkAnnotation.Clickable(
-                                tag = "url_${token.url}",
-                                styles = linkStyles,
-                                linkInteractionListener = { onUrlClick(token.url) }
-                            )
-                        )
+                        val start = length
+                        pushStyle(linkSpanStyle)
                         append(token.display)
                         pop()
+                        addStringAnnotation(
+                            tag = TAG_URL,
+                            annotation = token.url,
+                            start = start,
+                            end = length
+                        )
                     }
                     is MessageToken.Phone -> {
-                        pushLink(
-                            LinkAnnotation.Clickable(
-                                tag = "phone_${token.dialNumber}",
-                                styles = linkStyles,
-                                linkInteractionListener = { onPhoneClick(token.dialNumber) }
-                            )
-                        )
+                        val start = length
+                        pushStyle(linkSpanStyle)
                         append(token.display)
                         pop()
+                        addStringAnnotation(
+                            tag = TAG_PHONE,
+                            annotation = token.dialNumber,
+                            start = start,
+                            end = length
+                        )
                     }
                 }
             }
         }
     }
 
+    val currentOnUrlClick by rememberUpdatedState(onUrlClick)
+    val currentOnPhoneClick by rememberUpdatedState(onPhoneClick)
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val hapticFeedback = LocalHapticFeedback.current
+    var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
     Text(
         text = annotated,
         color = color,
         style = style,
-        modifier = modifier
+        onTextLayout = { layoutResult = it },
+        modifier = modifier.pointerInput(annotated) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val layout = layoutResult ?: return@awaitEachGesture
+                val target = findInteractiveTargetAt(layout, annotated, down.position)
+                    ?: return@awaitEachGesture
+
+                // Consume down only when hitting a link/phone so parent combinedClickable
+                // does not double-fire long-press or open media on tap.
+                down.consume()
+
+                val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                val isLongPress = try {
+                    val up = withTimeout(longPressTimeout) {
+                        waitForUpOrCancellation()
+                    }
+                    if (up != null) {
+                        up.consume()
+                        when (target.first) {
+                            TAG_URL -> currentOnUrlClick(target.second)
+                            TAG_PHONE -> currentOnPhoneClick(target.second)
+                        }
+                    }
+                    false
+                } catch (_: PointerEventTimeoutCancellationException) {
+                    true
+                }
+
+                if (isLongPress) {
+                    currentOnLongClick?.let { handler ->
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        handler()
+                    }
+                    // Consume remaining events until release so lifting the finger doesn't trigger a click.
+                    do {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+        }
     )
 }
 

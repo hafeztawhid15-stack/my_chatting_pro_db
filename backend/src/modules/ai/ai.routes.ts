@@ -1415,18 +1415,18 @@ aiRoutes.post(
 
     appendContentTurn('user', userParts);
 
-    const ALLOWED_GEMINI_MODELS = [
-      'gemini-3.8-flash',
-      'gemini-3.7-flash',
-      'gemini-3.6-flash',
-      'gemini-3.5-flash-lite',
-      'gemini-4-hydrogen',
-      'gemini-flash-latest',
-    ] as const;
-    const requestedModelRaw = typeof body.model === 'string' ? body.model.trim() : '';
-    const requestedModel = (ALLOWED_GEMINI_MODELS as readonly string[]).includes(requestedModelRaw)
-      ? requestedModelRaw
-      : '';
+    const requestedModelRaw = typeof body.model === 'string' ? body.model.trim().toLowerCase() : '';
+    const modelTier: 'fast' | 'ultra_fast' | 'mega_fast' =
+      requestedModelRaw === 'ultra_fast' ||
+      requestedModelRaw === 'gemini-3.5-flash-lite' ||
+      requestedModelRaw === 'gemini-2.5-flash-lite'
+        ? 'ultra_fast'
+        : requestedModelRaw === 'mega_fast' ||
+            requestedModelRaw === 'gemini-flash-latest' ||
+            requestedModelRaw === 'gemini-4-hydrogen'
+          ? 'mega_fast'
+          : 'fast';
+
     const rawConfiguredModel = c.env.GEMINI_MODEL?.trim() ?? '';
     const isRetiredModel = (m: string): boolean =>
       m.startsWith('gemini-2.0-') || m.startsWith('gemini-1.5-') || m.startsWith('gemini-1.0-');
@@ -1435,27 +1435,55 @@ aiRoutes.post(
       : '';
     const isProjectBuild =
       mode === 'chat' && (isEditingExistingProject || isProjectBuildPrompt(message));
-    const orderedModels = isProjectBuild
-      ? [
-          requestedModel && requestedModel !== 'gemini-3.5-flash-lite' ? requestedModel : '',
-          configuredModel && configuredModel !== 'gemini-3.5-flash-lite' ? configuredModel : '',
-          'gemini-3.8-flash',
-          'gemini-3.7-flash',
-          'gemini-flash-latest',
-          'gemini-3.6-flash',
-          'gemini-4-hydrogen',
-          'gemini-3.5-flash-lite',
-        ]
-      : [
-          requestedModel,
-          'gemini-3.5-flash-lite',
-          configuredModel,
-          'gemini-flash-latest',
-          'gemini-3.8-flash',
-          'gemini-3.7-flash',
-          'gemini-3.6-flash',
-          'gemini-4-hydrogen',
-        ];
+
+    const orderedModels: string[] = isProjectBuild
+      ? modelTier === 'mega_fast'
+        ? [
+            'gemini-flash-latest',
+            'gemini-2.5-flash',
+            configuredModel,
+            'gemini-3.8-flash',
+            'gemini-3.7-flash',
+            'gemini-3.5-flash-lite',
+            'gemini-2.5-flash-lite',
+          ]
+        : [
+            'gemini-3.8-flash',
+            'gemini-flash-latest',
+            'gemini-2.5-flash',
+            configuredModel,
+            'gemini-3.7-flash',
+            'gemini-3.5-flash-lite',
+            'gemini-2.5-flash-lite',
+          ]
+      : modelTier === 'ultra_fast'
+        ? [
+            'gemini-3.5-flash-lite',
+            'gemini-2.5-flash-lite',
+            'gemini-flash-latest',
+            'gemini-2.5-flash',
+            configuredModel,
+            'gemini-3.8-flash',
+          ]
+        : modelTier === 'mega_fast'
+          ? [
+              'gemini-flash-latest',
+              'gemini-2.5-flash',
+              'gemini-3.8-flash',
+              configuredModel,
+              'gemini-3.5-flash-lite',
+              'gemini-2.5-flash-lite',
+            ]
+          : [
+              'gemini-3.8-flash',
+              'gemini-flash-latest',
+              'gemini-2.5-flash',
+              configuredModel,
+              'gemini-3.7-flash',
+              'gemini-3.5-flash-lite',
+              'gemini-2.5-flash-lite',
+            ];
+
     const allCandidateModels = Array.from(
       new Set(orderedModels.filter((m): m is string => Boolean(m && m.length > 0)))
     );
@@ -1867,20 +1895,41 @@ aiRoutes.post(
     const hedgeModel =
       candidateModels.length > 1
         ? isProjectBuild
-          ? candidateModels.find((m) => m !== primaryModel && m !== 'gemini-3.5-flash-lite') ??
-            candidateModels[1]
-          : candidateModels.find((m) => m !== primaryModel && m === 'gemini-3.5-flash-lite') ??
-            candidateModels[1]
+          ? candidateModels.find(
+              (m) =>
+                m !== primaryModel &&
+                m !== 'gemini-3.5-flash-lite' &&
+                m !== 'gemini-2.5-flash-lite'
+            ) ?? candidateModels[1]
+          : modelTier === 'mega_fast'
+            ? candidateModels.find((m) => m !== primaryModel) ?? candidateModels[1]
+            : candidateModels.find(
+                (m) =>
+                  m !== primaryModel &&
+                  (m === 'gemini-3.5-flash-lite' || m === 'gemini-2.5-flash-lite')
+              ) ?? candidateModels[1]
         : undefined;
     const hedgeDelayMs = isCallMode
-      ? 1_800
+      ? modelTier === 'mega_fast'
+        ? 1_000
+        : 1_600
       : isProjectBuild
-        ? 26_000
+        ? modelTier === 'mega_fast'
+          ? 20_000
+          : 26_000
         : wantsSearchOrMaps
-          ? 5_500
+          ? modelTier === 'mega_fast'
+            ? 3_200
+            : 5_000
           : isComplexReasoning
-            ? 3_800
-            : 2_000;
+            ? modelTier === 'mega_fast'
+              ? 2_200
+              : 3_500
+            : modelTier === 'mega_fast'
+              ? 1_100
+              : modelTier === 'ultra_fast'
+                ? 1_500
+                : 2_200;
 
     const triedModels = new Set<string>();
     if (primaryModel && hedgeModel) {
