@@ -123,24 +123,36 @@ fun MediaViewerScreen(
     var isDeleting by remember { mutableStateOf(false) }
     var deleteStep by remember { mutableStateOf(ViewerDeleteStep.NONE) }
 
-    fun streamDownloadToFile(url: String, target: File): Boolean {
-        val temp = File(target.parentFile, "${target.name}.dl.tmp")
+    fun streamDownloadToFile(url: String, target: File, expectVideo: Boolean = isVideo): Boolean {
+        target.parentFile?.mkdirs()
+        val temp = File(target.parentFile, "${target.name}.${UUID.randomUUID()}.dl.tmp")
         return runCatching {
+            var writtenBytes = 0L
+            var expectedBytes = -1L
             networkModule.okHttpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                if (!response.isSuccessful) return false
+                // Never commit non-200 responses (e.g. partial 206 chunks or error pages) as a complete cached file
+                if (response.code != 200) return false
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if (expectVideo && (contentType.contains("text/html") || contentType.contains("application/json"))) {
+                    return false
+                }
                 val body = response.body ?: return false
+                expectedBytes = body.contentLength()
                 body.byteStream().use { input ->
                     FileOutputStream(temp).use { output ->
                         val buffer = ByteArray(32 * 1024)
                         var read: Int
                         while (input.read(buffer).also { read = it } != -1) {
                             output.write(buffer, 0, read)
+                            writtenBytes += read
                         }
                         output.flush()
                     }
                 }
             }
-            if (temp.exists() && temp.length() > 0L) {
+            val minBytes = if (expectVideo) 256L else 1L
+            val lengthComplete = expectedBytes <= 0L || writtenBytes >= expectedBytes
+            if (temp.exists() && writtenBytes >= minBytes && lengthComplete) {
                 if (target.exists()) target.delete()
                 if (!temp.renameTo(target)) {
                     temp.copyTo(target, overwrite = true)
@@ -348,8 +360,9 @@ fun MediaViewerScreen(
         isResolvingVideo = true
         errorMessage = null
 
+        val targetCacheFile = OfflineMediaCache.videoFile(context, mediaId)
         val cachedVideoFile = withContext(Dispatchers.IO) {
-            OfflineMediaCache.findVideoFile(context, mediaId)
+            OfflineMediaCache.findVideoFile(context, mediaId)?.takeIf { it.length() > 256L }
         }
         if (cachedVideoFile != null && retryTrigger == 0) {
             videoPlaybackUri = Uri.fromFile(cachedVideoFile)
@@ -357,41 +370,50 @@ fun MediaViewerScreen(
             return@LaunchedEffect
         }
 
-        val targetCacheFile = OfflineMediaCache.videoFile(context, mediaId)
-        val signedRes = messageRepository.getSignedMediaUrl(mediaId)
-        val signed = signedRes.getOrNull()
-        if (!signed.isNullOrBlank() && retryTrigger == 0) {
-            videoPlaybackUri = Uri.parse(signed)
-            isResolvingVideo = false
-            // Cache the video in the background so future offline opens play immediately
-            launch(Dispatchers.IO) {
-                if (!targetCacheFile.exists() || targetCacheFile.length() <= 0L) {
-                    val saved = streamDownloadToFile(signed, targetCacheFile) ||
-                        streamDownloadToFile(networkModule.mediaContentUrl(mediaId), targetCacheFile)
-                    if (saved) {
-                        runCatching {
-                            MediaUploadHelper.getOrExtractVideoThumbnailForMessage(
-                                context = context,
-                                mediaId = mediaId,
-                                localUri = Uri.fromFile(targetCacheFile).toString(),
-                                okHttpClient = null,
-                                authenticatedMediaUrl = null
-                            )
+        if (retryTrigger == 0) {
+            val signed = messageRepository.getSignedMediaUrl(mediaId).getOrNull()
+            if (!signed.isNullOrBlank()) {
+                videoPlaybackUri = Uri.parse(signed)
+                isResolvingVideo = false
+                // Cache the video in the background using a unique temp file so future offline opens play immediately
+                launch(Dispatchers.IO) {
+                    if (!targetCacheFile.exists() || targetCacheFile.length() <= 256L) {
+                        val saved = streamDownloadToFile(signed, targetCacheFile, expectVideo = true) ||
+                            streamDownloadToFile(networkModule.mediaContentUrl(mediaId), targetCacheFile, expectVideo = true)
+                        if (saved) {
+                            runCatching {
+                                MediaUploadHelper.getOrExtractVideoThumbnailForMessage(
+                                    context = context,
+                                    mediaId = mediaId,
+                                    localUri = Uri.fromFile(targetCacheFile).toString(),
+                                    okHttpClient = null,
+                                    authenticatedMediaUrl = null
+                                )
+                            }
                         }
                     }
                 }
+                return@LaunchedEffect
             }
-            return@LaunchedEffect
+        } else {
+            // Retry path: purge any potentially corrupt/partial local copy before re-downloading
+            withContext(Dispatchers.IO) {
+                if (targetCacheFile.exists()) targetCacheFile.delete()
+            }
         }
 
-        // Fallback: stream/download via authenticated OkHttp client (carries JWT & Private unlock token)
+        // Reliable fallback: prefer authenticated direct API stream first (carries JWT & Private unlock token),
+        // then fall back to a freshly issued signed storage URL.
         val downloadedUri = withContext(Dispatchers.IO) {
-            val url = signed ?: networkModule.mediaContentUrl(mediaId)
-            if (streamDownloadToFile(url, targetCacheFile)) {
-                Uri.fromFile(targetCacheFile)
-            } else {
-                null
+            val directUrl = networkModule.mediaContentUrl(mediaId)
+            if (streamDownloadToFile(directUrl, targetCacheFile, expectVideo = true)) {
+                return@withContext Uri.fromFile(targetCacheFile)
             }
+            val freshSigned = messageRepository.getSignedMediaUrl(mediaId).getOrNull()
+            if (!freshSigned.isNullOrBlank() && streamDownloadToFile(freshSigned, targetCacheFile, expectVideo = true)) {
+                return@withContext Uri.fromFile(targetCacheFile)
+            }
+            null
         }
 
         isResolvingVideo = false
@@ -507,8 +529,13 @@ fun MediaViewerScreen(
                         ExoVideoPlayer(
                             uri = videoPlaybackUri!!,
                             onFallbackRequired = {
-                                // Switch from remote signed URL to authenticated download fallback on player failure
-                                if (videoPlaybackUri?.scheme != "file") {
+                                // Automatically recover from either a failed signed stream or a corrupted local cache file once
+                                if (retryTrigger < 2) {
+                                    if (videoPlaybackUri?.scheme == "file") {
+                                        runCatching {
+                                            videoPlaybackUri?.path?.let { File(it).delete() }
+                                        }
+                                    }
                                     retryTrigger++
                                 } else {
                                     errorMessage = context.getString(R.string.video_playback_error)
@@ -667,6 +694,8 @@ private fun ExoVideoPlayer(
     val player = remember(uri) {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
         val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))

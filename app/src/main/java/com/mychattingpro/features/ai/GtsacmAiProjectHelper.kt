@@ -84,7 +84,154 @@ object GtsacmAiProjectHelper {
         if (fallbackResult != null) {
             return fallbackResult
         }
+
+        // Last-resort fallback: raw unfenced <!DOCTYPE html> ... </html> or <html> ... </html>
+        val rawHtmlFallback = parseRawUnfencedHtml(rawReply)
+        if (rawHtmlFallback != null) {
+            return rawHtmlFallback
+        }
         return rawReply to null
+    }
+
+    /**
+     * Automatically splits a single monolithic HTML file containing inline `<style>` and/or `<script>`
+     * blocks into separate `index.html`, `styles.css`, and `app.js` files so users always get
+     * clear clickable file pins and a proper multi-file ZIP package.
+     */
+    fun ensureMultiFileBundle(bundle: AiProjectBundle): AiProjectBundle {
+        val splitFiles = autoSplitSingleHtmlIntoFiles(bundle.files)
+        if (splitFiles === bundle.files || splitFiles.size == bundle.files.size) {
+            return bundle
+        }
+        val preview = buildInlinedWebPreview(splitFiles) ?: bundle.previewHtml
+        return bundle.copy(
+            type = "website",
+            files = splitFiles,
+            previewHtml = preview
+        )
+    }
+
+    fun autoSplitSingleHtmlIntoFiles(files: List<AiProjectFile>): List<AiProjectFile> {
+        if (files.size != 1) return files
+        val single = files[0]
+        val isHtml = single.path.endsWith(".html", ignoreCase = true) ||
+            single.path.endsWith(".htm", ignoreCase = true)
+        if (!isHtml) return files
+
+        val cssParts = mutableListOf<String>()
+        val jsParts = mutableListOf<String>()
+        var html = single.content
+
+        val styleRegex = Regex("<style\\b[^>]*>([\\s\\S]*?)</style>", RegexOption.IGNORE_CASE)
+        val hasStyles = styleRegex.containsMatchIn(html)
+        if (hasStyles) {
+            html = styleRegex.replace(html) { match ->
+                val css = match.groupValues[1].trim()
+                if (css.length >= 12) {
+                    cssParts.add(css)
+                    ""
+                } else {
+                    match.value
+                }
+            }
+        }
+
+        val inlineScriptRegex = Regex("<script\\b([^>]*)>([\\s\\S]*?)</script>", RegexOption.IGNORE_CASE)
+        val srcAttrRegex = Regex("\\bsrc\\s*=", RegexOption.IGNORE_CASE)
+        val typeJsonRegex = Regex("\\btype\\s*=\\s*[\"']application/(?:ld\\+)?json[\"']", RegexOption.IGNORE_CASE)
+        html = inlineScriptRegex.replace(html) { match ->
+            val attrs = match.groupValues[1]
+            val body = match.groupValues[2].trim()
+            if (srcAttrRegex.containsMatchIn(attrs) || typeJsonRegex.containsMatchIn(attrs) || body.length < 12) {
+                match.value
+            } else {
+                jsParts.add(body)
+                ""
+            }
+        }
+
+        if (cssParts.isEmpty() && jsParts.isEmpty()) {
+            return files
+        }
+
+        val combinedCss = cssParts.joinToString("\n\n").trim()
+        val combinedJs = jsParts.joinToString("\n\n").trim()
+        val htmlName = if (single.path.contains('/')) single.path else "index.html"
+
+        // Inject clean relative links into the split HTML so both Live Preview and local unzip work natively
+        if (combinedCss.isNotEmpty() && !html.contains("href=\"styles.css\"", ignoreCase = true) && !html.contains("href='styles.css'", ignoreCase = true)) {
+            val headClose = Regex("</head>", RegexOption.IGNORE_CASE).find(html)
+            html = if (headClose != null) {
+                html.replaceRange(headClose.range, "    <link rel=\"stylesheet\" href=\"styles.css\">\n</head>")
+            } else {
+                "<link rel=\"stylesheet\" href=\"styles.css\">\n$html"
+            }
+        }
+        if (combinedJs.isNotEmpty() && !html.contains("src=\"app.js\"", ignoreCase = true) && !html.contains("src='app.js'", ignoreCase = true)) {
+            val bodyClose = Regex("</body>", RegexOption.IGNORE_CASE).find(html)
+            html = if (bodyClose != null) {
+                html.replaceRange(bodyClose.range, "    <script src=\"app.js\"></script>\n</body>")
+            } else {
+                "$html\n<script src=\"app.js\"></script>"
+            }
+        }
+        html = html.replace(Regex("\\n{3,}"), "\n\n").trim()
+
+        val result = mutableListOf(
+            AiProjectFile(
+                path = htmlName,
+                content = html,
+                language = "html",
+                description = single.description
+            )
+        )
+        if (combinedCss.isNotEmpty()) {
+            result.add(
+                AiProjectFile(
+                    path = "styles.css",
+                    content = combinedCss,
+                    language = "css"
+                )
+            )
+        }
+        if (combinedJs.isNotEmpty()) {
+            result.add(
+                AiProjectFile(
+                    path = "app.js",
+                    content = combinedJs,
+                    language = "javascript"
+                )
+            )
+        }
+        return result
+    }
+
+    private fun parseRawUnfencedHtml(rawReply: String): Pair<String, AiProjectBundle>? {
+        val docMatch = Regex("(<!DOCTYPE\\s+html[\\s\\S]*?</html>|<html\\b[\\s\\S]*?</html>)", RegexOption.IGNORE_CASE)
+            .find(rawReply) ?: return null
+        val rawHtml = docMatch.value.trim()
+        if (rawHtml.length < 80) return null
+
+        val prose = buildString {
+            val before = rawReply.substring(0, docMatch.range.first).trim()
+            val after = rawReply.substring(docMatch.range.last + 1).trim()
+            if (before.isNotEmpty()) append(before)
+            if (after.isNotEmpty()) {
+                if (isNotEmpty()) append("\n\n")
+                append(after)
+            }
+        }.trim()
+
+        val splitFiles = autoSplitSingleHtmlIntoFiles(
+            listOf(AiProjectFile(path = "index.html", content = rawHtml, language = "html"))
+        )
+        return prose to AiProjectBundle(
+            name = "gtsacm_website",
+            type = "website",
+            files = splitFiles,
+            previewHtml = buildInlinedWebPreview(splitFiles),
+            nextSteps = ""
+        )
     }
 
     /**
@@ -165,12 +312,13 @@ object GtsacmAiProjectHelper {
                 else -> "software"
             }
 
+            val normalizedFiles = if (inferredType == "website") autoSplitSingleHtmlIntoFiles(files) else files
             val rawPreview = elem["previewHtml"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf {
                 it.isNotEmpty() && !it.equals("null", ignoreCase = true)
             }
             val builtPreview = when {
                 rawPreview != null -> ensureHtmlDocumentWrapper(rawPreview)
-                inferredType == "website" -> buildInlinedWebPreview(files)
+                inferredType == "website" -> buildInlinedWebPreview(normalizedFiles)
                 else -> null
             }
 
@@ -178,7 +326,7 @@ object GtsacmAiProjectHelper {
             AiProjectBundle(
                 name = safeName,
                 type = inferredType,
-                files = files,
+                files = normalizedFiles,
                 previewHtml = builtPreview,
                 nextSteps = nextSteps
             )
@@ -245,11 +393,12 @@ object GtsacmAiProjectHelper {
             .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
 
+        val finalFiles = if (isWeb) autoSplitSingleHtmlIntoFiles(extracted) else extracted
         return cleanedProse to AiProjectBundle(
             name = "gtsacm_ai_project",
             type = type,
-            files = extracted,
-            previewHtml = if (isWeb) buildInlinedWebPreview(extracted) else null,
+            files = finalFiles,
+            previewHtml = if (isWeb) buildInlinedWebPreview(finalFiles) else null,
             nextSteps = ""
         )
     }
@@ -381,12 +530,13 @@ object GtsacmAiProjectHelper {
         bundle: AiProjectBundle
     ): File? = withContext(Dispatchers.IO) {
         runCatching {
+            val normalizedBundle = ensureMultiFileBundle(bundle)
             val downloadsCacheDir = File(context.cacheDir, "downloads").apply { mkdirs() }
-            val folderName = sanitizeFolderName(bundle.name.ifBlank { "gtsacm_project" })
+            val folderName = sanitizeFolderName(normalizedBundle.name.ifBlank { "gtsacm_project" })
             val zipFile = File(downloadsCacheDir, "${folderName}.zip")
             ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
                 val seenEntries = mutableSetOf<String>()
-                bundle.files.forEach { projectFile ->
+                normalizedBundle.files.forEach { projectFile ->
                     val safeRel = sanitizeRelativeFilePath(projectFile.path) ?: return@forEach
                     val entryPath = "$folderName/$safeRel"
                     if (!seenEntries.add(entryPath.lowercase(Locale.ROOT))) return@forEach

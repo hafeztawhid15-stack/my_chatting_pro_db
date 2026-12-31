@@ -980,4 +980,9 @@
     <string name="gtsacm_ai_build_step_js">বাটন, ফাংশন ও ইন্টারঅ্যাক্টিভ লজিক যুক্ত করা হচ্ছে</string>
     <string name="gtsacm_ai_build_step_verify">কোড যাচাই ও লাইভ প্রিভিউ প্রস্তুত করা হচ্ছে</string>
     <string name="gtsacm_ai_build_progress_subtitle">সম্পূর্ণ ও কার্যকর কোড যত্ন করে লেখা হচ্ছে (%1$d সে.)</string>
+    <string name="gtsacm_ai_edit_mode_title">এডিট মোড: %1$s</string>
+    <string name="gtsacm_ai_edit_mode_hint">ছবি দিয়ে, মুখে বলে বা লিখে বলুন — ZIP আপডেট হবে</string>
+    <string name="gtsacm_ai_edit_mode_exit_cd">এডিট মোড বন্ধ করুন</string>
+    <string name="gtsacm_ai_project_edit_btn">এডিট</string>
+    <string name="owner_reports_auto_cleanup_note">সমাধান বা বাতিল করা রিপোর্ট ৩ দিন পর অটো-রিমুভ হবে। সাসপেন্ড থাকা অ্যাকাউন্টের রিপোর্ট ঠিক না করা পর্যন্ত জমা থাকবে।</string>
 </resources>

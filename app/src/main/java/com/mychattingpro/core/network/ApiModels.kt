@@ -718,6 +718,21 @@ data class AiWebSourceDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class AiProjectFileDto(
+    val path: String,
+    val content: String,
+    val language: String = "",
+    val description: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class AiProjectBundleDto(
+    val name: String,
+    val type: String = "software",
+    val files: List<AiProjectFileDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class AiChatRequestDto(
     val message: String? = null,
     val history: List<AiChatHistoryItemDto> = emptyList(),
@@ -734,7 +749,9 @@ data class AiChatRequestDto(
     val clientLongitude: Double? = null,
     val clientLocationLabel: String? = null,
     val clientLocationAccuracyM: Int? = null,
-    val generateImage: Boolean = false
+    val generateImage: Boolean = false,
+    val currentProject: AiProjectBundleDto? = null,
+    val isProjectEdit: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)

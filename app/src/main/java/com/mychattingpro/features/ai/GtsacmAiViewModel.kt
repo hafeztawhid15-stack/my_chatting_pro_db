@@ -11,6 +11,8 @@ import com.mychattingpro.core.localization.LocaleManager
 import com.mychattingpro.core.network.AiAttachmentDto
 import com.mychattingpro.core.network.AiChatHistoryItemDto
 import com.mychattingpro.core.network.AiChatRequestDto
+import com.mychattingpro.core.network.AiProjectBundleDto
+import com.mychattingpro.core.network.AiProjectFileDto
 import com.mychattingpro.core.network.AiVideoStartRequestDto
 import com.mychattingpro.core.network.CloudflareApiService
 import com.mychattingpro.core.network.NetworkMonitor
@@ -78,6 +80,9 @@ class GtsacmAiViewModel(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    private val _activeEditProject = MutableStateFlow<AiProjectBundle?>(null)
+    val activeEditProject: StateFlow<AiProjectBundle?> = _activeEditProject.asStateFlow()
+
     private val settingsStore = GtsacmAiSettingsStore(appContext)
     private val _selectedAiLanguage = MutableStateFlow(
         AiLanguageOption.fromCode(settingsStore.loadLanguageCode())
@@ -108,8 +113,10 @@ class GtsacmAiViewModel(
             _sessions.value = loaded.sessions
             _activeSessionId.value = loaded.activeSessionId
             val active = loaded.sessions.firstOrNull { it.id == loaded.activeSessionId }
-            _messages.value = active?.messages.orEmpty()
+            val loadedMsgs = active?.messages.orEmpty()
+            _messages.value = loadedMsgs
             _activeSessionTitle.value = active?.title.orEmpty()
+            syncActiveEditProjectFromMessages(loadedMsgs)
         }
         networkMonitor?.let { monitor ->
             viewModelScope.launch {
@@ -163,6 +170,23 @@ class GtsacmAiViewModel(
         _errorMessage.value = null
     }
 
+    fun selectProjectForEditing(bundle: AiProjectBundle) {
+        _activeEditProject.value = GtsacmAiProjectHelper.ensureMultiFileBundle(bundle)
+    }
+
+    fun dismissEditProject() {
+        _activeEditProject.value = null
+    }
+
+    private fun syncActiveEditProjectFromMessages(messagesList: List<AiChatMessage>) {
+        val latest = messagesList.asReversed().firstNotNullOfOrNull { msg ->
+            if (msg.isUser) null
+            else (msg.projectBundle ?: GtsacmAiProjectHelper.extractProjectFromReply(msg.text).second)
+                ?.let { GtsacmAiProjectHelper.ensureMultiFileBundle(it) }
+        }
+        _activeEditProject.value = latest
+    }
+
     suspend fun saveGeneratedImageToGallery(filePath: String): Boolean {
         return GtsacmAiMediaHelper.saveImageToGallery(appContext, filePath)
     }
@@ -181,7 +205,17 @@ class GtsacmAiViewModel(
                     gender = gender.code
                 )
             )
-            body.use { it.bytes() }.takeIf { it.size > 100 }
+            val bytes = body.use { it.bytes() }
+            val isWav = bytes.size > 100 &&
+                bytes[0] == 'R'.code.toByte() &&
+                bytes[1] == 'I'.code.toByte() &&
+                bytes[2] == 'F'.code.toByte() &&
+                bytes[3] == 'F'.code.toByte() &&
+                bytes[8] == 'W'.code.toByte() &&
+                bytes[9] == 'A'.code.toByte() &&
+                bytes[10] == 'V'.code.toByte() &&
+                bytes[11] == 'E'.code.toByte()
+            if (isWav) bytes else null
         }.getOrNull()
     }
 
@@ -189,6 +223,7 @@ class GtsacmAiViewModel(
         if (_isSending.value) return
         _stagedMedia.value = null
         _errorMessage.value = null
+        _activeEditProject.value = null
         // Reset active view to a fresh blank draft session; it is persisted once the user sends a message
         _activeSessionId.value = null
         _activeSessionTitle.value = ""
@@ -210,6 +245,7 @@ class GtsacmAiViewModel(
         _activeSessionId.value = target.id
         _activeSessionTitle.value = target.title
         _messages.value = target.messages
+        syncActiveEditProjectFromMessages(target.messages)
         viewModelScope.launch {
             GtsacmAiMediaHelper.saveSessionsState(
                 appContext,
@@ -270,7 +306,7 @@ class GtsacmAiViewModel(
     }
 
     fun needsLocationPermissionFor(rawText: String): Boolean {
-        if (isLikelyProjectBuildPrompt(rawText)) return false
+        if (_activeEditProject.value != null || isLikelyProjectBuildPrompt(rawText)) return false
         return isLikelyMapsOrLocationQuery(rawText) &&
             !GtsacmAiLocationHelper.hasLocationPermission(appContext)
     }
@@ -282,12 +318,17 @@ class GtsacmAiViewModel(
 
         val hasVideoAttachment = media?.isVideo == true
         val hasImageAttachment = media != null && !media.isVideo
+        val editTargetProject = if (!hasVideoAttachment) _activeEditProject.value else null
         val requestVideoGen = isLikelyVideoPrompt(text, hasVideoAttachment)
-        val requestImageGen = !requestVideoGen && isLikelyImagePrompt(text, hasImageAttachment)
+        val requestImageGen = !requestVideoGen &&
+            editTargetProject == null &&
+            isLikelyImagePrompt(text, hasImageAttachment)
+        val isEditingProject = editTargetProject != null && !requestVideoGen && !requestImageGen
 
         val initialStatus = when {
             requestVideoGen -> AiThinkingStatus.GENERATING_VIDEO
             requestImageGen -> AiThinkingStatus.GENERATING_IMAGE
+            isEditingProject -> AiThinkingStatus.BUILDING_PROJECT
             else -> classifyThinkingStatus(text)
         }
         _isSending.value = true
@@ -494,9 +535,26 @@ class GtsacmAiViewModel(
                     val localeCode = currentLanguage().code
                     val aiLang = _selectedAiLanguage.value
                     val clock = buildClientClock()
-                    val isProjectBuild = !requestImageGen && isLikelyProjectBuildPrompt(text)
+                    val isProjectBuild = !requestImageGen && (isEditingProject || isLikelyProjectBuildPrompt(text))
                     val deviceLocation = if (!requestImageGen && !isProjectBuild && needsDeviceGpsFor(text)) {
                         GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
+                    } else {
+                        null
+                    }
+                    val currentProjectDto = if (isEditingProject && editTargetProject != null) {
+                        val normalizedBundle = GtsacmAiProjectHelper.ensureMultiFileBundle(editTargetProject)
+                        AiProjectBundleDto(
+                            name = normalizedBundle.name,
+                            type = normalizedBundle.type,
+                            files = normalizedBundle.files.take(12).map { f ->
+                                AiProjectFileDto(
+                                    path = f.path,
+                                    content = f.content,
+                                    language = f.language,
+                                    description = f.description
+                                )
+                            }
+                        )
                     } else {
                         null
                     }
@@ -517,7 +575,9 @@ class GtsacmAiViewModel(
                             clientLongitude = deviceLocation?.longitude,
                             clientLocationLabel = deviceLocation?.addressLabel,
                             clientLocationAccuracyM = deviceLocation?.accuracyMeters?.toInt(),
-                            generateImage = requestImageGen
+                            generateImage = requestImageGen,
+                            currentProject = currentProjectDto,
+                            isProjectEdit = isEditingProject
                         )
                     )
 
@@ -535,11 +595,17 @@ class GtsacmAiViewModel(
                         )
                     }
 
-                    val (cleanReplyText, parsedProject) = GtsacmAiProjectHelper.extractProjectFromReply(
+                    val (cleanReplyText, rawParsedProject) = GtsacmAiProjectHelper.extractProjectFromReply(
                         response.reply.trim()
                     )
+                    val parsedProject = rawParsedProject?.let {
+                        GtsacmAiProjectHelper.ensureMultiFileBundle(it)
+                    }
                     if (cleanReplyText.isBlank() && savedImagePaths.isEmpty() && parsedProject == null) {
                         throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
+                    }
+                    if (parsedProject != null && requestEpoch == historyClearEpoch) {
+                        _activeEditProject.value = parsedProject
                     }
                     val aiMsg = AiChatMessage(
                         isUser = false,

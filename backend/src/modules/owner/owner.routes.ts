@@ -134,6 +134,15 @@ ownerRoutes.get(
     const now = Date.now();
     const last24hCutoff = now - 24 * 60 * 60 * 1000;
 
+    if (typeof db.purgeExpiredResolvedReports === 'function') {
+      const purgeReportsPromise = db.purgeExpiredResolvedReports(now).catch(() => undefined);
+      try {
+        c.executionCtx.waitUntil(purgeReportsPromise);
+      } catch {
+        void purgeReportsPromise;
+      }
+    }
+
     const snapshot = await db.getOwnerActivitySnapshot({
       search: rawSearch.length > 0 ? rawSearch : null,
       statusFilter,
@@ -231,6 +240,10 @@ ownerRoutes.get(
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 50) : 25;
     const offset = (page - 1) * limit;
 
+    if (typeof db.purgeExpiredResolvedReports === 'function') {
+      await db.purgeExpiredResolvedReports(Date.now()).catch(() => undefined);
+    }
+
     const snapshot = await db.getOwnerReportsSnapshot({
       status,
       limit,
@@ -318,16 +331,26 @@ ownerRoutes.post(
       throw new ApiError(400, 'invalid_report_status', 'Invalid report status.');
     }
 
+    const nowMs = Date.now();
     const note = sanitizeOwnerNote(body.note, 240);
     const updated = await db.updateReportStatus({
       reportId,
       status: rawStatus,
       adminUserId: auth.userId,
       note,
-      nowMs: Date.now(),
+      nowMs,
     });
     if (!updated) {
       throw new ApiError(404, 'report_not_found', 'Report not found.');
+    }
+
+    if (typeof db.purgeExpiredResolvedReports === 'function') {
+      const purgeReportsPromise = db.purgeExpiredResolvedReports(nowMs).catch(() => undefined);
+      try {
+        c.executionCtx.waitUntil(purgeReportsPromise);
+      } catch {
+        void purgeReportsPromise;
+      }
     }
 
     await recordAuditLog(db, {
@@ -682,6 +705,11 @@ ownerRoutes.post(
       throw new ApiError(404, 'user_not_found', 'Target user was not found.');
     }
 
+    // Remove the restored user's resolved/dismissed reports immediately once fixed
+    if (typeof db.deleteResolvedReportsForUser === 'function') {
+      await db.deleteResolvedReportsForUser(targetUserId).catch(() => undefined);
+    }
+
     await recordAuditLog(db, {
       userId: auth.userId,
       eventType: 'owner.user_unsuspended',
@@ -828,6 +856,11 @@ ownerRoutes.post(
       }
     } else {
       throw new ApiError(404, 'user_not_found', 'Banned phone number entry was not found.');
+    }
+
+    // Remove the restored user's resolved/dismissed reports immediately once unbanned/fixed
+    if (finalUserId && typeof db.deleteResolvedReportsForUser === 'function') {
+      await db.deleteResolvedReportsForUser(finalUserId).catch(() => undefined);
     }
 
     await recordAuditLog(db, {

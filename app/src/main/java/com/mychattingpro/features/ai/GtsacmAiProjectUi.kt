@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Laptop
@@ -119,19 +120,26 @@ fun AiProjectCard(
     bundle: AiProjectBundle,
     isBengali: Boolean = true,
     onOpenWorkspace: (AiWorkspaceTab, Int) -> Unit,
+    onEditProject: ((AiProjectBundle) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val typeLabel = when (bundle.type) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isSavingZip by remember(bundle.name, bundle.files.size) { mutableStateOf(false) }
+    val normalizedBundle = remember(bundle) { GtsacmAiProjectHelper.ensureMultiFileBundle(bundle) }
+    val typeLabel = when (normalizedBundle.type) {
         "website" -> stringResource(R.string.gtsacm_ai_project_type_website)
         "android" -> stringResource(R.string.gtsacm_ai_project_type_android)
         else -> stringResource(R.string.gtsacm_ai_project_type_software)
     }
-    val typeIcon = when (bundle.type) {
+    val typeIcon = when (normalizedBundle.type) {
         "website" -> Icons.Rounded.Language
         "android" -> Icons.Rounded.Android
         else -> Icons.Rounded.FolderZip
     }
-    val totalLines = remember(bundle.files) { GtsacmAiProjectHelper.totalLineCount(bundle) }
+    val totalLines = remember(normalizedBundle.files) { GtsacmAiProjectHelper.totalLineCount(normalizedBundle) }
+    val zipSavedMsg = stringResource(R.string.gtsacm_ai_project_zip_saved)
+    val zipFailedMsg = stringResource(R.string.gtsacm_ai_project_zip_failed)
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -169,7 +177,7 @@ fun AiProjectCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = bundle.name,
+                        text = normalizedBundle.name,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -177,7 +185,7 @@ fun AiProjectCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "$typeLabel • ${stringResource(R.string.gtsacm_ai_project_files_count, bundle.files.size)} • ${stringResource(R.string.gtsacm_ai_project_total_lines, totalLines)}",
+                        text = "$typeLabel • ${stringResource(R.string.gtsacm_ai_project_files_count, normalizedBundle.files.size)} • ${stringResource(R.string.gtsacm_ai_project_total_lines, totalLines)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -208,7 +216,7 @@ fun AiProjectCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary
                 )
-                bundle.files.forEachIndexed { idx, file ->
+                normalizedBundle.files.forEachIndexed { idx, file ->
                     val fileDesc = remember(file, isBengali) {
                         GtsacmAiProjectHelper.inferFileDescription(file, isBengali)
                     }
@@ -275,7 +283,7 @@ fun AiProjectCard(
                 }
             }
 
-            // Single clean action to open the full Workspace (Code + Preview + ZIP)
+            // Clean actions: Open Workspace, Quick ZIP Download, and Iterative Edit
             OutlinedButton(
                 onClick = { onOpenWorkspace(AiWorkspaceTab.CODE, 0) },
                 shape = RoundedCornerShape(12.dp),
@@ -296,6 +304,73 @@ fun AiProjectCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        if (!isSavingZip) {
+                            isSavingZip = true
+                            scope.launch {
+                                val saved = GtsacmAiProjectHelper.saveZipToDownloads(context, normalizedBundle)
+                                isSavingZip = false
+                                Toast.makeText(
+                                    context,
+                                    if (saved != null) zipSavedMsg else zipFailedMsg,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                    enabled = !isSavingZip,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("gtsacm_ai_project_card_zip_btn")
+                ) {
+                    if (isSavingZip) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.gtsacm_ai_project_download_zip),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (onEditProject != null) {
+                    OutlinedButton(
+                        onClick = { onEditProject(normalizedBundle) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("gtsacm_ai_project_card_edit_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.gtsacm_ai_project_edit_btn),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }

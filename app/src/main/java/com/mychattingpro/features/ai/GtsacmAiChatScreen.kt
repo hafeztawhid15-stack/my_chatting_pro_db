@@ -167,6 +167,7 @@ fun GtsacmAiChatScreen(
     val selectedModel by viewModel.selectedModel.collectAsStateWithLifecycle()
     val isPhoneOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val videoProgressSeconds by viewModel.videoProgressSeconds.collectAsStateWithLifecycle()
+    val activeEditProject by viewModel.activeEditProject.collectAsStateWithLifecycle()
     val appLanguage = viewModel.appLanguage()
 
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -182,7 +183,8 @@ fun GtsacmAiChatScreen(
     val latestProject = remember(messages) {
         messages.asReversed().firstNotNullOfOrNull { msg ->
             if (msg.isUser) null
-            else msg.projectBundle ?: GtsacmAiProjectHelper.extractProjectFromReply(msg.text).second
+            else (msg.projectBundle ?: GtsacmAiProjectHelper.extractProjectFromReply(msg.text).second)
+                ?.let { GtsacmAiProjectHelper.ensureMultiFileBundle(it) }
         }
     }
     val isBengaliUi = appLanguage == AppLanguage.BENGALI
@@ -739,6 +741,9 @@ fun GtsacmAiChatScreen(
                                             initialFileIndex = fileIdx
                                         )
                                     },
+                                    onEditProject = { bundle ->
+                                        viewModel.selectProjectForEditing(bundle)
+                                    },
                                     onToggleSpeak = {
                                         if (speakingMessageId == msg.id) {
                                             speechHelper.stop()
@@ -873,6 +878,60 @@ fun GtsacmAiChatScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = stringResource(R.string.action_cancel)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active project iterative edit chip (photo/voice/text updates the ZIP)
+            AnimatedVisibility(visible = activeEditProject != null && !isSending) {
+                activeEditProject?.let { editing ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .testTag("gtsacm_ai_edit_mode_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Code,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.gtsacm_ai_edit_mode_title, editing.name),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = stringResource(R.string.gtsacm_ai_edit_mode_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = viewModel::dismissEditProject,
+                                modifier = Modifier.testTag("gtsacm_ai_edit_mode_close")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.gtsacm_ai_edit_mode_exit_cd),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
                         }
@@ -1126,6 +1185,7 @@ private fun AiMessageBubble(
     onSaveImage: suspend (String) -> Boolean,
     onSaveVideo: suspend (String) -> Boolean,
     onOpenWorkspace: (AiProjectBundle, AiWorkspaceTab, Int) -> Unit,
+    onEditProject: (AiProjectBundle) -> Unit,
     onToggleSpeak: () -> Unit
 ) {
     val isUser = message.isUser
@@ -1153,7 +1213,9 @@ private fun AiMessageBubble(
         }
     }
     val fallbackProjectSummary = stringResource(R.string.gtsacm_ai_project_fallback_summary)
-    val effectiveProject = resolvedMessageParts.second
+    val effectiveProject = remember(resolvedMessageParts.second) {
+        resolvedMessageParts.second?.let { GtsacmAiProjectHelper.ensureMultiFileBundle(it) }
+    }
     val displayText = if (!isUser && effectiveProject != null && resolvedMessageParts.first.isBlank()) {
         fallbackProjectSummary
     } else {
@@ -1317,7 +1379,8 @@ private fun AiMessageBubble(
                         isBengali = appLanguage == AppLanguage.BENGALI,
                         onOpenWorkspace = { tab, fileIdx ->
                             onOpenWorkspace(effectiveProject, tab, fileIdx)
-                        }
+                        },
+                        onEditProject = onEditProject
                     )
                 }
                 if (!isUser && effectiveProject == null && message.sources.isNotEmpty()) {

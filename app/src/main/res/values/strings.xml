@@ -980,4 +980,9 @@
     <string name="gtsacm_ai_build_step_js">Adding buttons, state &amp; interactive logic</string>
     <string name="gtsacm_ai_build_step_verify">Checking code &amp; preparing live preview</string>
     <string name="gtsacm_ai_build_progress_subtitle">Taking time to write complete, working files (%1$ds)</string>
+    <string name="gtsacm_ai_edit_mode_title">Editing ZIP: %1$s</string>
+    <string name="gtsacm_ai_edit_mode_hint">Attach a photo, speak, or type changes to update the ZIP</string>
+    <string name="gtsacm_ai_edit_mode_exit_cd">Exit project edit mode</string>
+    <string name="gtsacm_ai_project_edit_btn">Edit</string>
+    <string name="owner_reports_auto_cleanup_note">Resolved or dismissed reports auto-remove after 3 days. Reports for suspended accounts stay saved until restored.</string>
 </resources>

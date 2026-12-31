@@ -819,6 +819,18 @@ fun OwnerActivityScreen(
                             }
                         }
 
+                        item {
+                            Text(
+                                text = stringResource(R.string.owner_reports_auto_cleanup_note),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp)
+                                    .testTag("owner_reports_auto_cleanup_note")
+                            )
+                        }
+
                         if (uiState.isLoadingOwnerReports && (reportsSnapshot == null || reportsSnapshot.reports.isEmpty())) {
                             item {
                                 Box(

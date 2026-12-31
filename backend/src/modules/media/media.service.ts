@@ -20,6 +20,14 @@ const MAX_DIRECT_B2_FILE_BYTES = 500 * 1024 * 1024; // 500 MB direct-to-B2 limit
 function normalizeDownloadMimeType(mimeType: string, filename: string): string {
   const ext = filename.split('.').pop()?.toLowerCase() ?? '';
   if (ext === 'apk') return 'application/vnd.android.package-archive';
+  const clean = (mimeType || '').trim().toLowerCase();
+  if (!clean || clean === 'application/octet-stream' || clean === 'binary/octet-stream') {
+    if (ext === 'mp4' || ext === 'm4v') return 'video/mp4';
+    if (ext === 'webm') return 'video/webm';
+    if (ext === 'mov') return 'video/quicktime';
+    if (ext === '3gp') return 'video/3gpp';
+    if (ext === 'mkv') return 'video/x-matroska';
+  }
   return mimeType || 'application/octet-stream';
 }
 

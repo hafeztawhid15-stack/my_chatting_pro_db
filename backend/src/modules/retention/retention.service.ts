@@ -37,9 +37,13 @@ export async function runScheduledRetentionCleanup(
   nowMs = Date.now()
 ): Promise<RetentionCleanupResult> {
   try {
-    await createSupabaseDb(env).purgeExpiredOfficialWarnings(nowMs);
+    const db = createSupabaseDb(env);
+    await Promise.allSettled([
+      db.purgeExpiredOfficialWarnings(nowMs),
+      db.purgeExpiredResolvedReports(nowMs),
+    ]);
   } catch {
-    // Best-effort cleanup; next scheduled run or warnings endpoint fetch will retry.
+    // Best-effort cleanup; next scheduled run or owner endpoint fetch will retry.
   }
   return {
     deletedStorageFiles: 0,

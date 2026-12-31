@@ -15,6 +15,19 @@ interface AiAttachmentItem {
   kind?: string;
 }
 
+interface AiProjectFileItem {
+  path?: string;
+  content?: string;
+  language?: string;
+  description?: string;
+}
+
+interface AiProjectBundleItem {
+  name?: string;
+  type?: string;
+  files?: AiProjectFileItem[];
+}
+
 interface AiChatRequestBody {
   message?: string;
   history?: AiHistoryItem[];
@@ -32,6 +45,8 @@ interface AiChatRequestBody {
   clientLocationLabel?: string;
   clientLocationAccuracyM?: number;
   generateImage?: boolean;
+  currentProject?: AiProjectBundleItem | null;
+  isProjectEdit?: boolean;
 }
 
 interface GeminiPart {
@@ -329,13 +344,42 @@ function isProjectBuildPrompt(raw: string): boolean {
   return false;
 }
 
+function sanitizeProjectRelativePath(raw: string): string | null {
+  const normalized = raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\u0000/g, '')
+    .replace(/^\/+/, '');
+  if (!normalized) return null;
+  const segments = normalized
+    .split('/')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s !== '.');
+  if (segments.length === 0 || segments.some((s) => s === '..')) return null;
+  return segments.join('/').slice(0, 120);
+}
+
+function isProjectEditPrompt(raw: string): boolean {
+  const lower = raw.toLowerCase().trim();
+  if (!lower) return false;
+  return (
+    /\b(edit|change|update|modify|fix|replace|add|remove|delete|rename|move|color|colour|background|font|size|button|header|footer|menu|navbar|card|section|layout|responsive|animation|bug|error|redesign|improve|make it)\b/i.test(
+      lower
+    ) ||
+    /(এডিট|পরিবর্তন|বদলা|চেঞ্জ|ঠিক\s*কর|যোগ\s*কর|যুক্ত\s*কর|অ্যাড\s*কর|এড\s*কর|সরিয়ে|সরিয়ে|বাতিল|মুছে|রং|রঙ|কালার|বাটন|ফন্ট|সাইজ|হেডার|ফুটার|মেনু|কার্ড|ডিজাইন|সুন্দর\s*কর|বড়\s*কর|বড়\s*কর|ছোট\s*কর|লোগো|ছবি|বক্স|সেকশন|বাগ|এরর|সমস্যা|আপডেট|আবার\s*বানা|সাজিয়ে|সাজিয়ে)/.test(
+      lower
+    )
+  );
+}
+
 function buildSystemInstruction(
   mode: string,
   localeHint: string,
   liveTimeContext: string,
   languageMode: string,
   targetLanguageName: string,
-  isProjectBuild = false
+  isProjectBuild = false,
+  isProjectEdit = false
 ): string {
   const languageRule =
     languageMode === 'fixed' && targetLanguageName
@@ -436,9 +480,13 @@ MATH, SCIENCE & PROBLEM SOLVING EXPERTISE:
 ${
   isProjectBuild && mode === 'chat'
     ? `
-PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL — QUALITY OVER SPEED):
-- The user wants a COMPLETE, thoughtfully engineered, production-grade multi-file website, web app, Android app, or software project packaged cleanly in our Project Workspace & ZIP!
-- Take care to craft EVERY file completely — NEVER rush, NEVER truncate JavaScript/CSS/Kotlin, and NEVER leave TODO stubs or missing functions.
+PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL — MULTI-FILE QUALITY OVER SPEED):
+- ${
+      isProjectEdit
+        ? 'The user is ITERATIVELY EDITING an existing multi-file ZIP project attached in the prompt below. Inspect EVERY existing file (and any attached screenshot/photo or voice instruction) carefully, apply ONLY the requested improvements/fixes cleanly, keep all untouched files intact, and return the COMPLETE updated multi-file ZIP bundle!'
+        : 'The user wants a COMPLETE, thoughtfully engineered, production-grade multi-file website, web app, Android app, or software project packaged cleanly in our Project Workspace & ZIP!'
+    }
+- Take care to craft EVERY file completely — NEVER rush, NEVER truncate JavaScript/CSS/Kotlin, and NEVER leave TODO stubs, "// rest of code", or missing functions.
 - You MUST include EXACTLY ONE valid JSON code block wrapped in \`\`\`gtsacm_project ... \`\`\` with this exact structure:
   {
     "name": "clean_folder_name",
@@ -453,22 +501,24 @@ PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL — QUALITY OVER SPEED):
   }
 - STRICT JSON VALIDITY: properly escape quotes (\\"), backslashes (\\\\), and newlines (\\n) inside every string. NO trailing commas, NO comments inside JSON.
 - ALWAYS include a clear "description" for EVERY file telling the user exactly what code lives inside that file (written in the reply language).
-- FOR WEBSITES / WEB APPS (type: "website"):
-  - ALWAYS create ALL THREE complete files: \`index.html\`, \`styles.css\`, and \`app.js\` (do NOT omit JavaScript if the site has buttons, menus, cart, search, forms, or tabs!).
-  - Make it visually stunning, modern, clean, and fully responsive for BOTH mobile (390px) and laptop (1280px) viewports!
-  - Use clean relative links: \`<link rel="stylesheet" href="styles.css">\` and \`<script src="app.js"></script>\` (our app automatically inlines them into the live preview sandbox).
+- STRICT MULTI-FILE RULE (NEVER RETURN ONLY 1 FILE FOR A WEBSITE):
+  - For websites / web apps (type: "website"), ALWAYS output AT LEAST THREE separate complete files: \`index.html\`, \`styles.css\`, and \`app.js\` (plus optional extra files like \`data.js\` or \`README.md\` when helpful). NEVER put all CSS and JS inline inside one single \`index.html\`!
+  - Make it visually stunning, modern, cohesive, and fully responsive for BOTH mobile (390px) and laptop (1280px) viewports!
+  - Use clean relative links: \`<link rel="stylesheet" href="styles.css">\` and \`<script src="app.js"></script>\` (our app automatically inlines them into the live preview sandbox and keeps all separate files in the downloadable ZIP).
   - Do NOT rely on random external image URLs (such as images.unsplash.com) that may fail or block loading inside the offline preview WebView. Instead, use tasteful inline SVG illustrations, CSS gradients, geometric art, or crisp emoji/icon badges so 100% of the design renders beautifully immediately.
   - Ensure every button, cart, modal, search box, filter, tab, and form actually works in \`app.js\` with zero runtime errors.
+  - If the user attaches a screenshot/photo of their website or app during an edit, inspect the exact layout/visual issue shown in the image and fix it inside the appropriate file(s).
   - If the user asked for ads/বিজ্ঞাপন/AdSense, include clean, tasteful, clearly marked ad container slots with commented AdSense placeholder IDs (e.g. \`ca-pub-XXXXXXXXXXXXXXXX\`).
   - Keep \`previewHtml\` as \`null\`.
 - FOR ANDROID APPS / SOFTWARE (type: "android" or "software"):
   - Include clean, properly organized, complete real source files (e.g., \`app/src/main/AndroidManifest.xml\`, \`app/build.gradle.kts\`, \`app/src/main/res/values/strings.xml\`, \`app/src/main/java/com/example/app/MainActivity.kt\`, etc.) with a clear "description" for every file.
+  - Be honest when asked about APK compilation: explain politely that you provide complete ready-to-build Android source ZIP files, and compiling a signed APK requires GitHub Actions or Android Studio.
   - If the user asked for ads/বিজ্ঞাপন/AdMob, include clean AdMob test/placeholder configuration comments.
   - Keep \`previewHtml\` as \`null\` (do NOT invent a fake preview for native apps).
 - OUTSIDE the \`\`\`gtsacm_project block: write a clean, well-organized, friendly summary in the reply language explaining:
-  1. What project/website was built and its key features.
-  2. Which code is written in which file (brief clear list).
-  3. That the user can tap the **Preview** button at the top-right corner to test Mobile/Laptop live view, inspect every file's code, or download the ZIP.
+  1. ${isProjectEdit ? 'Exactly what changes/fixes you made inside the ZIP files.' : 'What project/website was built and its key features.'}
+  2. Which code was written/updated in which file (brief clear list).
+  3. That the user can tap the **Preview** button at the top-right corner to test Mobile/Laptop live view, inspect every file pin, download the updated ZIP, or send another photo/voice/text edit request.
 - NEVER dump duplicate raw code blocks outside the \`\`\`gtsacm_project block.
 `
     : ''
@@ -1042,10 +1092,57 @@ aiRoutes.post(
         .trim()
         .slice(0, 180);
 
+    // Parse optional current project ZIP bundle for iterative editing (via text, voice, or screenshot/photo)
+    const rawProject = body.currentProject;
+    const validProjectFiles: Array<{ path: string; language: string; description: string; content: string }> = [];
+    let totalProjectChars = 0;
+    const MAX_PROJECT_FILES = 12;
+    const MAX_TOTAL_PROJECT_CHARS = 85_000;
+    if (mode === 'chat' && rawProject && Array.isArray(rawProject.files)) {
+      for (const f of rawProject.files.slice(0, MAX_PROJECT_FILES)) {
+        const safePath = sanitizeProjectRelativePath(typeof f?.path === 'string' ? f.path : '');
+        const content = typeof f?.content === 'string' ? f.content : '';
+        if (!safePath || !content) continue;
+        if (totalProjectChars + content.length > MAX_TOTAL_PROJECT_CHARS) {
+          const remaining = MAX_TOTAL_PROJECT_CHARS - totalProjectChars;
+          if (remaining > 500) {
+            validProjectFiles.push({
+              path: safePath,
+              language: typeof f?.language === 'string' ? f.language.trim().slice(0, 24) : '',
+              description: typeof f?.description === 'string' ? f.description.trim().slice(0, 160) : '',
+              content: content.slice(0, remaining),
+            });
+          }
+          break;
+        }
+        totalProjectChars += content.length;
+        validProjectFiles.push({
+          path: safePath,
+          language: typeof f?.language === 'string' ? f.language.trim().slice(0, 24) : '',
+          description: typeof f?.description === 'string' ? f.description.trim().slice(0, 160) : '',
+          content,
+        });
+      }
+    }
+    const hasCurrentProject = validProjectFiles.length > 0;
+    const currentProjectName =
+      typeof rawProject?.name === 'string' && rawProject.name.trim()
+        ? rawProject.name.trim().slice(0, 48)
+        : 'gtsacm_project';
+    const currentProjectType =
+      typeof rawProject?.type === 'string' && rawProject.type.trim()
+        ? rawProject.type.trim().slice(0, 24)
+        : 'website';
+
     const hasImageAtt = validatedAttachments.some((a) => a.kind === 'image');
     const hasVideoAtt = validatedAttachments.some((a) => a.kind === 'video_frame');
+    const isEditingExistingProject =
+      mode === 'chat' &&
+      hasCurrentProject &&
+      (body.isProjectEdit === true || hasImageAtt || isProjectEditPrompt(message));
     const wantsImageGen =
       mode === 'chat' &&
+      !isEditingExistingProject &&
       !isVideoGenerationPrompt(message, hasVideoAtt) &&
       (body.generateImage === true || isImageGenerationPrompt(message, hasImageAtt));
 
@@ -1135,8 +1232,24 @@ aiRoutes.post(
       });
     }
 
+    if (isEditingExistingProject) {
+      const filesContext = validProjectFiles
+        .map(
+          (f) =>
+            `--- FILE: ${f.path} (${f.language || 'text'}${f.description ? ` | ${f.description}` : ''}) ---\n${f.content}`
+        )
+        .join('\n\n');
+      userParts.push({
+        text: `[CURRENT PROJECT ZIP TO EDIT]\nProject name: ${currentProjectName}\nProject type: ${currentProjectType}\nKeep ALL existing files and features intact except what the user asks to change or what the attached screenshot/photo shows should be fixed. Return the COMPLETE updated multi-file \`gtsacm_project\` JSON bundle (at least index.html, styles.css, app.js for websites).\n\n${filesContext}`,
+      });
+    }
+
     if (message) {
       userParts.push({ text: message });
+    } else if (isEditingExistingProject && hasImageAtt) {
+      userParts.push({
+        text: 'Inspect the attached screenshot/photo and update the existing project ZIP files so the design/layout matches and any visual issues are fixed. Return the full updated multi-file gtsacm_project JSON.',
+      });
     } else if (isCallMode && sharedPhotoCount > 0) {
       userParts.push({
         text: 'Look closely at the photo I just shared and tell me concisely what you see or how you can help with it.',
@@ -1193,7 +1306,8 @@ aiRoutes.post(
     const cooledModels = allCandidateModels.filter((m) => isModelCoolingDown(m, nowCheckMs));
     const candidateModels = [...healthyModels, ...cooledModels];
 
-    const isProjectBuild = mode === 'chat' && isProjectBuildPrompt(message);
+    const isProjectBuild =
+      mode === 'chat' && (isEditingExistingProject || isProjectBuildPrompt(message));
     const msgLower = message.toLowerCase();
     const isComplexReasoning =
       isProjectBuild ||
@@ -1222,7 +1336,8 @@ aiRoutes.post(
             liveTimeContext,
             languageMode,
             targetLanguageName,
-            isProjectBuild
+            isProjectBuild,
+            isEditingExistingProject
           ),
         },
       ],
@@ -2277,12 +2392,33 @@ function parseSampleRateFromMime(mimeType: string): number {
   return Number.isFinite(parsed) && parsed >= 8000 && parsed <= 48000 ? parsed : 24000;
 }
 
+function cleanTextForTts(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[*_`~#]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1200);
+}
+
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const sanitized = b64.replace(/\s+/g, '');
+  const bin = atob(sanitized);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
 aiRoutes.post(
   '/tts',
   authMiddleware,
   rateLimitMiddleware({
     prefix: 'ai_tts',
-    maxRequests: 40,
+    maxRequests: 60,
     windowMs: 60_000,
     blockMs: 60_000,
     keyScope: 'ip_and_user',
@@ -2300,7 +2436,7 @@ aiRoutes.post(
       return c.json({ error: 'invalid_json', message: 'Invalid JSON request body.' }, 400);
     }
 
-    const text = (body.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+    const text = cleanTextForTts(body.text ?? '');
     if (!text) {
       return c.json({ error: 'empty_text', message: 'Text is required for speech.' }, 400);
     }
@@ -2309,96 +2445,140 @@ aiRoutes.post(
     // Puck = light, clear, youthful male voice; Leda = bright, sweet, slender female voice.
     const voiceName = isMale ? 'Puck' : 'Leda';
 
-    const ttsModels = ['gemini-2.5-flash-preview-tts'];
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      ttsModels[0]
-    )}:generateContent`;
+    const attempts: Array<{ model: string; promptText: string; timeoutMs: number }> = [
+      {
+        model: 'gemini-2.5-flash-preview-tts',
+        promptText: text,
+        timeoutMs: 18_000,
+      },
+      {
+        model: 'gemini-2.5-flash-preview-tts',
+        promptText: isMale
+          ? `Read aloud clearly in a friendly, light young male voice:\n${text}`
+          : `Read aloud clearly in a soft, sweet, bright young female voice:\n${text}`,
+        timeoutMs: 18_000,
+      },
+      {
+        model: 'gemini-2.5-pro-preview-tts',
+        promptText: text,
+        timeoutMs: 20_000,
+      },
+    ];
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 16_000);
-    try {
-      const upstream = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: isMale
-                    ? `Read this aloud naturally in a clear, gentle, light, friendly young male voice (not deep or heavy). Speak ONLY the exact text below:\n${text}`
-                    : `Read this aloud naturally in a sweet, soft, bright, slender, clear young female voice. Speak ONLY the exact text below:\n${text}`,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName,
+    let lastErrorStatus: 429 | 502 = 502;
+    let lastErrorCode = 'ai_tts_failed';
+    let lastErrorMessage = 'TTS generation failed.';
+
+    for (const attempt of attempts) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        attempt.model
+      )}:generateContent`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), attempt.timeoutMs);
+      try {
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: attempt.promptText }],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName,
+                  },
                 },
               },
             },
+          }),
+          signal: controller.signal,
+        });
+
+        if (!upstream.ok) {
+          lastErrorStatus = upstream.status === 429 ? 429 : 502;
+          lastErrorCode = 'ai_tts_failed';
+          lastErrorMessage = `TTS HTTP ${upstream.status} (${attempt.model})`;
+          if (upstream.status === 429) {
+            break;
+          }
+          continue;
+        }
+
+        const json = (await upstream.json()) as {
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{
+                inlineData?: { mimeType?: string; data?: string };
+                inline_data?: { mime_type?: string; data?: string };
+              }>;
+            };
+          }>;
+        };
+
+        const parts = json.candidates?.[0]?.content?.parts ?? [];
+        const audioPart = parts.find(
+          (p) =>
+            (p.inlineData?.data && p.inlineData.data.length > 0) ||
+            (p.inline_data?.data && p.inline_data.data.length > 0)
+        );
+        const b64 = audioPart?.inlineData?.data ?? audioPart?.inline_data?.data ?? '';
+        const mimeType =
+          audioPart?.inlineData?.mimeType ?? audioPart?.inline_data?.mime_type ?? 'audio/L16;rate=24000';
+        if (!b64) {
+          lastErrorStatus = 502;
+          lastErrorCode = 'ai_tts_empty';
+          lastErrorMessage = `No audio returned by ${attempt.model}.`;
+          continue;
+        }
+
+        const rawBytes = decodeBase64Bytes(b64);
+        if (rawBytes.byteLength < 64) {
+          lastErrorStatus = 502;
+          lastErrorCode = 'ai_tts_empty';
+          lastErrorMessage = `Audio payload too small from ${attempt.model}.`;
+          continue;
+        }
+        const isAlreadyWav =
+          rawBytes.byteLength >= 12 &&
+          rawBytes[0] === 0x52 && // R
+          rawBytes[1] === 0x49 && // I
+          rawBytes[2] === 0x46 && // F
+          rawBytes[3] === 0x46 && // F
+          rawBytes[8] === 0x57 && // W
+          rawBytes[9] === 0x41 && // A
+          rawBytes[10] === 0x56 && // V
+          rawBytes[11] === 0x45; // E
+        const outBytes = isAlreadyWav
+          ? rawBytes
+          : wrapPcm16AsWav(rawBytes, parseSampleRateFromMime(mimeType), 1);
+
+        return new Response(outBytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'audio/wav',
+            'Content-Length': String(outBytes.byteLength),
+            'Cache-Control': 'private, no-store',
           },
-        }),
-        signal: controller.signal,
-      });
-
-      if (!upstream.ok) {
-        const status = upstream.status === 429 ? 429 : 502;
-        return c.json({ error: 'ai_tts_failed', message: `TTS HTTP ${upstream.status}` }, status);
+        });
+      } catch {
+        lastErrorStatus = 502;
+        lastErrorCode = 'ai_tts_timeout';
+        lastErrorMessage = `TTS request timed out (${attempt.model}).`;
+      } finally {
+        clearTimeout(timer);
       }
-
-      const json = (await upstream.json()) as {
-        candidates?: Array<{
-          content?: {
-            parts?: Array<{
-              inlineData?: { mimeType?: string; data?: string };
-              inline_data?: { mime_type?: string; data?: string };
-            }>;
-          };
-        }>;
-      };
-
-      const parts = json.candidates?.[0]?.content?.parts ?? [];
-      const audioPart = parts.find(
-        (p) => (p.inlineData?.data && p.inlineData.data.length > 0) || (p.inline_data?.data && p.inline_data.data.length > 0)
-      );
-      const b64 = audioPart?.inlineData?.data ?? audioPart?.inline_data?.data ?? '';
-      const mimeType = audioPart?.inlineData?.mimeType ?? audioPart?.inline_data?.mime_type ?? 'audio/L16;rate=24000';
-      if (!b64) {
-        return c.json({ error: 'ai_tts_empty', message: 'No audio returned by TTS model.' }, 502);
-      }
-
-      const rawBytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
-      const isAlreadyWav =
-        rawBytes.byteLength >= 12 &&
-        rawBytes[0] === 0x52 && // R
-        rawBytes[1] === 0x49 && // I
-        rawBytes[2] === 0x46 && // F
-        rawBytes[3] === 0x46;   // F
-      const outBytes = isAlreadyWav
-        ? rawBytes
-        : wrapPcm16AsWav(rawBytes, parseSampleRateFromMime(mimeType), 1);
-
-      return new Response(outBytes, {
-        status: 200,
-        headers: {
-          'Content-Type': 'audio/wav',
-          'Cache-Control': 'private, no-store',
-        },
-      });
-    } catch {
-      return c.json({ error: 'ai_tts_timeout', message: 'TTS request timed out.' }, 502);
-    } finally {
-      clearTimeout(timer);
     }
+
+    return c.json({ error: lastErrorCode, message: lastErrorMessage }, lastErrorStatus);
   }
 );
 

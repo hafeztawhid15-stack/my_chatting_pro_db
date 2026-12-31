@@ -118,7 +118,7 @@ object OfflineMediaCache {
         if (!source.exists() || source.length() <= 0L) return null
         if (source.absolutePath == target.absolutePath) return target
         target.parentFile?.mkdirs()
-        val temp = File(target.parentFile, "${target.name}.cp.tmp")
+        val temp = File(target.parentFile, "${target.name}.${java.util.UUID.randomUUID()}.cp.tmp")
         return runCatching {
             source.inputStream().use { input ->
                 FileOutputStream(temp).use { output ->

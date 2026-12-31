@@ -2,8 +2,13 @@ package com.mychattingpro.features.ai
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.PlaybackParams
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +17,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import com.mychattingpro.core.security.SafeLogger
 import java.io.File
+import java.io.FileInputStream
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -53,17 +59,33 @@ class GtsacmAiSpeechHelper(
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val playToken = AtomicLong(0L)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val speechAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+
     private var tts: TextToSpeech? = null
     private var mediaPlayer: MediaPlayer? = null
+    @Volatile
+    private var activeAudioTrack: AudioTrack? = null
     private var activeTempFile: File? = null
     private var neuralFetchJob: Job? = null
+    private var synthWatchdog: Runnable? = null
 
     @Volatile
     private var isReady = false
+    @Volatile
+    private var initFailed = false
+    private var triedGoogleEngineFallback = false
     private var pendingSpeak: (() -> Unit)? = null
+    private var pendingUtteranceId: String? = null
     private var lastAppliedVoiceName: String? = null
 
     // Tracks active synthesis-to-file request so MediaPlayer shifts pitch and finishes the real utterance.
@@ -78,38 +100,137 @@ class GtsacmAiSpeechHelper(
         val speed: Float,
         val pitch: Float,
         val requestedGender: AiVoiceGender,
-        val autoMeasurePitch: Boolean
+        val autoMeasurePitch: Boolean,
+        val baseGender: AiVoiceGender?
+    )
+
+    private data class DecodedWavPcm16(
+        val sampleRate: Int,
+        val channels: Int,
+        val pcmBytes: ByteArray
     )
 
     init {
-        tts = TextToSpeech(appContext) { status ->
-            isReady = status == TextToSpeech.SUCCESS
-            if (isReady) {
-                tts?.setSpeechRate(1.0f)
-                tts?.setPitch(1.0f)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
+        initTtsEngine(enginePackage = null)
+    }
 
-                    override fun onDone(utteranceId: String?) {
-                        if (utteranceId == null) return
-                        mainHandler.post { handleTtsDone(utteranceId) }
-                    }
+    private fun initTtsEngine(enginePackage: String?) {
+        runCatching {
+            tts?.setOnUtteranceProgressListener(null)
+            tts?.shutdown()
+        }
+        tts = null
+        isReady = false
+        initFailed = false
+        lastAppliedVoiceName = null
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        if (utteranceId == null) return
-                        mainHandler.post { handleTtsError(utteranceId) }
-                    }
+        val listener = TextToSpeech.OnInitListener { status ->
+            mainHandler.post {
+                if (status == TextToSpeech.SUCCESS) {
+                    isReady = true
+                    initFailed = false
+                    runCatching { tts?.setAudioAttributes(speechAudioAttributes) }
+                    runCatching { tts?.setSpeechRate(1.0f) }
+                    runCatching { tts?.setPitch(1.0f) }
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
 
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        if (utteranceId == null) return
-                        mainHandler.post { handleTtsError(utteranceId) }
+                        override fun onDone(utteranceId: String?) {
+                            if (utteranceId == null) return
+                            mainHandler.post { handleTtsDone(utteranceId) }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            if (utteranceId == null) return
+                            mainHandler.post { handleTtsError(utteranceId) }
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            if (utteranceId == null) return
+                            mainHandler.post { handleTtsError(utteranceId) }
+                        }
+                    })
+                    pendingSpeak?.let { action ->
+                        pendingSpeak = null
+                        pendingUtteranceId = null
+                        action()
                     }
-                })
-                pendingSpeak?.let { action ->
+                } else if (!triedGoogleEngineFallback && enginePackage == null) {
+                    triedGoogleEngineFallback = true
+                    SafeLogger.d("GtsacmAiTTS", "Default TTS init failed (status=$status), retrying com.google.android.tts")
+                    initTtsEngine("com.google.android.tts")
+                } else {
+                    isReady = false
+                    initFailed = true
+                    SafeLogger.d("GtsacmAiTTS", "TTS init failed permanently (status=$status, pkg=$enginePackage)")
+                    val failedUtteranceId = pendingUtteranceId
                     pendingSpeak = null
-                    mainHandler.post(action)
+                    pendingUtteranceId = null
+                    if (failedUtteranceId != null) {
+                        abandonSpeechAudioFocus()
+                        onSpeakingFinished(failedUtteranceId)
+                    }
                 }
+            }
+        }
+
+        val created = runCatching {
+            if (enginePackage != null) TextToSpeech(appContext, listener, enginePackage)
+            else TextToSpeech(appContext, listener)
+        }.getOrNull()
+
+        if (created != null) {
+            tts = created
+        } else if (!triedGoogleEngineFallback && enginePackage == null) {
+            triedGoogleEngineFallback = true
+            initTtsEngine("com.google.android.tts")
+        } else {
+            initFailed = true
+            val failedUtteranceId = pendingUtteranceId
+            pendingSpeak = null
+            pendingUtteranceId = null
+            if (failedUtteranceId != null) {
+                mainHandler.post { onSpeakingFinished(failedUtteranceId) }
+            }
+        }
+    }
+
+    private fun requestSpeechAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+                    .setAudioAttributes(speechAudioAttributes)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setWillPauseWhenDucked(false)
+                    .build()
+                    .also { audioFocusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+            hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+    }
+
+    private fun abandonSpeechAudioFocus() {
+        val am = audioManager ?: return
+        if (!hasAudioFocus) return
+        hasAudioFocus = false
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
             }
         }
     }
@@ -128,49 +249,22 @@ class GtsacmAiSpeechHelper(
         }
 
         val fetcher = neuralTtsFetcher
-        if (fetcher != null && cleaned.length <= MAX_NEURAL_TTS_CHARS) {
+        if (fetcher != null) {
+            val chunks = splitIntoSpeechChunks(cleaned, maxChunkChars = NEURAL_CHUNK_MAX_CHARS)
             mainHandler.post {
                 stopActivePlaybackAndSynth()
                 val token = playToken.incrementAndGet()
+                requestSpeechAudioFocus()
                 neuralFetchJob = ioScope.launch {
-                    val wavBytes = runCatching { fetcher(cleaned, gender) }.getOrNull()
-                    if (token != playToken.get()) return@launch
-                    if (wavBytes != null && isValidWavBytes(wavBytes)) {
-                        val tempFile = File(appContext.cacheDir, "gtsacm_ai_neural_${token}.wav")
-                        val wrote = runCatching { tempFile.writeBytes(wavBytes) }.isSuccess
-                        if (wrote && token == playToken.get()) {
-                            mainHandler.post {
-                                if (token != playToken.get()) {
-                                    deleteFileQuietly(tempFile)
-                                    return@post
-                                }
-                                startNeuralMediaPlayer(
-                                    token = token,
-                                    tempFile = tempFile,
-                                    realUtteranceId = utteranceId,
-                                    text = cleaned,
-                                    style = style,
-                                    preferredLocale = preferredLocale,
-                                    gender = gender
-                                )
-                            }
-                            return@launch
-                        } else {
-                            deleteFileQuietly(tempFile)
-                        }
-                    }
-                    // Neural TTS unavailable (offline, not yet deployed, or quota) — fall back silently to local TTS.
-                    mainHandler.post {
-                        if (token != playToken.get()) return@post
-                        queueOrRunLocalSpeak(
-                            token = token,
-                            cleaned = cleaned,
-                            utteranceId = utteranceId,
-                            style = style,
-                            preferredLocale = preferredLocale,
-                            gender = gender
-                        )
-                    }
+                    playNeuralChunksWithFallback(
+                        token = token,
+                        chunks = chunks,
+                        fetcher = fetcher,
+                        realUtteranceId = utteranceId,
+                        style = style,
+                        preferredLocale = preferredLocale,
+                        gender = gender
+                    )
                 }
             }
             return utteranceId
@@ -179,6 +273,7 @@ class GtsacmAiSpeechHelper(
         val action: () -> Unit = {
             stopActivePlaybackAndSynth()
             val token = playToken.incrementAndGet()
+            requestSpeechAudioFocus()
             runLocalSpeakNow(
                 token = token,
                 cleaned = cleaned,
@@ -189,12 +284,186 @@ class GtsacmAiSpeechHelper(
             )
         }
 
-        if (isReady) {
-            mainHandler.post(action)
-        } else {
-            pendingSpeak = action
+        mainHandler.post {
+            when {
+                isReady -> action()
+                initFailed -> {
+                    // Retry initialization once in case TTS service became available later.
+                    triedGoogleEngineFallback = false
+                    pendingSpeak = action
+                    pendingUtteranceId = utteranceId
+                    initTtsEngine(null)
+                }
+                else -> {
+                    pendingSpeak = action
+                    pendingUtteranceId = utteranceId
+                }
+            }
         }
         return utteranceId
+    }
+
+    private suspend fun playNeuralChunksWithFallback(
+        token: Long,
+        chunks: List<String>,
+        fetcher: suspend (String, AiVoiceGender) -> ByteArray?,
+        realUtteranceId: String,
+        style: AiVoiceStyle,
+        preferredLocale: Locale?,
+        gender: AiVoiceGender
+    ) {
+        if (chunks.isEmpty()) {
+            finishOnMainIfActive(token, realUtteranceId)
+            return
+        }
+
+        var playedAnyNeural = false
+        for (index in chunks.indices) {
+            if (token != playToken.get()) return
+            val chunk = chunks[index]
+            val wavBytes = runCatching { fetcher(chunk, gender) }.getOrNull()
+            if (token != playToken.get()) return
+
+            val decoded = wavBytes?.let(::parseWavPcm16)
+            if (decoded != null && decoded.pcmBytes.size >= 64) {
+                playedAnyNeural = true
+                val playedOk = playPcm16BlockingOnIo(token, decoded)
+                if (token != playToken.get()) return
+                if (!playedOk && wavBytes != null) {
+                    // Rare AudioTrack failure fallback: play this WAV chunk via MediaPlayer.
+                    val tempFile = File(appContext.cacheDir, "gtsacm_ai_neural_${token}_$index.wav")
+                    val wrote = runCatching { tempFile.writeBytes(wavBytes) }.isSuccess
+                    if (wrote) {
+                        mainHandler.post {
+                            if (token != playToken.get()) {
+                                deleteFileQuietly(tempFile)
+                                return@post
+                            }
+                            startNeuralMediaPlayer(
+                                token = token,
+                                tempFile = tempFile,
+                                realUtteranceId = realUtteranceId,
+                                text = chunk,
+                                style = style,
+                                preferredLocale = preferredLocale,
+                                gender = gender
+                            )
+                        }
+                        return
+                    } else {
+                        deleteFileQuietly(tempFile)
+                    }
+                }
+                continue
+            }
+
+            // Neural TTS unavailable for this chunk — speak remaining text seamlessly with local TTS.
+            val remainingText = if (!playedAnyNeural) {
+                chunks.joinToString(" ")
+            } else {
+                chunks.subList(index, chunks.size).joinToString(" ")
+            }
+            SafeLogger.d("GtsacmAiTTS", "Neural TTS fallback to local TTS (playedAny=$playedAnyNeural, gender=$gender)")
+            mainHandler.post {
+                if (token != playToken.get()) return@post
+                queueOrRunLocalSpeak(
+                    token = token,
+                    cleaned = remainingText,
+                    utteranceId = realUtteranceId,
+                    style = style,
+                    preferredLocale = preferredLocale,
+                    gender = gender
+                )
+            }
+            return
+        }
+
+        finishOnMainIfActive(token, realUtteranceId)
+    }
+
+    private fun playPcm16BlockingOnIo(token: Long, wav: DecodedWavPcm16): Boolean {
+        val channelConfig = if (wav.channels >= 2) {
+            AudioFormat.CHANNEL_OUT_STEREO
+        } else {
+            AudioFormat.CHANNEL_OUT_MONO
+        }
+        val minBuf = AudioTrack.getMinBufferSize(
+            wav.sampleRate,
+            channelConfig,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4096)
+        val bufferSize = maxOf(minBuf * 2, 8192)
+
+        val track = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(speechAudioAttributes)
+                .setAudioFormat(
+                    AudioFormatBuilderCompat.build(wav.sampleRate, channelConfig)
+                )
+                .setBufferSizeInBytes(bufferSize)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        }.getOrNull() ?: return false
+
+        return try {
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                track.release()
+                return false
+            }
+            activeAudioTrack = track
+            track.setVolume(1.0f)
+            track.play()
+
+            val data = wav.pcmBytes
+            var offset = 0
+            val chunkStep = minBuf.coerceAtLeast(2048)
+            while (offset < data.size && token == playToken.get()) {
+                val len = minOf(chunkStep, data.size - offset)
+                val written = track.write(data, offset, len)
+                if (written < 0) {
+                    SafeLogger.d("GtsacmAiTTS", "AudioTrack write error=$written")
+                    return false
+                }
+                if (written == 0) break
+                offset += written
+            }
+            if (token == playToken.get()) {
+                // Allow hardware audio ring buffer to drain cleanly before releasing.
+                val bytesPerSec = wav.sampleRate * wav.channels * 2
+                val drainMs = ((bufferSize.toLong() * 1000L) / bytesPerSec.coerceAtLeast(16000)).coerceIn(80L, 380L)
+                Thread.sleep(drainMs)
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            if (activeAudioTrack === track) {
+                activeAudioTrack = null
+            }
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
+    }
+
+    private object AudioFormatBuilderCompat {
+        fun build(sampleRate: Int, channelConfig: Int): AudioFormat {
+            return AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(channelConfig)
+                .build()
+        }
+    }
+
+    private fun finishOnMainIfActive(token: Long, utteranceId: String) {
+        mainHandler.post {
+            if (token == playToken.get()) {
+                abandonSpeechAudioFocus()
+                onSpeakingFinished(utteranceId)
+            }
+        }
     }
 
     private fun queueOrRunLocalSpeak(
@@ -205,13 +474,19 @@ class GtsacmAiSpeechHelper(
         preferredLocale: Locale?,
         gender: AiVoiceGender
     ) {
-        if (isReady) {
-            runLocalSpeakNow(token, cleaned, utteranceId, style, preferredLocale, gender)
-        } else {
-            pendingSpeak = {
-                if (token == playToken.get()) {
-                    runLocalSpeakNow(token, cleaned, utteranceId, style, preferredLocale, gender)
+        when {
+            isReady -> runLocalSpeakNow(token, cleaned, utteranceId, style, preferredLocale, gender)
+            initFailed -> {
+                abandonSpeechAudioFocus()
+                onSpeakingFinished(utteranceId)
+            }
+            else -> {
+                pendingSpeak = {
+                    if (token == playToken.get()) {
+                        runLocalSpeakNow(token, cleaned, utteranceId, style, preferredLocale, gender)
+                    }
                 }
+                pendingUtteranceId = utteranceId
             }
         }
     }
@@ -226,6 +501,7 @@ class GtsacmAiSpeechHelper(
     ) {
         val engine = tts
         if (engine != null && isReady) {
+            requestSpeechAudioFocus()
             val locale = preferredLocale ?: detectBestLocale(cleaned)
             val selection = applyBestVoiceForLocale(engine, locale, gender)
             val (speed, pitch, useDspShift) = computePlaybackParams(
@@ -246,14 +522,22 @@ class GtsacmAiSpeechHelper(
                     speed = speed,
                     pitch = pitch,
                     requestedGender = gender,
-                    autoMeasurePitch = !(selection.hasTrueOppositeGenderPair && selection.isExplicitOsGender)
+                    autoMeasurePitch = !(selection.hasTrueOppositeGenderPair && selection.isExplicitOsGender),
+                    baseGender = selection.detectedBaseGender
                 )
             } else {
                 engine.setSpeechRate(speed)
                 engine.setPitch(pitch)
-                engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                val spoke = runCatching {
+                    engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                }.getOrDefault(TextToSpeech.ERROR)
+                if (spoke != TextToSpeech.SUCCESS) {
+                    abandonSpeechAudioFocus()
+                    onSpeakingFinished(utteranceId)
+                }
             }
         } else {
+            abandonSpeechAudioFocus()
             onSpeakingFinished(utteranceId)
         }
     }
@@ -269,13 +553,11 @@ class GtsacmAiSpeechHelper(
     ) {
         val player = runCatching {
             MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                setDataSource(tempFile.absolutePath)
+                setAudioAttributes(speechAudioAttributes)
+                FileInputStream(tempFile).use { fis ->
+                    setDataSource(fis.fd)
+                }
+                setVolume(1.0f, 1.0f)
                 setOnCompletionListener { mp ->
                     if (mediaPlayer === mp) {
                         releaseMediaPlayer()
@@ -285,6 +567,7 @@ class GtsacmAiSpeechHelper(
                     deleteFileQuietly(tempFile)
                     if (activeTempFile === tempFile) activeTempFile = null
                     if (token == playToken.get()) {
+                        abandonSpeechAudioFocus()
                         onSpeakingFinished(realUtteranceId)
                     }
                 }
@@ -323,7 +606,8 @@ class GtsacmAiSpeechHelper(
         speed: Float,
         pitch: Float,
         requestedGender: AiVoiceGender,
-        autoMeasurePitch: Boolean
+        autoMeasurePitch: Boolean,
+        baseGender: AiVoiceGender?
     ) {
         val tempFile = File(appContext.cacheDir, "gtsacm_ai_tts_${token}.wav")
         val synthId = "synth_${token}_${UUID.randomUUID()}"
@@ -336,10 +620,31 @@ class GtsacmAiSpeechHelper(
             speed = speed,
             pitch = pitch,
             requestedGender = requestedGender,
-            autoMeasurePitch = autoMeasurePitch
+            autoMeasurePitch = autoMeasurePitch,
+            baseGender = baseGender
         )
         pendingSynth = request
         activeTempFile = tempFile
+        cancelSynthWatchdog()
+
+        val watchdog = Runnable {
+            val active = pendingSynth
+            if (active != null && active.token == token && active.synthId == synthId) {
+                SafeLogger.d("GtsacmAiTTS", "synthesizeToFile timed out, falling back to direct speak")
+                pendingSynth = null
+                deleteFileQuietly(active.outputFile)
+                if (activeTempFile === active.outputFile) activeTempFile = null
+                val fallbackEngine = tts
+                if (fallbackEngine != null && isReady) {
+                    fallbackDirectSpeak(fallbackEngine, active.text, active.speed, active.pitch, active.realUtteranceId)
+                } else {
+                    abandonSpeechAudioFocus()
+                    onSpeakingFinished(active.realUtteranceId)
+                }
+            }
+        }
+        synthWatchdog = watchdog
+        mainHandler.postDelayed(watchdog, SYNTH_TIMEOUT_MS)
 
         // Keep TTS neutral (1.0f) so MediaPlayer PlaybackParams applies the pitch ONCE without double-shifting.
         engine.setSpeechRate(1.0f)
@@ -349,6 +654,7 @@ class GtsacmAiSpeechHelper(
         }.getOrDefault(TextToSpeech.ERROR)
 
         if (result != TextToSpeech.SUCCESS) {
+            cancelSynthWatchdog()
             pendingSynth = null
             deleteFileQuietly(tempFile)
             if (activeTempFile == tempFile) activeTempFile = null
@@ -356,9 +662,15 @@ class GtsacmAiSpeechHelper(
         }
     }
 
+    private fun cancelSynthWatchdog() {
+        synthWatchdog?.let { mainHandler.removeCallbacks(it) }
+        synthWatchdog = null
+    }
+
     private fun handleTtsDone(utteranceId: String) {
         val synth = pendingSynth
         if (synth != null && synth.synthId == utteranceId) {
+            cancelSynthWatchdog()
             pendingSynth = null
             if (synth.token != playToken.get()) {
                 deleteFileQuietly(synth.outputFile)
@@ -366,6 +678,7 @@ class GtsacmAiSpeechHelper(
             }
             playShiftedAudioFile(synth)
         } else {
+            abandonSpeechAudioFocus()
             onSpeakingFinished(utteranceId)
         }
     }
@@ -373,6 +686,7 @@ class GtsacmAiSpeechHelper(
     private fun handleTtsError(utteranceId: String) {
         val synth = pendingSynth
         if (synth != null && synth.synthId == utteranceId) {
+            cancelSynthWatchdog()
             pendingSynth = null
             deleteFileQuietly(synth.outputFile)
             if (activeTempFile == synth.outputFile) activeTempFile = null
@@ -381,57 +695,76 @@ class GtsacmAiSpeechHelper(
             if (engine != null && isReady) {
                 fallbackDirectSpeak(engine, synth.text, synth.speed, synth.pitch, synth.realUtteranceId)
             } else {
+                abandonSpeechAudioFocus()
                 onSpeakingFinished(synth.realUtteranceId)
             }
         } else {
+            abandonSpeechAudioFocus()
             onSpeakingFinished(utteranceId)
         }
     }
 
     private fun playShiftedAudioFile(req: PendingSynthRequest) {
-        if (!req.outputFile.exists() || req.outputFile.length() < 64L) {
+        if (!req.outputFile.exists() || req.outputFile.length() < 128L) {
             deleteFileQuietly(req.outputFile)
             val engine = tts
             if (engine != null && isReady) {
                 fallbackDirectSpeak(engine, req.text, req.speed, req.pitch, req.realUtteranceId)
             } else {
+                abandonSpeechAudioFocus()
                 onSpeakingFinished(req.realUtteranceId)
             }
             return
         }
 
-        if (req.autoMeasurePitch) {
-            Thread {
-                val measuredHz = estimateWavMedianPitchHz(req.outputFile)
-                val tunedPitch = resolveNaturalPitch(
+        ioScope.launch {
+            val isAudible = hasAudiblePcm(req.outputFile)
+            if (!isAudible) {
+                mainHandler.post {
+                    deleteFileQuietly(req.outputFile)
+                    if (req.token != playToken.get()) return@post
+                    val engine = tts
+                    if (engine != null && isReady) {
+                        fallbackDirectSpeak(engine, req.text, req.speed, req.pitch, req.realUtteranceId)
+                    } else {
+                        abandonSpeechAudioFocus()
+                        onSpeakingFinished(req.realUtteranceId)
+                    }
+                }
+                return@launch
+            }
+            val measuredHz = if (req.autoMeasurePitch) estimateWavMedianPitchHz(req.outputFile) else null
+            val tunedPitch = if (req.autoMeasurePitch) {
+                resolveNaturalPitch(
                     measuredHz = measuredHz,
                     requestedGender = req.requestedGender,
                     fallbackPitch = req.pitch
                 )
-                SafeLogger.d(
-                    "GtsacmAiTTS",
-                    "autoPitch req=${req.requestedGender} measuredHz=$measuredHz fallback=${req.pitch} tuned=$tunedPitch"
-                )
-                mainHandler.post {
-                    if (req.token != playToken.get()) {
-                        deleteFileQuietly(req.outputFile)
-                        return@post
-                    }
-                    startShiftedMediaPlayer(req, tunedPitch)
+            } else {
+                req.pitch
+            }
+            SafeLogger.d(
+                "GtsacmAiTTS",
+                "autoPitch req=${req.requestedGender} measuredHz=$measuredHz fallback=${req.pitch} tuned=$tunedPitch"
+            )
+            mainHandler.post {
+                if (req.token != playToken.get()) {
+                    deleteFileQuietly(req.outputFile)
+                    return@post
                 }
-            }.start()
-        } else {
-            startShiftedMediaPlayer(req, req.pitch)
+                startShiftedMediaPlayer(req, tunedPitch)
+            }
         }
     }
 
     private fun startShiftedMediaPlayer(req: PendingSynthRequest, targetPitch: Float) {
-        if (!req.outputFile.exists() || req.outputFile.length() < 64L) {
+        if (!req.outputFile.exists() || req.outputFile.length() < 128L) {
             deleteFileQuietly(req.outputFile)
             val engine = tts
             if (engine != null && isReady) {
                 fallbackDirectSpeak(engine, req.text, req.speed, targetPitch, req.realUtteranceId)
             } else {
+                abandonSpeechAudioFocus()
                 onSpeakingFinished(req.realUtteranceId)
             }
             return
@@ -439,13 +772,11 @@ class GtsacmAiSpeechHelper(
 
         val player = runCatching {
             MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                setDataSource(req.outputFile.absolutePath)
+                setAudioAttributes(speechAudioAttributes)
+                FileInputStream(req.outputFile).use { fis ->
+                    setDataSource(fis.fd)
+                }
+                setVolume(1.0f, 1.0f)
                 setOnCompletionListener { mp ->
                     if (mediaPlayer === mp) {
                         releaseMediaPlayer()
@@ -454,6 +785,7 @@ class GtsacmAiSpeechHelper(
                     }
                     deleteFileQuietly(req.outputFile)
                     if (req.token == playToken.get()) {
+                        abandonSpeechAudioFocus()
                         onSpeakingFinished(req.realUtteranceId)
                     }
                 }
@@ -469,6 +801,7 @@ class GtsacmAiSpeechHelper(
                         if (engine != null && isReady) {
                             fallbackDirectSpeak(engine, req.text, req.speed, targetPitch, req.realUtteranceId)
                         } else {
+                            abandonSpeechAudioFocus()
                             onSpeakingFinished(req.realUtteranceId)
                         }
                     }
@@ -476,7 +809,7 @@ class GtsacmAiSpeechHelper(
                 }
                 prepare()
                 start()
-                val clampedPitch = targetPitch.coerceIn(0.78f, 1.50f)
+                val clampedPitch = targetPitch.coerceIn(0.76f, 1.50f)
                 val clampedSpeed = req.speed.coerceIn(0.82f, 1.24f)
                 val needsShift = kotlin.math.abs(clampedPitch - 1.0f) >= 0.03f ||
                     kotlin.math.abs(clampedSpeed - 1.0f) >= 0.03f
@@ -502,6 +835,7 @@ class GtsacmAiSpeechHelper(
             if (engine != null && isReady) {
                 fallbackDirectSpeak(engine, req.text, req.speed, targetPitch, req.realUtteranceId)
             } else {
+                abandonSpeechAudioFocus()
                 onSpeakingFinished(req.realUtteranceId)
             }
         }
@@ -514,11 +848,13 @@ class GtsacmAiSpeechHelper(
         pitch: Float,
         utteranceId: String
     ) {
-        runCatching {
+        val status = runCatching {
             engine.setSpeechRate(speed.coerceIn(0.75f, 1.30f))
-            engine.setPitch(pitch.coerceIn(0.55f, 1.55f))
+            engine.setPitch(pitch.coerceIn(0.62f, 1.50f))
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-        }.onFailure {
+        }.getOrDefault(TextToSpeech.ERROR)
+        if (status != TextToSpeech.SUCCESS) {
+            abandonSpeechAudioFocus()
             onSpeakingFinished(utteranceId)
         }
     }
@@ -562,8 +898,15 @@ class GtsacmAiSpeechHelper(
 
     private fun stopActivePlaybackAndSynth() {
         playToken.incrementAndGet()
+        cancelSynthWatchdog()
         neuralFetchJob?.cancel()
         neuralFetchJob = null
+        activeAudioTrack?.let { track ->
+            activeAudioTrack = null
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.stop() }
+        }
         pendingSynth?.let { req ->
             deleteFileQuietly(req.outputFile)
         }
@@ -572,6 +915,7 @@ class GtsacmAiSpeechHelper(
         activeTempFile?.let(::deleteFileQuietly)
         activeTempFile = null
         runCatching { tts?.stop() }
+        abandonSpeechAudioFocus()
     }
 
     private fun releaseMediaPlayer() {
@@ -591,11 +935,13 @@ class GtsacmAiSpeechHelper(
 
     fun stop() {
         pendingSpeak = null
+        pendingUtteranceId = null
         mainHandler.post { stopActivePlaybackAndSynth() }
     }
 
     fun release() {
         pendingSpeak = null
+        pendingUtteranceId = null
         lastAppliedVoiceName = null
         stopActivePlaybackAndSynth()
         ioScope.cancel()
@@ -608,17 +954,121 @@ class GtsacmAiSpeechHelper(
     }
 
     companion object {
-        private const val MAX_NEURAL_TTS_CHARS = 1200
+        private const val NEURAL_CHUNK_MAX_CHARS = 380
+        private const val SYNTH_TIMEOUT_MS = 5_500L
         private val FEMALE_NAME_REGEX = Regex("(^|[-_\\s.#])(female|woman|girl|lady|f)($|[-_\\s.#\\d])")
         private val MALE_NAME_REGEX = Regex("(^|[-_\\s.#])(male|man|boy|gentleman|m)($|[-_\\s.#\\d])")
         private val VARIANT_SUFFIX_REGEX = Regex("-(local|network|embedded|legacy)$")
 
-        private fun isValidWavBytes(bytes: ByteArray): Boolean {
-            if (bytes.size < 100) return false
-            val riff = String(bytes, 0, 4, Charsets.US_ASCII)
-            val wave = String(bytes, 8, 4, Charsets.US_ASCII)
-            return riff == "RIFF" && wave == "WAVE"
+        private fun splitIntoSpeechChunks(text: String, maxChunkChars: Int): List<String> {
+            val cleaned = text.trim()
+            if (cleaned.length <= maxChunkChars) return listOf(cleaned)
+            val sentences = cleaned.split(Regex("(?<=[।.!?؟])\\s+"))
+            val result = mutableListOf<String>()
+            val current = StringBuilder()
+            for (rawSentence in sentences) {
+                val sentence = rawSentence.trim()
+                if (sentence.isEmpty()) continue
+                if (current.isEmpty() && sentence.length > maxChunkChars) {
+                    var start = 0
+                    while (start < sentence.length) {
+                        val end = (start + maxChunkChars).coerceAtMost(sentence.length)
+                        val splitIdx = if (end < sentence.length) {
+                            sentence.lastIndexOf(' ', end).takeIf { it > start + maxChunkChars / 2 } ?: end
+                        } else end
+                        val part = sentence.substring(start, splitIdx).trim()
+                        if (part.isNotEmpty()) result.add(part)
+                        start = splitIdx
+                    }
+                    continue
+                }
+                if (current.isNotEmpty() && current.length + 1 + sentence.length > maxChunkChars) {
+                    result.add(current.toString().trim())
+                    current.clear()
+                }
+                if (current.isNotEmpty()) current.append(' ')
+                current.append(sentence)
+            }
+            if (current.isNotEmpty()) result.add(current.toString().trim())
+            return result.ifEmpty { listOf(cleaned.take(maxChunkChars)) }
         }
+
+        private fun parseWavPcm16(bytes: ByteArray): DecodedWavPcm16? {
+            if (bytes.size < 44) return null
+            fun u16(off: Int): Int =
+                (bytes[off].toInt() and 0xFF) or ((bytes[off + 1].toInt() and 0xFF) shl 8)
+            fun u32(off: Int): Int =
+                (bytes[off].toInt() and 0xFF) or
+                    ((bytes[off + 1].toInt() and 0xFF) shl 8) or
+                    ((bytes[off + 2].toInt() and 0xFF) shl 16) or
+                    ((bytes[off + 3].toInt() and 0xFF) shl 24)
+            fun ascii4(off: Int): String = String(bytes, off, 4, Charsets.US_ASCII)
+            if (ascii4(0) != "RIFF" || ascii4(8) != "WAVE") return null
+
+            var audioFormat = 0
+            var channels = 1
+            var sampleRate = 24000
+            var bitsPerSample = 16
+            var dataOffset = -1
+            var dataSize = 0
+            var pos = 12
+            while (pos + 8 <= bytes.size) {
+                val chunkId = ascii4(pos)
+                val chunkSize = u32(pos + 4)
+                val bodyStart = pos + 8
+                if (chunkSize < 0) break
+                if (chunkId == "fmt " && bodyStart + 16 <= bytes.size) {
+                    audioFormat = u16(bodyStart)
+                    channels = u16(bodyStart + 2).coerceIn(1, 2)
+                    sampleRate = u32(bodyStart + 4).coerceIn(8000, 48000)
+                    bitsPerSample = u16(bodyStart + 14)
+                } else if (chunkId == "data") {
+                    dataOffset = bodyStart
+                    dataSize = chunkSize.coerceAtMost((bytes.size - bodyStart).coerceAtLeast(0))
+                    break
+                }
+                pos = bodyStart + chunkSize + (chunkSize and 1)
+            }
+            if (audioFormat != 1 || bitsPerSample != 16 || dataOffset < 0 || dataSize < 64) {
+                return null
+            }
+            val evenSize = dataSize and 1.inv()
+            if (evenSize < 64) return null
+            return DecodedWavPcm16(
+                sampleRate = sampleRate,
+                channels = channels,
+                pcmBytes = bytes.copyOfRange(dataOffset, dataOffset + evenSize)
+            )
+        }
+
+        private fun hasAudiblePcm(wavFile: File): Boolean = runCatching {
+            val bytes = wavFile.inputStream().use { input ->
+                val maxRead = 128 * 1024
+                val buf = ByteArray(maxRead)
+                var total = 0
+                while (total < maxRead) {
+                    val read = input.read(buf, total, maxRead - total)
+                    if (read <= 0) break
+                    total += read
+                }
+                if (total < 64) return@runCatching false
+                buf.copyOf(total)
+            }
+            val decoded = parseWavPcm16(bytes) ?: return@runCatching true
+            var maxAmp = 0
+            val pcm = decoded.pcmBytes
+            var i = 0
+            while (i + 1 < pcm.size) {
+                val sample = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xFF)).toShort().toInt()
+                val absVal = if (sample < 0) -sample else sample
+                if (absVal > maxAmp) {
+                    maxAmp = absVal
+                    if (maxAmp > 250) return@runCatching true
+                }
+                i += 2
+            }
+            maxAmp > 120
+        }.getOrDefault(true)
 
         // Known Google Speech Services speaker IDs mapped to their real voice gender.
         private val GOOGLE_FEMALE_SPEAKER_IDS = setOf(

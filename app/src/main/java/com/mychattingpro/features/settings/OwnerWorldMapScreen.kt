@@ -25,6 +25,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -67,21 +69,29 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -90,17 +100,22 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.example.R
 import com.mychattingpro.core.common.Country
 import com.mychattingpro.core.common.CountryCatalog
 import com.mychattingpro.core.theme.OnlineGreen
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private data class CountryUsageRow(
     val country: Country,
@@ -308,29 +323,71 @@ fun OwnerWorldMapScreen(
         label = "pin_pulse"
     )
 
-    // Continuous Earth rotation in normal mode; settles smoothly upright when a country is selected
-    val earthRotationDeg = remember { Animatable(0f) }
-    LaunchedEffect(selectedRow?.country?.iso2) {
-        if (selectedRow == null) {
-            while (true) {
-                val start = ((earthRotationDeg.value % 360f) + 360f) % 360f
-                earthRotationDeg.snapTo(start)
-                val remaining = 360f - start
-                val durationMs = ((remaining / 360f) * 24_000f).roundToInt().coerceAtLeast(100)
-                earthRotationDeg.animateTo(
-                    targetValue = 360f,
-                    animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
-                )
+    // Full 3D all-direction trackball Earth rotation (quaternion — zero gimbal lock):
+    // - Drag UP, DOWN, LEFT, RIGHT, or DIAGONALLY to roll/spin the sphere in EVERY direction
+    // - Two-finger twist rotates around the front-to-back axis too
+    // - Release/flick coasts smoothly for ~12-15 seconds in the exact 3D direction you flicked it
+    // - When a country is selected, smoothly settles upright so the country pin aligns accurately
+    var earthOrientation by remember { mutableStateOf(GlobeQuaternion.IDENTITY) }
+    var angVelX by remember { mutableFloatStateOf(0f) } // rad/sec around +X (up/down pitch)
+    var angVelY by remember { mutableFloatStateOf(0.28f) } // gentle horizontal drift (rad/sec)
+    var angVelZ by remember { mutableFloatStateOf(0f) } // rad/sec around +Z (twist roll)
+    var lastDriftAxisX by remember { mutableFloatStateOf(0f) }
+    var lastDriftAxisY by remember { mutableFloatStateOf(1f) }
+    var lastDriftAxisZ by remember { mutableFloatStateOf(0f) }
+    var isDraggingGlobe by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedRow?.country?.iso2, isDraggingGlobe) {
+        if (isDraggingGlobe) return@LaunchedEffect
+        if (selectedRow != null) {
+            angVelX = 0f
+            angVelY = 0f
+            angVelZ = 0f
+            var lastNanos = withFrameNanos { it }
+            var settled = false
+            while (!settled) {
+                val nowNanos = withFrameNanos { it }
+                val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = nowNanos
+                val next = earthOrientation.slerpTowardIdentity((dt * 6.5f).coerceIn(0f, 1f))
+                earthOrientation = next
+                if (abs(next.w) > 0.9994f) {
+                    earthOrientation = GlobeQuaternion.IDENTITY
+                    settled = true
+                }
             }
         } else {
-            val current = ((earthRotationDeg.value % 360f) + 360f) % 360f
-            earthRotationDeg.snapTo(current)
-            val target = if (current > 180f) 360f else 0f
-            earthRotationDeg.animateTo(
-                targetValue = target,
-                animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
-            )
-            earthRotationDeg.snapTo(0f)
+            val minDriftRadPerSec = 0.26f
+            val coastFriction = 0.22f // Very low damping => flick spins smoothly for ~12-15 seconds
+            var lastNanos = withFrameNanos { it }
+            while (true) {
+                val nowNanos = withFrameNanos { it }
+                val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                lastNanos = nowNanos
+
+                val speed = sqrt(angVelX * angVelX + angVelY * angVelY + angVelZ * angVelZ)
+                if (speed > minDriftRadPerSec + 0.01f) {
+                    val decay = exp(-coastFriction * dt)
+                    val nextSpeed = (speed * decay).coerceAtLeast(minDriftRadPerSec)
+                    val scale = nextSpeed / speed
+                    angVelX *= scale
+                    angVelY *= scale
+                    angVelZ *= scale
+                    val step = GlobeQuaternion.fromAxisAngle(angVelX, angVelY, angVelZ, speed * dt)
+                    earthOrientation = (step * earthOrientation).normalized()
+                } else {
+                    angVelX = lastDriftAxisX * minDriftRadPerSec
+                    angVelY = lastDriftAxisY * minDriftRadPerSec
+                    angVelZ = lastDriftAxisZ * minDriftRadPerSec
+                    val step = GlobeQuaternion.fromAxisAngle(
+                        lastDriftAxisX,
+                        lastDriftAxisY,
+                        lastDriftAxisZ,
+                        minDriftRadPerSec * dt
+                    )
+                    earthOrientation = (step * earthOrientation).normalized()
+                }
+            }
         }
     }
 
@@ -382,10 +439,42 @@ fun OwnerWorldMapScreen(
         ) {
             RealEarthHeroStage(
                 selectedRow = selectedRow,
-                earthRotationDeg = earthRotationDeg.value,
+                earthOrientation = earthOrientation,
                 earthScale = earthBreath * earthZoom,
                 orbitPhase = starTime,
                 pinPulse = pinPulse,
+                onDragStart = {
+                    isDraggingGlobe = true
+                    angVelX = 0f
+                    angVelY = 0f
+                    angVelZ = 0f
+                },
+                onRotate3D = { ax, ay, az, angleRad ->
+                    val delta = GlobeQuaternion.fromAxisAngle(ax, ay, az, angleRad)
+                    earthOrientation = (delta * earthOrientation).normalized()
+                },
+                onDragEnd3D = { wx, wy, wz ->
+                    val rawSpeed = sqrt(wx * wx + wy * wy + wz * wz)
+                    val maxSpeed = 18f // rad/sec cap for ultra-smooth visual spinning
+                    val scale = if (rawSpeed > maxSpeed) maxSpeed / rawSpeed else 1f
+                    val fwx = wx * scale
+                    val fwy = wy * scale
+                    val fwz = wz * scale
+                    val finalSpeed = sqrt(fwx * fwx + fwy * fwy + fwz * fwz)
+                    if (finalSpeed > 0.25f) {
+                        angVelX = fwx
+                        angVelY = fwy
+                        angVelZ = fwz
+                        lastDriftAxisX = fwx / finalSpeed
+                        lastDriftAxisY = fwy / finalSpeed
+                        lastDriftAxisZ = fwz / finalSpeed
+                    } else {
+                        angVelX = lastDriftAxisX * 0.26f
+                        angVelY = lastDriftAxisY * 0.26f
+                        angVelZ = lastDriftAxisZ * 0.26f
+                    }
+                    isDraggingGlobe = false
+                },
                 onClearSelection = { selectedCountryIso = null }
             )
 
@@ -748,18 +837,39 @@ fun OwnerWorldMapScreen(
 @Composable
 private fun RealEarthHeroStage(
     selectedRow: CountryUsageRow?,
-    earthRotationDeg: Float,
+    earthOrientation: GlobeQuaternion,
     earthScale: Float,
     orbitPhase: Float,
     pinPulse: Float,
+    onDragStart: () -> Unit,
+    onRotate3D: (Float, Float, Float, Float) -> Unit,
+    onDragEnd3D: (Float, Float, Float) -> Unit,
     onClearSelection: () -> Unit
 ) {
+    val context = LocalContext.current
     val density = LocalDensity.current
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_real_earth_space)
-    } else {
-        null
+    val isPreview = LocalInspectionMode.current
+    val sphereRenderer = remember(context, isPreview) {
+        if (isPreview) null
+        else EarthSphereRenderer(context, R.drawable.img_real_earth_space, outputSize = 160)
     }
+    DisposableEffect(sphereRenderer) {
+        onDispose { sphereRenderer?.release() }
+    }
+    val sphereImageBitmap = remember(sphereRenderer) {
+        sphereRenderer?.bitmap?.asImageBitmap()
+    }
+    var frameCounter by remember { mutableIntStateOf(0) }
+    LaunchedEffect(earthOrientation, sphereRenderer) {
+        sphereRenderer?.render(earthOrientation)
+        frameCounter++
+    }
+
+    val currentSelectedRow by rememberUpdatedState(selectedRow)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnRotate3D by rememberUpdatedState(onRotate3D)
+    val currentOnDragEnd3D by rememberUpdatedState(onDragEnd3D)
+    val currentOnClearSelection by rememberUpdatedState(onClearSelection)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -781,8 +891,8 @@ private fun RealEarthHeroStage(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        cyanGlow.copy(alpha = if (selectedRow != null) 0.30f else 0.22f),
-                        Color(0xFF0EA5E9).copy(alpha = 0.08f),
+                        cyanGlow.copy(alpha = if (selectedRow != null) 0.32f else 0.24f),
+                        Color(0xFF0EA5E9).copy(alpha = 0.09f),
                         Color.Transparent
                     ),
                     center = center,
@@ -802,33 +912,170 @@ private fun RealEarthHeroStage(
             )
         }
 
-        // Photorealistic spinning Earth Globe (tapping it when selected restores normal spin)
+        // True 3D all-direction trackball Earth Sphere:
+        // - Single finger drag UP / DOWN / LEFT / RIGHT / DIAGONALLY rolls the real globe in 3D
+        // - Two-finger twist rotates around the front-to-back axis (Z)
+        // - Quick tap clears any selected country pin
         Box(
             modifier = Modifier
                 .size(globeSize)
                 .clip(CircleShape)
-                .clickable(enabled = selectedRow != null, onClick = onClearSelection)
-        ) {
-            AsyncImage(
-                model = R.drawable.img_real_earth_space,
-                contentDescription = stringResource(R.string.world_usage_title),
-                placeholder = previewPainter,
-                error = previewPainter,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = earthScale
-                        scaleY = earthScale
-                        rotationZ = earthRotationDeg
+                .testTag("owner_earth_spinner_globe")
+                .pointerInput(Unit) {
+                    val touchSlopPx = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startPos = down.position
+                        var prevPos = down.position
+                        var prevTimeMs = down.uptimeMillis
+                        var prevTwoFingerAngleRad: Float? = null
+                        var totalMovedPx = 0f
+                        var startedDrag = false
+                        var smoothWx = 0f
+                        var smoothWy = 0f
+                        var smoothWz = 0f
+                        var lastMoveTimeMs = down.uptimeMillis
+                        val radiusPx = (size.width * 0.5f).coerceAtLeast(40f)
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val activeChanges = event.changes.filter { it.pressed }
+                            if (activeChanges.isEmpty()) {
+                                event.changes.forEach { it.consume() }
+                                break
+                            }
+
+                            val nowMs = activeChanges.maxOf { it.uptimeMillis }
+                            val dtSec = ((nowMs - prevTimeMs).coerceAtLeast(1L)) / 1000f
+
+                            if (activeChanges.size >= 2) {
+                                // Two-finger twist + drag => full 3D roll + tilt simultaneously
+                                val p0 = activeChanges[0].position
+                                val p1 = activeChanges[1].position
+                                val angle = atan2(p1.y - p0.y, p1.x - p0.x)
+                                val mid = Offset((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f)
+                                if (!startedDrag) {
+                                    startedDrag = true
+                                    currentOnDragStart()
+                                    prevTwoFingerAngleRad = angle
+                                    prevPos = mid
+                                    prevTimeMs = nowMs
+                                    continue
+                                }
+                                var twist = angle - (prevTwoFingerAngleRad ?: angle)
+                                while (twist > PI) twist -= (2.0 * PI).toFloat()
+                                while (twist < -PI) twist += (2.0 * PI).toFloat()
+                                val dx = mid.x - prevPos.x
+                                val dy = mid.y - prevPos.y
+                                val dragAngle = hypot(dx, dy) / radiusPx
+
+                                // In right-handed coords (+X right, +Y up, +Z out):
+                                // drag (dx, dy) rotates around axis (dy, dx, 0)
+                                val wx = (dy / radiusPx) / dtSec
+                                val wy = (dx / radiusPx) / dtSec
+                                val wz = -twist / dtSec
+                                smoothWx = smoothWx * 0.4f + wx * 0.6f
+                                smoothWy = smoothWy * 0.4f + wy * 0.6f
+                                smoothWz = smoothWz * 0.4f + wz * 0.6f
+
+                                if (dragAngle > 0.0005f) {
+                                    currentOnRotate3D(dy, dx, 0f, dragAngle * 1.15f)
+                                }
+                                if (abs(twist) > 0.0005f) {
+                                    currentOnRotate3D(0f, 0f, -1f, twist)
+                                }
+                                prevTwoFingerAngleRad = angle
+                                prevPos = mid
+                                prevTimeMs = nowMs
+                                lastMoveTimeMs = nowMs
+                                activeChanges.forEach { it.consume() }
+                            } else {
+                                prevTwoFingerAngleRad = null
+                                val change = activeChanges[0]
+                                val pos = change.position
+                                val distFromStart = hypot(pos.x - startPos.x, pos.y - startPos.y)
+                                totalMovedPx = maxOf(totalMovedPx, distFromStart)
+
+                                if (!startedDrag && totalMovedPx > touchSlopPx * 0.5f) {
+                                    startedDrag = true
+                                    currentOnDragStart()
+                                    prevPos = pos
+                                    prevTimeMs = nowMs
+                                    continue
+                                }
+
+                                if (startedDrag) {
+                                    val dx = pos.x - prevPos.x
+                                    val dy = pos.y - prevPos.y
+                                    val stepDist = hypot(dx, dy)
+                                    if (stepDist > 0.1f) {
+                                        // Full 3D trackball mapping:
+                                        // Drag UP/DOWN tilts X, LEFT/RIGHT spins Y, DIAGONAL combines both naturally!
+                                        val angleRad = (stepDist / radiusPx) * 1.35f
+                                        currentOnRotate3D(dy, dx, 0f, angleRad)
+
+                                        val instWx = ((dy / radiusPx) * 1.35f) / dtSec
+                                        val instWy = ((dx / radiusPx) * 1.35f) / dtSec
+                                        smoothWx = smoothWx * 0.42f + instWx * 0.58f
+                                        smoothWy = smoothWy * 0.42f + instWy * 0.58f
+                                        smoothWz *= 0.85f
+                                        lastMoveTimeMs = nowMs
+                                    }
+                                    prevPos = pos
+                                    prevTimeMs = nowMs
+                                    change.consume()
+                                }
+                            }
+                        }
+
+                        if (startedDrag) {
+                            val idleMs = (android.os.SystemClock.uptimeMillis() - lastMoveTimeMs).coerceAtLeast(0L)
+                            if (idleMs > 140L) {
+                                currentOnDragEnd3D(0f, 0f, 0f)
+                            } else {
+                                currentOnDragEnd3D(smoothWx, smoothWy, smoothWz)
+                            }
+                        } else if (currentSelectedRow != null) {
+                            currentOnClearSelection()
+                        }
                     }
-                    .clip(CircleShape)
-                    .border(
-                        width = if (selectedRow != null) 1.8.dp else 1.4.dp,
-                        color = (if (selectedRow != null) tealAccent else cyanGlow).copy(alpha = 0.65f),
-                        shape = CircleShape
-                    )
-            )
+                }
+        ) {
+            if (sphereImageBitmap != null) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = earthScale
+                            scaleY = earthScale
+                        }
+                        .clip(CircleShape)
+                        .border(
+                            width = if (selectedRow != null) 1.8.dp else 1.4.dp,
+                            color = (if (selectedRow != null) tealAccent else cyanGlow).copy(alpha = 0.72f),
+                            shape = CircleShape
+                        )
+                ) {
+                    // Read frameCounter so Compose redraws smoothly each physics tick without reallocating Bitmap
+                    if (frameCounter >= 0) {
+                        val destSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                        drawImage(
+                            image = sphereImageBitmap,
+                            dstSize = destSize,
+                            filterQuality = FilterQuality.Medium
+                        )
+                    }
+                }
+            } else {
+                // Design-time preview fallback
+                androidx.compose.foundation.Image(
+                    painter = painterResource(R.drawable.img_real_earth_space),
+                    contentDescription = stringResource(R.string.world_usage_title),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            }
         }
 
         // Animated Location Pin rises smoothly ONLY when a country is selected, with user count above

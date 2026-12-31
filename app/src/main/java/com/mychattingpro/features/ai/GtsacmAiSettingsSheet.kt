@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,10 +112,11 @@ fun GtsacmAiSettingsSheet(
     var isPreviewPlaying by remember { mutableStateOf(false) }
     val activeLang = remember(currentSelectedCode) { AiLanguageOption.fromCode(currentSelectedCode) }
 
-    val previewSpeechHelper = remember(context, onSynthesizeSpeech) {
+    val latestSynthesizeSpeech by rememberUpdatedState(onSynthesizeSpeech)
+    val previewSpeechHelper = remember(context) {
         GtsacmAiSpeechHelper(
             context = context,
-            neuralTtsFetcher = onSynthesizeSpeech
+            neuralTtsFetcher = { text, gender -> latestSynthesizeSpeech?.invoke(text, gender) }
         ) {
             isPreviewPlaying = false
         }

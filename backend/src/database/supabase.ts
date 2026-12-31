@@ -667,6 +667,8 @@ export interface DatabaseClient {
     targetUserId: string;
     nowMs: number;
   }): Promise<{ user_id: string; phone_e164: string } | null>;
+  purgeExpiredResolvedReports?(nowMs?: number): Promise<number>;
+  deleteResolvedReportsForUser?(targetUserId: string): Promise<void>;
 
   listSecurityAlertsForUser(
     userId: string,
@@ -2363,6 +2365,80 @@ export class SupabaseDatabase implements DatabaseClient {
     return Array.isArray(updated) && updated.length > 0;
   }
 
+  /**
+   * Auto-deletes resolved/dismissed reports older than 3 days (72 hours).
+   * STRICT PROTECTION: never deletes `open`/`reviewed` reports, and never deletes
+   * any report whose target user is currently `suspended` or permanently banned in `banned_phones`.
+   */
+  async purgeExpiredResolvedReports(nowMs = Date.now()): Promise<number> {
+    const cutoffMs = Math.max(0, Math.trunc(nowMs - RESOLVED_REPORT_RETENTION_MS));
+
+    const [suspendedUsers, bannedRows, candidateReports] = await Promise.all([
+      this.requestJson<Array<{ id: string }>>(
+        '/users?account_status=eq.suspended&select=id&limit=1000',
+        { method: 'GET', headers: this.headers() }
+      ).catch(() => [] as Array<{ id: string }>),
+      this.requestJson<Array<{ user_id: string | null }>>(
+        '/banned_phones?user_id=not.is.null&select=user_id&limit=1000',
+        { method: 'GET', headers: this.headers() }
+      ).catch(() => [] as Array<{ user_id: string | null }>),
+      this.requestJson<Array<{ id: string; target_user_id: string }>>(
+        `/reports?status=in.(resolved,dismissed)&or=(resolved_at_ms.lte.${cutoffMs},and(resolved_at_ms.is.null,created_at_ms.lte.${cutoffMs}))&select=id,target_user_id&limit=500`,
+        { method: 'GET', headers: this.headers() }
+      ),
+    ]);
+
+    const protectedUserIds = new Set<string>();
+    for (const u of suspendedUsers) {
+      if (u?.id) protectedUserIds.add(u.id);
+    }
+    for (const b of bannedRows) {
+      if (b?.user_id) protectedUserIds.add(b.user_id);
+    }
+
+    const idsToDelete = candidateReports
+      .filter((row) => row?.id && !protectedUserIds.has(row.target_user_id))
+      .map((row) => row.id);
+
+    if (idsToDelete.length === 0) return 0;
+
+    let deletedCount = 0;
+    const chunkSize = 100;
+    for (let i = 0; i < idsToDelete.length; i += chunkSize) {
+      const chunk = idsToDelete
+        .slice(i, i + chunkSize)
+        .map((id) => id.replace(/[^a-zA-Z0-9_-]/g, ''))
+        .filter(Boolean);
+      if (chunk.length === 0) continue;
+      const idList = chunk.join(',');
+      await this.requestJson<unknown>(
+        `/reports?id=in.(${idList})&status=in.(resolved,dismissed)`,
+        {
+          method: 'DELETE',
+          headers: this.headers({ Prefer: 'return=minimal' }),
+        }
+      );
+      deletedCount += chunk.length;
+    }
+    return deletedCount;
+  }
+
+  /**
+   * Immediately removes resolved/dismissed reports for a user once the owner restores/unsuspends them.
+   * Leaves any still-open/reviewed reports untouched.
+   */
+  async deleteResolvedReportsForUser(targetUserId: string): Promise<void> {
+    const cleanId = targetUserId.trim();
+    if (!cleanId) return;
+    await this.requestJson<unknown>(
+      `/reports?target_user_id=eq.${this.enc(cleanId)}&status=in.(resolved,dismissed)`,
+      {
+        method: 'DELETE',
+        headers: this.headers({ Prefer: 'return=minimal' }),
+      }
+    );
+  }
+
   async suspendUserAccountTx(input: {
     targetUserId: string;
     bannedByUserId: string;
@@ -2703,6 +2779,7 @@ export class SupabaseDatabase implements DatabaseClient {
 }
 
 export const OFFICIAL_WARNING_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
+export const RESOLVED_REPORT_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 
 export function isOfficialWarningExpired(
   row: { created_at_ms: number; replied_at_ms: number | null },
