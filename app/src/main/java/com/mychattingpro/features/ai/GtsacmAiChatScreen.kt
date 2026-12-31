@@ -82,6 +82,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -176,9 +177,21 @@ fun GtsacmAiChatScreen(
     var showClearCurrentDialog by remember { mutableStateOf(false) }
     var showClearAllDialog by remember { mutableStateOf(false) }
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
+    var activeWorkspace by remember { mutableStateOf<AiWorkspaceRequest?>(null) }
+
+    val latestProject = remember(messages) {
+        messages.asReversed().firstNotNullOfOrNull { msg ->
+            if (msg.isUser) null
+            else msg.projectBundle ?: GtsacmAiProjectHelper.extractProjectFromReply(msg.text).second
+        }
+    }
+    val isBengaliUi = appLanguage == AppLanguage.BENGALI
 
     val speechHelper = remember(context) {
-        GtsacmAiSpeechHelper(context) { finishedId ->
+        GtsacmAiSpeechHelper(
+            context = context,
+            neuralTtsFetcher = viewModel::synthesizeAiSpeech
+        ) { finishedId ->
             if (speakingMessageId == finishedId) {
                 speakingMessageId = null
             }
@@ -239,6 +252,16 @@ fun GtsacmAiChatScreen(
         }
     }
 
+    activeWorkspace?.let { req ->
+        AiProjectWorkspaceDialog(
+            bundle = req.bundle,
+            initialTab = req.initialTab,
+            initialFileIndex = req.initialFileIndex,
+            isBengali = isBengaliUi,
+            onDismiss = { activeWorkspace = null }
+        )
+    }
+
     if (showSettingsSheet) {
         GtsacmAiSettingsSheet(
             sessions = sessions,
@@ -253,6 +276,7 @@ fun GtsacmAiChatScreen(
             onSelectVoiceGender = { gender ->
                 viewModel.setAiVoiceGender(gender)
             },
+            onSynthesizeSpeech = viewModel::synthesizeAiSpeech,
             onDismiss = { showSettingsSheet = false },
             onNewChat = {
                 speechHelper.stop()
@@ -659,10 +683,16 @@ fun GtsacmAiChatScreen(
                 if (messages.isEmpty() && !isSending) {
                     GtsacmAiEmptyState()
                 } else {
+                    val hasTopRightPreview = latestProject != null && !isSending
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = if (hasTopRightPreview) 62.dp else 14.dp,
+                            bottom = 14.dp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         itemsIndexed(messages, key = { _, it -> it.id }) { index, msg ->
@@ -702,6 +732,13 @@ fun GtsacmAiChatScreen(
                                     isSpeaking = speakingMessageId == msg.id,
                                     onSaveImage = viewModel::saveGeneratedImageToGallery,
                                     onSaveVideo = viewModel::saveGeneratedVideoToGallery,
+                                    onOpenWorkspace = { bundle, tab, fileIdx ->
+                                        activeWorkspace = AiWorkspaceRequest(
+                                            bundle = bundle,
+                                            initialTab = tab,
+                                            initialFileIndex = fileIdx
+                                        )
+                                    },
                                     onToggleSpeak = {
                                         if (speakingMessageId == msg.id) {
                                             speechHelper.stop()
@@ -725,6 +762,57 @@ fun GtsacmAiChatScreen(
                                     thinkingStatus = thinkingStatus,
                                     videoProgressSeconds = videoProgressSeconds
                                 )
+                            }
+                        }
+                    }
+
+                    // Top-right corner Preview / Project pill (appears cleanly once build finishes)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = hasTopRightPreview,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 12.dp)
+                    ) {
+                        latestProject?.let { proj ->
+                            val canPreview = remember(proj) { GtsacmAiProjectHelper.hasWebPreview(proj) }
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(999.dp),
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        activeWorkspace = AiWorkspaceRequest(
+                                            bundle = proj,
+                                            initialTab = if (canPreview) AiWorkspaceTab.PREVIEW else AiWorkspaceTab.CODE,
+                                            initialFileIndex = 0
+                                        )
+                                    }
+                                    .testTag("gtsacm_ai_top_right_preview_btn")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (canPreview) Icons.Rounded.Visibility else Icons.Rounded.Code,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (canPreview) R.string.gtsacm_ai_project_top_preview_btn
+                                            else R.string.gtsacm_ai_project_top_workspace_btn
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -1037,6 +1125,7 @@ private fun AiMessageBubble(
     isSpeaking: Boolean,
     onSaveImage: suspend (String) -> Boolean,
     onSaveVideo: suspend (String) -> Boolean,
+    onOpenWorkspace: (AiProjectBundle, AiWorkspaceTab, Int) -> Unit,
     onToggleSpeak: () -> Unit
 ) {
     val isUser = message.isUser
@@ -1052,17 +1141,24 @@ private fun AiMessageBubble(
         }
     }
     val resolvedMessageParts = remember(message.id, message.text, message.projectBundle) {
-        if (!isUser && message.projectBundle == null &&
-            (message.text.contains("```gtsacm_project") ||
-                (message.text.contains("```json") && message.text.contains("\"files\"")))
-        ) {
-            GtsacmAiProjectHelper.extractProjectFromReply(message.text)
+        if (!isUser && (message.projectBundle == null || message.text.contains("```"))) {
+            val extracted = GtsacmAiProjectHelper.extractProjectFromReply(message.text)
+            if (message.projectBundle != null) {
+                extracted.first to message.projectBundle
+            } else {
+                extracted
+            }
         } else {
             message.text to message.projectBundle
         }
     }
-    val displayText = resolvedMessageParts.first
+    val fallbackProjectSummary = stringResource(R.string.gtsacm_ai_project_fallback_summary)
     val effectiveProject = resolvedMessageParts.second
+    val displayText = if (!isUser && effectiveProject != null && resolvedMessageParts.first.isBlank()) {
+        fallbackProjectSummary
+    } else {
+        resolvedMessageParts.first
+    }
     val copyActionLabel = stringResource(R.string.action_copy)
     val copiedToastText = stringResource(R.string.msg_copied)
     fun copyMessageText() {
@@ -1216,9 +1312,15 @@ private fun AiMessageBubble(
                     if (displayText.isNotBlank()) {
                         Spacer(modifier = Modifier.height(10.dp))
                     }
-                    AiProjectCard(bundle = effectiveProject)
+                    AiProjectCard(
+                        bundle = effectiveProject,
+                        isBengali = appLanguage == AppLanguage.BENGALI,
+                        onOpenWorkspace = { tab, fileIdx ->
+                            onOpenWorkspace(effectiveProject, tab, fileIdx)
+                        }
+                    )
                 }
-                if (!isUser && message.sources.isNotEmpty()) {
+                if (!isUser && effectiveProject == null && message.sources.isNotEmpty()) {
                     val linkContext = LocalContext.current
                     Spacer(modifier = Modifier.height(6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2006,6 +2108,18 @@ private fun AiThinkingBubble(
     thinkingStatus: AiThinkingStatus,
     videoProgressSeconds: Int = 0
 ) {
+    if (thinkingStatus == AiThinkingStatus.BUILDING_PROJECT) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Start,
+            verticalAlignment = Alignment.Top
+        ) {
+            GtsacmAiOrb(size = 34.dp, pulsing = true)
+            Spacer(modifier = Modifier.width(8.dp))
+            AiProjectBuildProgressCard()
+        }
+        return
+    }
     val isSpecial = thinkingStatus != AiThinkingStatus.PREPARING
     Row(
         modifier = Modifier.fillMaxWidth(),

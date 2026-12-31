@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Vinnige, privaat boodskappe en kristalhelder oproepe</string>
-    <string name="welcome_subtitle">Intydse gesprekke, privaat media en WebRTC-oudio- en video-oproepe aangedryf deur Supabase, Cloudflare en Backblaze.</string>
+    <string name="welcome_subtitle">Intydse gesprekke, privaat media en WebRTC-oudio- en video-oproepe aangedryf deur Supabase, Cloudflare, Firebase en Backblaze.</string>
     <string name="action_login">Teken aan</string>
     <string name="action_create_account">Skep rekening</string>
     <string name="action_continue">Gaan voort</string>

@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Pesan cepat, privat &amp; panggilan jernih</string>
-    <string name="welcome_subtitle">Percakapan waktu nyata, media privat, dan panggilan audio &amp; video WebRTC yang didukung Supabase, Cloudflare &amp; Backblaze.</string>
+    <string name="welcome_subtitle">Percakapan waktu nyata, media privat, dan panggilan audio &amp; video WebRTC yang didukung Supabase, Cloudflare, Firebase &amp; Backblaze.</string>
     <string name="action_login">Masuk</string>
     <string name="action_create_account">Buat Akun</string>
     <string name="action_continue">Lanjutkan</string>

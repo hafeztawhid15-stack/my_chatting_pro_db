@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">پیام‌رسانی سریع و خصوصی با تماس‌های شفاف</string>
-    <string name="welcome_subtitle">گفتگوهای زنده، رسانه‌های خصوصی و تماس‌های صوتی و تصویری WebRTC با پشتیبانی Supabase، Cloudflare و Backblaze.</string>
+    <string name="welcome_subtitle">گفتگوهای زنده، رسانه‌های خصوصی و تماس‌های صوتی و تصویری WebRTC با پشتیبانی Supabase، Cloudflare، Firebase و Backblaze.</string>
     <string name="action_login">ورود</string>
     <string name="action_create_account">ساخت حساب</string>
     <string name="action_continue">ادامه</string>

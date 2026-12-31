@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">تیز، نجی پیغام رسانی اور صاف کالز</string>
-    <string name="welcome_subtitle">Supabase، Cloudflare اور Backblaze پر مبنی ریئل ٹائم چیٹ، نجی میڈیا اور WebRTC آڈیو و ویڈیو کالز۔</string>
+    <string name="welcome_subtitle">Supabase، Cloudflare، Firebase اور Backblaze پر مبنی ریئل ٹائم چیٹ، نجی میڈیا اور WebRTC آڈیو و ویڈیو کالز۔</string>
     <string name="action_login">لاگ ان</string>
     <string name="action_create_account">نیا اکاؤنٹ بنائیں</string>
     <string name="action_continue">جاری رکھیں</string>

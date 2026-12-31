@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Teachtaireachtaí tapa príobháideacha agus glaonna soiléire</string>
-    <string name="welcome_subtitle">Comhráite fíor-ama, meáin phríobháideacha, agus glaonna fuaime is físe WebRTC á gcumhachtú ag Supabase, Cloudflare agus Backblaze.</string>
+    <string name="welcome_subtitle">Comhráite fíor-ama, meáin phríobháideacha, agus glaonna fuaime is físe WebRTC á gcumhachtú ag Supabase, Cloudflare, Firebase agus Backblaze.</string>
     <string name="action_login">Logáil isteach</string>
     <string name="action_create_account">Cruthaigh cuntas</string>
     <string name="action_continue">Lean ar aghaidh</string>

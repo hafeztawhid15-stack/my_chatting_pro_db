@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Gyors, privát üzenetküldés és kristálytiszta hívások</string>
-    <string name="welcome_subtitle">Valós idejű beszélgetések, privát média és WebRTC hang- és videohívások Supabase, Cloudflare és Backblaze alapokon.</string>
+    <string name="welcome_subtitle">Valós idejű beszélgetések, privát média és WebRTC hang- és videohívások Supabase, Cloudflare, Firebase és Backblaze alapokon.</string>
     <string name="action_login">Bejelentkezés</string>
     <string name="action_create_account">Fiók létrehozása</string>
     <string name="action_continue">Tovább</string>

@@ -25,7 +25,8 @@ import java.util.zip.ZipOutputStream
 data class AiProjectFile(
     val path: String,
     val content: String,
-    val language: String = ""
+    val language: String = "",
+    val description: String = ""
 )
 
 @Serializable
@@ -49,8 +50,8 @@ object GtsacmAiProjectHelper {
 
     /**
      * Parses a structured `gtsacm_project` JSON bundle from an AI reply.
-     * Falls back to `json` project objects or assembling named multi-file code blocks so users can always inspect & download ZIP.
-     * Returns (cleanProseTextWithoutRawJson, parsedBundleOrNull).
+     * Falls back to `json` project objects, named multi-file code blocks, or a standalone HTML page.
+     * Strips duplicate raw code blocks from the chat prose so the bubble stays clean and readable.
      */
     fun extractProjectFromReply(rawReply: String): Pair<String, AiProjectBundle?> {
         if (rawReply.isBlank()) return "" to null
@@ -77,12 +78,61 @@ object GtsacmAiProjectHelper {
             }
         }
 
-        // Fallback: detect multiple explicitly named code blocks (e.g., `index.html` / `styles.css` / `app.js`)
-        val fallbackBundle = parseFallbackNamedFiles(rawReply)
-        if (fallbackBundle != null) {
-            return rawReply to fallbackBundle
+        // Fallback: detect multiple explicitly named code blocks (e.g., index.html / styles.css / app.js)
+        // OR a single complete standalone HTML document.
+        val fallbackResult = parseFallbackNamedFiles(rawReply)
+        if (fallbackResult != null) {
+            return fallbackResult
         }
         return rawReply to null
+    }
+
+    /**
+     * Always resolves a playable preview HTML for website bundles, even if `previewHtml`
+     * was saved as null in an older chat message.
+     */
+    fun resolvePreviewHtml(bundle: AiProjectBundle): String? {
+        val explicit = bundle.previewHtml?.trim()?.takeIf {
+            it.isNotEmpty() && !it.equals("null", ignoreCase = true)
+        }
+        if (explicit != null) {
+            return ensureHtmlDocumentWrapper(explicit)
+        }
+        return buildInlinedWebPreview(bundle.files)
+    }
+
+    fun hasWebPreview(bundle: AiProjectBundle): Boolean {
+        return !resolvePreviewHtml(bundle).isNullOrBlank()
+    }
+
+    fun totalLineCount(bundle: AiProjectBundle): Int {
+        return bundle.files.sumOf { file -> file.content.lines().size }
+    }
+
+    fun inferFileDescription(file: AiProjectFile, isBengali: Boolean): String {
+        val explicit = file.description.trim()
+        if (explicit.isNotEmpty()) return explicit
+        val nameLower = file.path.substringAfterLast('/').lowercase(Locale.ROOT)
+        val ext = nameLower.substringAfterLast('.', "")
+        return when {
+            nameLower == "index.html" -> if (isBengali) "মূল পেজ, কাঠামো ও লেআউট" else "Main page structure & layout"
+            ext == "html" || ext == "htm" -> if (isBengali) "ওয়েব পেজ ও কনটেন্ট কাঠামো" else "Web page markup & content"
+            ext == "css" -> if (isBengali) "রঙ, ফন্ট, ডিজাইন ও রেসপন্সিভ স্টাইল" else "Colors, design & responsive styling"
+            ext == "js" || ext == "mjs" || ext == "cjs" -> if (isBengali) "বাটন, ফাংশন ও ইন্টারঅ্যাক্টিভ লজিক" else "Interactive buttons & app logic"
+            ext == "ts" || ext == "tsx" -> if (isBengali) "টাইপস্ক্রিপ্ট লজিক ও কম্পোনেন্ট" else "TypeScript logic & components"
+            nameLower == "androidmanifest.xml" -> if (isBengali) "অ্যাপের অনুমতি ও কনফিগারেশন" else "App permissions & configuration"
+            nameLower.endsWith("build.gradle.kts") || ext == "gradle" -> if (isBengali) "লাইব্রেরি ও বিল্ড সেটিংস" else "Dependencies & build settings"
+            nameLower == "strings.xml" -> if (isBengali) "অ্যাপের সব লেখা ও লেবেল" else "UI text labels & strings"
+            ext == "xml" -> if (isBengali) "রিসোর্স ও লেআউট ফাইল" else "Resource & layout XML"
+            ext == "kt" -> if (isBengali) "অ্যান্ড্রয়েড স্ক্রিন ও মূল কোড" else "Android Kotlin source code"
+            ext == "java" -> if (isBengali) "জাভা সোর্স কোড ও লজিক" else "Java source code & logic"
+            ext == "py" -> if (isBengali) "পাইথন স্ক্রিপ্ট ও ব্যাকএন্ড লজিক" else "Python script & backend logic"
+            ext == "php" -> if (isBengali) "সার্ভার ও ডেটাবেস লজিক" else "Server-side PHP logic"
+            ext == "sql" -> if (isBengali) "ডেটাবেস টেবিল ও কুয়েরি" else "Database schema & queries"
+            ext == "json" -> if (isBengali) "সেটিংস ও ডেটা কনফিগারেশন" else "Settings & JSON configuration"
+            ext == "md" || ext == "txt" -> if (isBengali) "নির্দেশনা ও ডকুমেন্টেশন" else "Guide & documentation"
+            else -> if (isBengali) "প্রোজেক্ট সোর্স ফাইল" else "Project source file"
+        }
     }
 
     private fun parseProjectJson(rawJson: String): AiProjectBundle? {
@@ -101,7 +151,8 @@ object GtsacmAiProjectHelper {
                 val lang = obj["language"]?.jsonPrimitive?.contentOrNull?.trim()
                     ?.ifBlank { inferLanguageFromPath(safePath) }
                     ?: inferLanguageFromPath(safePath)
-                AiProjectFile(path = safePath, content = content, language = lang)
+                val desc = obj["description"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                AiProjectFile(path = safePath, content = content, language = lang, description = desc)
             }.distinctBy { it.path.lowercase(Locale.ROOT) }
 
             if (files.isEmpty()) return@runCatching null
@@ -109,7 +160,7 @@ object GtsacmAiProjectHelper {
             val inferredType = when {
                 rawType.contains("web") || rawType.contains("html") || rawType.contains("site") -> "website"
                 rawType.contains("android") || rawType.contains("kotlin") -> "android"
-                files.any { it.path.endsWith(".html", ignoreCase = true) } -> "website"
+                files.any { it.path.endsWith(".html", ignoreCase = true) || it.path.endsWith(".htm", ignoreCase = true) } -> "website"
                 files.any { it.path.endsWith(".kt", ignoreCase = true) || it.path.endsWith("AndroidManifest.xml", ignoreCase = true) } -> "android"
                 else -> "software"
             }
@@ -118,7 +169,7 @@ object GtsacmAiProjectHelper {
                 it.isNotEmpty() && !it.equals("null", ignoreCase = true)
             }
             val builtPreview = when {
-                rawPreview != null -> rawPreview
+                rawPreview != null -> ensureHtmlDocumentWrapper(rawPreview)
                 inferredType == "website" -> buildInlinedWebPreview(files)
                 else -> null
             }
@@ -134,11 +185,11 @@ object GtsacmAiProjectHelper {
         }.getOrNull()
     }
 
-    private fun parseFallbackNamedFiles(rawReply: String): AiProjectBundle? {
+    private fun parseFallbackNamedFiles(rawReply: String): Pair<String, AiProjectBundle>? {
         val matches = GENERIC_CODE_BLOCK_REGEX.findAll(rawReply).toList()
-        if (matches.size < 2) return null
+        if (matches.isEmpty()) return null
 
-        val fileNameRegex = Regex("([a-zA-Z0-9_./-]+\\.(?:html|css|js|mjs|ts|tsx|jsx|json|kt|java|xml|kts|py|php|sql|md|txt|gradle))", RegexOption.IGNORE_CASE)
+        val fileNameRegex = Regex("([a-zA-Z0-9_./-]+\\.(?:html|htm|css|js|mjs|ts|tsx|jsx|json|kt|java|xml|kts|py|php|sql|md|txt|gradle))", RegexOption.IGNORE_CASE)
         val extracted = mutableListOf<AiProjectFile>()
         val usedPaths = mutableSetOf<String>()
 
@@ -163,8 +214,15 @@ object GtsacmAiProjectHelper {
             }
         }
 
-        if (extracted.size < 2) return null
-        val isWeb = extracted.any { it.path.endsWith(".html", ignoreCase = true) }
+        val isSingleStandaloneHtml = extracted.size == 1 &&
+            (extracted[0].path.endsWith(".html", ignoreCase = true) || extracted[0].path.endsWith(".htm", ignoreCase = true)) &&
+            (extracted[0].content.contains("<html", ignoreCase = true) ||
+                extracted[0].content.contains("<!doctype", ignoreCase = true) ||
+                extracted[0].content.contains("<body", ignoreCase = true))
+
+        if (extracted.size < 2 && !isSingleStandaloneHtml) return null
+
+        val isWeb = extracted.any { it.path.endsWith(".html", ignoreCase = true) || it.path.endsWith(".htm", ignoreCase = true) }
         val isAndroid = extracted.any {
             it.path.endsWith(".kt", ignoreCase = true) ||
                 it.path.endsWith("AndroidManifest.xml", ignoreCase = true)
@@ -174,7 +232,20 @@ object GtsacmAiProjectHelper {
             isAndroid -> "android"
             else -> "software"
         }
-        return AiProjectBundle(
+
+        // Remove raw duplicated code blocks from the chat bubble prose so users see a clean explanation + clickable file cards.
+        val cleanedProse = GENERIC_CODE_BLOCK_REGEX.replace(rawReply, "")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .lines()
+            .filterNot { line ->
+                val trimmed = line.trim().lowercase(Locale.ROOT)
+                trimmed.matches(Regex("^(?:\\*\\*|#+|\\d+[.)])?\\s*`?[a-z0-9_./-]+\\.(?:html|htm|css|js|kt|java|xml|py|php|sql|json)`?\\s*:?\\s*(?:\\*\\*)?$"))
+            }
+            .joinToString("\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+
+        return cleanedProse to AiProjectBundle(
             name = "gtsacm_ai_project",
             type = type,
             files = extracted,
@@ -192,11 +263,12 @@ object GtsacmAiProjectHelper {
             it.path.equals("index.html", ignoreCase = true) ||
                 it.path.endsWith("/index.html", ignoreCase = true)
         } ?: files.firstOrNull {
-            it.path.endsWith(".html", ignoreCase = true)
+            it.path.endsWith(".html", ignoreCase = true) || it.path.endsWith(".htm", ignoreCase = true)
         } ?: return null
 
         var html = htmlFile.content
         val baseDir = htmlFile.path.substringBeforeLast('/', "")
+        val inlinedPaths = mutableSetOf<String>()
 
         fun findReferencedFile(rawRef: String): AiProjectFile? {
             val cleaned = rawRef.trim().substringBefore('?').substringBefore('#').removePrefix("./")
@@ -211,29 +283,97 @@ object GtsacmAiProjectHelper {
             }
         }
 
-        // Inline <link rel="stylesheet" href="...">
-        val linkRegex = Regex(
-            "<link[^>]*rel=[\"']stylesheet[\"'][^>]*href=[\"']([^\"']+)[\"'][^>]*>|<link[^>]*href=[\"']([^\"']+)[\"'][^>]*rel=[\"']stylesheet[\"'][^>]*>",
-            RegexOption.IGNORE_CASE
-        )
-        html = linkRegex.replace(html) { m ->
-            val href = m.groupValues[1].ifBlank { m.groupValues[2] }
+        // Inline <link ... rel="stylesheet" ... href="..."> regardless of attribute order
+        val linkTagRegex = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
+        val relStylesheetRegex = Regex("rel\\s*=\\s*[\"']stylesheet[\"']", RegexOption.IGNORE_CASE)
+        val hrefRegex = Regex("href\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        html = linkTagRegex.replace(html) { m ->
+            val tag = m.value
+            if (!relStylesheetRegex.containsMatchIn(tag)) return@replace tag
+            val href = hrefRegex.find(tag)?.groupValues?.get(1).orEmpty()
             val cssFile = findReferencedFile(href)
-            if (cssFile != null) "<style>\n${cssFile.content}\n</style>" else m.value
+            if (cssFile != null) {
+                inlinedPaths.add(cssFile.path.lowercase(Locale.ROOT))
+                "<style>\n${cssFile.content}\n</style>"
+            } else {
+                tag
+            }
         }
 
-        // Inline <script src="..."></script>
-        val scriptRegex = Regex(
-            "<script[^>]*src=[\"']([^\"']+)[\"'][^>]*>\\s*</script>",
-            RegexOption.IGNORE_CASE
-        )
-        html = scriptRegex.replace(html) { m ->
-            val src = m.groupValues[1]
+        // Inline <script ... src="..."></script> regardless of extra attributes (defer/async/type)
+        val scriptTagRegex = Regex("<script\\b([^>]*)>\\s*</script>", RegexOption.IGNORE_CASE)
+        val srcRegex = Regex("\\bsrc\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        html = scriptTagRegex.replace(html) { m ->
+            val attrs = m.groupValues[1]
+            val src = srcRegex.find(attrs)?.groupValues?.get(1).orEmpty()
             val jsFile = findReferencedFile(src)
-            if (jsFile != null) "<script>\n${jsFile.content}\n</script>" else m.value
+            if (jsFile != null) {
+                inlinedPaths.add(jsFile.path.lowercase(Locale.ROOT))
+                "<script>\n${jsFile.content}\n</script>"
+            } else {
+                m.value
+            }
+        }
+
+        // Safety fallback: inject any unlinked local CSS/JS files so styling & button logic still run.
+        val extraCss = files.filter {
+            it.path.endsWith(".css", ignoreCase = true) && it.path.lowercase(Locale.ROOT) !in inlinedPaths
+        }
+        val extraJs = files.filter {
+            (it.path.endsWith(".js", ignoreCase = true) || it.path.endsWith(".mjs", ignoreCase = true)) &&
+                it.path.lowercase(Locale.ROOT) !in inlinedPaths
+        }
+
+        html = ensureHtmlDocumentWrapper(html)
+
+        if (extraCss.isNotEmpty()) {
+            val cssBlock = extraCss.joinToString("\n") { "<style>\n${it.content}\n</style>" }
+            val headEnd = Regex("</head>", RegexOption.IGNORE_CASE).find(html)
+            html = if (headEnd != null) {
+                html.replaceRange(headEnd.range, "$cssBlock\n</head>")
+            } else {
+                "$cssBlock\n$html"
+            }
+        }
+
+        if (extraJs.isNotEmpty()) {
+            val jsBlock = extraJs.joinToString("\n") { "<script>\n${it.content}\n</script>" }
+            val bodyEnd = Regex("</body>", RegexOption.IGNORE_CASE).find(html)
+            html = if (bodyEnd != null) {
+                html.replaceRange(bodyEnd.range, "$jsBlock\n</body>")
+            } else {
+                "$html\n$jsBlock"
+            }
         }
 
         return html
+    }
+
+    private fun ensureHtmlDocumentWrapper(rawHtml: String): String {
+        val trimmed = rawHtml.trim()
+        if (trimmed.isEmpty()) return trimmed
+        val hasHtmlTag = trimmed.contains("<html", ignoreCase = true)
+        val hasHeadTag = trimmed.contains("<head", ignoreCase = true)
+        val hasViewport = trimmed.contains("name=\"viewport\"", ignoreCase = true) ||
+            trimmed.contains("name='viewport'", ignoreCase = true)
+        val defaultMeta = "<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"
+
+        return when {
+            !hasHtmlTag -> {
+                "<!DOCTYPE html>\n<html lang=\"bn\">\n<head>\n$defaultMeta\n</head>\n<body>\n$trimmed\n</body>\n</html>"
+            }
+            !hasHeadTag -> {
+                val m = Regex("<html[^>]*>", RegexOption.IGNORE_CASE).find(trimmed)
+                if (m != null) trimmed.replaceRange(m.range, "${m.value}\n<head>\n$defaultMeta\n</head>")
+                else trimmed
+            }
+            !hasViewport -> {
+                val m = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(trimmed)
+                if (m != null) trimmed.replaceRange(m.range, "${m.value}\n$defaultMeta")
+                else trimmed
+            }
+            else -> trimmed
+        }
     }
 
     suspend fun createShareableZipFile(

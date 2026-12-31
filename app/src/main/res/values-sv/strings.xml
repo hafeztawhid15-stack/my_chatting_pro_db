@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Snabba, privata meddelanden och kristallklara samtal</string>
-    <string name="welcome_subtitle">Realtidskonversationer, privat media och WebRTC röst- och videosamtal drivna av Supabase, Cloudflare och Backblaze.</string>
+    <string name="welcome_subtitle">Realtidskonversationer, privat media och WebRTC röst- och videosamtal drivna av Supabase, Cloudflare, Firebase och Backblaze.</string>
     <string name="action_login">Logga in</string>
     <string name="action_create_account">Skapa konto</string>
     <string name="action_continue">Fortsätt</string>

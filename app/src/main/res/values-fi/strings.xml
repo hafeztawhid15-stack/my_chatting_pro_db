@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Nopeat, yksityiset viestit ja kristallinkirkkaat puhelut</string>
-    <string name="welcome_subtitle">Reaaliaikaiset keskustelut, yksityinen media sekä WebRTC-ääni- ja videopuhelut Supabase-, Cloudflare- ja Backblaze-palveluiden avulla.</string>
+    <string name="welcome_subtitle">Reaaliaikaiset keskustelut, yksityinen media sekä WebRTC-ääni- ja videopuhelut Supabase-, Cloudflare-, Firebase- ja Backblaze-palveluiden avulla.</string>
     <string name="action_login">Kirjaudu sisään</string>
     <string name="action_create_account">Luo tili</string>
     <string name="action_continue">Jatka</string>

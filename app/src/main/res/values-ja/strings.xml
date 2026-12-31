@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">高速で安全なメッセージ＆高音質通話</string>
-    <string name="welcome_subtitle">Supabase、Cloudflare、Backblaze によるリアルタイムチャット、プライベートメディア、WebRTC 音声・ビデオ通話。</string>
+    <string name="welcome_subtitle">Supabase、Cloudflare、Firebase、Backblaze によるリアルタイムチャット、プライベートメディア、WebRTC 音声・ビデオ通話。</string>
     <string name="action_login">ログイン</string>
     <string name="action_create_account">アカウント作成</string>
     <string name="action_continue">続ける</string>

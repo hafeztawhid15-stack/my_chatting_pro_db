@@ -780,6 +780,12 @@ data class AiVideoStatusResponseDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class AiTtsRequestDto(
+    val text: String,
+    val gender: String = "female"
+)
+
+@JsonClass(generateAdapter = true)
 data class SystemStatusResponseDto(
     val isOnline: Boolean = true,
     val updatedAtMs: Long = 0L,

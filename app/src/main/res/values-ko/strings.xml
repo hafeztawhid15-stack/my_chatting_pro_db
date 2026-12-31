@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">빠르고 안전한 메시지와 선명한 통화</string>
-    <string name="welcome_subtitle">Supabase, Cloudflare 및 Backblaze 기반의 실시간 채팅, 개인 미디어, WebRTC 음성 및 영상 통화.</string>
+    <string name="welcome_subtitle">Supabase, Cloudflare, Firebase 및 Backblaze 기반의 실시간 채팅, 개인 미디어, WebRTC 음성 및 영상 통화.</string>
     <string name="action_login">로그인</string>
     <string name="action_create_account">계정 만들기</string>
     <string name="action_continue">계속</string>

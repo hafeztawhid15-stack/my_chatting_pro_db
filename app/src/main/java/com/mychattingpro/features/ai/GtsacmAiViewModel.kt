@@ -171,6 +171,20 @@ class GtsacmAiViewModel(
         return GtsacmAiMediaHelper.saveVideoToGallery(appContext, filePath)
     }
 
+    suspend fun synthesizeAiSpeech(text: String, gender: AiVoiceGender): ByteArray? {
+        val cleaned = text.trim().take(1200)
+        if (cleaned.isBlank()) return null
+        return runCatching {
+            val body = apiService.synthesizeGtsacmAiSpeech(
+                com.mychattingpro.core.network.AiTtsRequestDto(
+                    text = cleaned,
+                    gender = gender.code
+                )
+            )
+            body.use { it.bytes() }.takeIf { it.size > 100 }
+        }.getOrNull()
+    }
+
     fun startNewChat() {
         if (_isSending.value) return
         _stagedMedia.value = null
@@ -530,7 +544,7 @@ class GtsacmAiViewModel(
                     val aiMsg = AiChatMessage(
                         isUser = false,
                         text = cleanReplyText,
-                        sources = mappedSources,
+                        sources = if (parsedProject != null) emptyList() else mappedSources,
                         generatedImagePaths = savedImagePaths,
                         projectBundle = parsedProject
                     )
@@ -676,7 +690,7 @@ class GtsacmAiViewModel(
             val aiMsg = AiChatMessage(
                 isUser = false,
                 text = retryCleanText,
-                sources = mappedSources,
+                sources = if (retryProject != null) emptyList() else mappedSources,
                 projectBundle = retryProject
             )
             val latestSession = _sessions.value.firstOrNull { it.id == sessionId } ?: session

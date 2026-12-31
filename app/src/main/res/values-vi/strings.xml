@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Nhắn tin nhanh, riêng tư &amp; gọi điện rõ nét</string>
-    <string name="welcome_subtitle">Trò chuyện thời gian thực, tệp phương tiện riêng tư và gọi thoại/video WebRTC trên nền Supabase, Cloudflare &amp; Backblaze.</string>
+    <string name="welcome_subtitle">Trò chuyện thời gian thực, tệp phương tiện riêng tư và gọi thoại/video WebRTC trên nền Supabase, Cloudflare, Firebase &amp; Backblaze.</string>
     <string name="action_login">Đăng nhập</string>
     <string name="action_create_account">Tạo tài khoản</string>
     <string name="action_continue">Tiếp tục</string>

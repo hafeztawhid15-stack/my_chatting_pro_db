@@ -322,7 +322,7 @@ function isProjectBuildPrompt(raw: string): boolean {
     /\b(build|create|make|develop|generate|code|design|write)\b/i.test(lower) ||
     /(বানা|তৈরি|তৈরী|করে\s*দাও|লিখে\s*দাও|ডেভেলপ|banao|baniye|banie|toiri|बनाओ|बना|بناؤ)/.test(lower);
   const hasProjectNoun =
-    /\b(website|web\s*app|webapp|site|app|apk|software|program|tool|utility|dashboard|portal|system|platform|store|shop|blog|game|bot|extension|plugin|tracker|manager|calculator|converter|crm|erp|pos|cms|saas|script)\b/i.test(lower) ||
+    /\b(website|wab\s*site|wabsite|wab|websait|wepsite|web\s*app|webapp|site|app|apk|software|softwar|program|tool|utility|dashboard|portal|system|platform|store|shop|blog|game|bot|extension|plugin|tracker|manager|calculator|converter|crm|erp|pos|cms|saas|script)\b/i.test(lower) ||
     /(ওয়েবসাইট|ওয়েবসাইট|ওয়েব|ওয়েব|সাইট|অ্যাপ|এপ|সফটওয়্যার|সফটওয়্যার|সফ্টওয়্যার|প্রোগ্রাম|টুল|ড্যাশবোর্ড|পোর্টাল|সিস্টেম|প্ল্যাটফর্ম|প্লাটফর্ম|দোকান|শপ|ব্লগ|গেম|বট|এক্সটেনশন|প্লাগইন|ট্র্যাকার|ম্যানেজার|ক্যালকুলেটর|কনভার্টার|স্ক্রিপ্ট)/.test(lower);
 
   if (hasBuildVerb && hasProjectNoun && !hasExplicitMediaGen) return true;
@@ -436,34 +436,40 @@ MATH, SCIENCE & PROBLEM SOLVING EXPERTISE:
 ${
   isProjectBuild && mode === 'chat'
     ? `
-PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL):
-- The user wants a COMPLETE, ready-to-download multi-file website, web app, Android app, or software project packaged as a ZIP!
+PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL — QUALITY OVER SPEED):
+- The user wants a COMPLETE, thoughtfully engineered, production-grade multi-file website, web app, Android app, or software project packaged cleanly in our Project Workspace & ZIP!
+- Take care to craft EVERY file completely — NEVER rush, NEVER truncate JavaScript/CSS/Kotlin, and NEVER leave TODO stubs or missing functions.
 - You MUST include EXACTLY ONE valid JSON code block wrapped in \`\`\`gtsacm_project ... \`\`\` with this exact structure:
   {
     "name": "clean_folder_name",
     "type": "website" | "android" | "software",
     "files": [
-      { "path": "index.html", "language": "html", "content": "..." },
-      { "path": "styles.css", "language": "css", "content": "..." },
-      { "path": "app.js", "language": "javascript", "content": "..." }
+      { "path": "index.html", "language": "html", "description": "Short explanation in reply language of what code is in this file", "content": "..." },
+      { "path": "styles.css", "language": "css", "description": "Short explanation in reply language of styling, colors, and responsive layout", "content": "..." },
+      { "path": "app.js", "language": "javascript", "description": "Short explanation in reply language of interactive buttons, state, and logic", "content": "..." }
     ],
     "previewHtml": null,
-    "nextSteps": "Clear step-by-step instructions in the reply language (how to run/host, where to put ad IDs if ads were requested, how to build APK on GitHub/AI Studio if Android)."
+    "nextSteps": "Clear step-by-step instructions in the reply language (how to test, customize, host, add AdSense/AdMob IDs if requested, or build APK)."
   }
-- STRICT JSON VALIDITY: properly escape quotes (\\"), backslashes (\\\\), and newlines (\\n) inside every "content" and "nextSteps" string. NO trailing commas, NO comments inside JSON.
+- STRICT JSON VALIDITY: properly escape quotes (\\"), backslashes (\\\\), and newlines (\\n) inside every string. NO trailing commas, NO comments inside JSON.
+- ALWAYS include a clear "description" for EVERY file telling the user exactly what code lives inside that file (written in the reply language).
 - FOR WEBSITES / WEB APPS (type: "website"):
-  - Produce COMPLETE, stunning, modern, responsive HTML5/CSS3/JS files (looks great on BOTH mobile 390px and laptop 1280px screens!).
-  - Use clean relative references: \`<link rel="stylesheet" href="styles.css">\` and \`<script src="app.js"></script>\` (our app automatically inlines them for live mobile/laptop preview!).
-  - Include real working JavaScript interactivity, polished typography, clean spacing, cards, dark/light contrast, and zero TODO stubs or truncated files.
+  - ALWAYS create ALL THREE complete files: \`index.html\`, \`styles.css\`, and \`app.js\` (do NOT omit JavaScript if the site has buttons, menus, cart, search, forms, or tabs!).
+  - Make it visually stunning, modern, clean, and fully responsive for BOTH mobile (390px) and laptop (1280px) viewports!
+  - Use clean relative links: \`<link rel="stylesheet" href="styles.css">\` and \`<script src="app.js"></script>\` (our app automatically inlines them into the live preview sandbox).
+  - Do NOT rely on random external image URLs (such as images.unsplash.com) that may fail or block loading inside the offline preview WebView. Instead, use tasteful inline SVG illustrations, CSS gradients, geometric art, or crisp emoji/icon badges so 100% of the design renders beautifully immediately.
+  - Ensure every button, cart, modal, search box, filter, tab, and form actually works in \`app.js\` with zero runtime errors.
   - If the user asked for ads/বিজ্ঞাপন/AdSense, include clean, tasteful, clearly marked ad container slots with commented AdSense placeholder IDs (e.g. \`ca-pub-XXXXXXXXXXXXXXXX\`).
   - Keep \`previewHtml\` as \`null\`.
 - FOR ANDROID APPS / SOFTWARE (type: "android" or "software"):
-  - Include clean, properly organized, complete real source files (e.g., \`app/src/main/AndroidManifest.xml\`, \`app/build.gradle.kts\`, \`app/src/main/res/values/strings.xml\`, \`app/src/main/java/com/example/app/MainActivity.kt\`, etc.).
+  - Include clean, properly organized, complete real source files (e.g., \`app/src/main/AndroidManifest.xml\`, \`app/build.gradle.kts\`, \`app/src/main/res/values/strings.xml\`, \`app/src/main/java/com/example/app/MainActivity.kt\`, etc.) with a clear "description" for every file.
   - If the user asked for ads/বিজ্ঞাপন/AdMob, include clean AdMob test/placeholder configuration comments.
   - Keep \`previewHtml\` as \`null\` (do NOT invent a fake preview for native apps).
-- Keep code crisp, modular, fast, bug-free, and concise (zero bloated comments or unused filler) so generation finishes fast and NEVER truncates JSON.
-- OUTSIDE the \`\`\`gtsacm_project block: write a short, friendly, step-by-step summary in the reply language telling the user what was built, how to inspect/download the ZIP, where to replace ad IDs (if requested), and exact next steps.
-- NEVER dump duplicate copies of the same files outside the \`\`\`gtsacm_project block.
+- OUTSIDE the \`\`\`gtsacm_project block: write a clean, well-organized, friendly summary in the reply language explaining:
+  1. What project/website was built and its key features.
+  2. Which code is written in which file (brief clear list).
+  3. That the user can tap the **Preview** button at the top-right corner to test Mobile/Laptop live view, inspect every file's code, or download the ZIP.
+- NEVER dump duplicate raw code blocks outside the \`\`\`gtsacm_project block.
 `
     : ''
 }
@@ -1342,7 +1348,7 @@ aiRoutes.post(
     let lastStatus = 502;
     let lastErrorMessage = 'AI service is temporarily unavailable.';
     let firstModelError = '';
-    const requestDeadlineMs = Date.now() + (isProjectBuild ? 52_000 : 28_000);
+    const requestDeadlineMs = Date.now() + (isProjectBuild ? 56_000 : 28_000);
 
     type ModelAttemptResult =
       | {
@@ -1454,7 +1460,7 @@ aiRoutes.post(
           : isCallMode
             ? 7_500
             : isProjectBuild
-              ? 40_000
+              ? 44_000
               : isComplexReasoning
                 ? 14_000
                 : 8_000;
@@ -2232,4 +2238,167 @@ aiRoutes.get('/video/download', authMiddleware, async (c) => {
     clearTimeout(timer);
   }
 });
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/ai/tts — Natural neural speech (Male: Puck, Female: Leda)
+// Wraps raw 24kHz mono 16-bit PCM from Gemini TTS into playable audio/wav.
+// ---------------------------------------------------------------------------
+function wrapPcm16AsWav(pcmBytes: Uint8Array, sampleRate = 24000, channels = 1): Uint8Array {
+  const bytesPerSample = 2;
+  const blockAlign = channels * bytesPerSample;
+  const byteRate = sampleRate * blockAlign;
+  const wav = new Uint8Array(44 + pcmBytes.byteLength);
+  const view = new DataView(wav.buffer);
+
+  const writeStr = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) wav[offset + i] = text.charCodeAt(i);
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmBytes.byteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // AudioFormat = PCM
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true); // BitsPerSample
+  writeStr(36, 'data');
+  view.setUint32(40, pcmBytes.byteLength, true);
+  wav.set(pcmBytes, 44);
+  return wav;
+}
+
+function parseSampleRateFromMime(mimeType: string): number {
+  const match = /rate=(\d{4,5})/i.exec(mimeType);
+  if (!match) return 24000;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed >= 8000 && parsed <= 48000 ? parsed : 24000;
+}
+
+aiRoutes.post(
+  '/tts',
+  authMiddleware,
+  rateLimitMiddleware({
+    prefix: 'ai_tts',
+    maxRequests: 40,
+    windowMs: 60_000,
+    blockMs: 60_000,
+    keyScope: 'ip_and_user',
+  }),
+  async (c) => {
+    const apiKey = c.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      return c.json({ error: 'ai_not_configured', message: 'GEMINI_API_KEY is not configured.' }, 503);
+    }
+
+    let body: { text?: string; gender?: string } = {};
+    try {
+      body = (await c.req.json()) as { text?: string; gender?: string };
+    } catch {
+      return c.json({ error: 'invalid_json', message: 'Invalid JSON request body.' }, 400);
+    }
+
+    const text = (body.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+    if (!text) {
+      return c.json({ error: 'empty_text', message: 'Text is required for speech.' }, 400);
+    }
+
+    const isMale = (body.gender ?? '').toLowerCase().trim() === 'male';
+    // Puck = light, clear, youthful male voice; Leda = bright, sweet, slender female voice.
+    const voiceName = isMale ? 'Puck' : 'Leda';
+
+    const ttsModels = ['gemini-2.5-flash-preview-tts'];
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      ttsModels[0]
+    )}:generateContent`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 16_000);
+    try {
+      const upstream = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: isMale
+                    ? `Read this aloud naturally in a clear, gentle, light, friendly young male voice (not deep or heavy). Speak ONLY the exact text below:\n${text}`
+                    : `Read this aloud naturally in a sweet, soft, bright, slender, clear young female voice. Speak ONLY the exact text below:\n${text}`,
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName,
+                },
+              },
+            },
+          },
+        }),
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok) {
+        const status = upstream.status === 429 ? 429 : 502;
+        return c.json({ error: 'ai_tts_failed', message: `TTS HTTP ${upstream.status}` }, status);
+      }
+
+      const json = (await upstream.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              inlineData?: { mimeType?: string; data?: string };
+              inline_data?: { mime_type?: string; data?: string };
+            }>;
+          };
+        }>;
+      };
+
+      const parts = json.candidates?.[0]?.content?.parts ?? [];
+      const audioPart = parts.find(
+        (p) => (p.inlineData?.data && p.inlineData.data.length > 0) || (p.inline_data?.data && p.inline_data.data.length > 0)
+      );
+      const b64 = audioPart?.inlineData?.data ?? audioPart?.inline_data?.data ?? '';
+      const mimeType = audioPart?.inlineData?.mimeType ?? audioPart?.inline_data?.mime_type ?? 'audio/L16;rate=24000';
+      if (!b64) {
+        return c.json({ error: 'ai_tts_empty', message: 'No audio returned by TTS model.' }, 502);
+      }
+
+      const rawBytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      const isAlreadyWav =
+        rawBytes.byteLength >= 12 &&
+        rawBytes[0] === 0x52 && // R
+        rawBytes[1] === 0x49 && // I
+        rawBytes[2] === 0x46 && // F
+        rawBytes[3] === 0x46;   // F
+      const outBytes = isAlreadyWav
+        ? rawBytes
+        : wrapPcm16AsWav(rawBytes, parseSampleRateFromMime(mimeType), 1);
+
+      return new Response(outBytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'audio/wav',
+          'Cache-Control': 'private, no-store',
+        },
+      });
+    } catch {
+      return c.json({ error: 'ai_tts_timeout', message: 'TTS request timed out.' }, 502);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+);
 

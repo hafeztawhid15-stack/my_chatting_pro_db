@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Γρήγορα, ιδιωτικά μηνύματα και πεντακάθαρες κλήσεις</string>
-    <string name="welcome_subtitle">Συνομιλίες σε πραγματικό χρόνο, ιδιωτικά πολυμέσα και κλήσεις ήχου/βίντεο WebRTC με Supabase, Cloudflare και Backblaze.</string>
+    <string name="welcome_subtitle">Συνομιλίες σε πραγματικό χρόνο, ιδιωτικά πολυμέσα και κλήσεις ήχου/βίντεο WebRTC με Supabase, Cloudflare, Firebase και Backblaze.</string>
     <string name="action_login">Σύνδεση</string>
     <string name="action_create_account">Δημιουργία λογαριασμού</string>
     <string name="action_continue">Συνέχεια</string>

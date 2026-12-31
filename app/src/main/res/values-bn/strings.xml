@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">দ্রুত, নিরাপদ প্রাইভেট মেসেজিং ও কলিং</string>
-    <string name="welcome_subtitle">Supabase, Cloudflare ও Backblaze পরিচালিত রিয়েল-টাইম কথোপকথন, প্রাইভেট মিডিয়া এবং WebRTC অডিও ও ভিডিও কল।</string>
+    <string name="welcome_subtitle">Supabase, Cloudflare, Firebase ও Backblaze পরিচালিত রিয়েল-টাইম কথোপকথন, প্রাইভেট মিডিয়া এবং WebRTC অডিও ও ভিডিও কল।</string>
     <string name="action_login">লগইন</string>
     <string name="action_create_account">অ্যাকাউন্ট তৈরি করুন</string>
     <string name="action_continue">এগিয়ে যান</string>
@@ -963,4 +963,21 @@
     <string name="gtsacm_ai_project_next_steps_title">পরবর্তী ধাপ</string>
     <string name="gtsacm_ai_project_prev_file_cd">আগের ফাইল</string>
     <string name="gtsacm_ai_project_next_file_cd">পরের ফাইল</string>
+    <string name="gtsacm_ai_project_ready_badge">প্রস্তুত</string>
+    <string name="gtsacm_ai_project_top_preview_btn">প্রিভিউ</string>
+    <string name="gtsacm_ai_project_top_workspace_btn">প্রোজেক্ট</string>
+    <string name="gtsacm_ai_project_open_workspace">সব কোড ও প্রোজেক্ট খুলুন</string>
+    <string name="gtsacm_ai_project_tab_code">কোড</string>
+    <string name="gtsacm_ai_project_tab_preview">প্রিভিউ</string>
+    <string name="gtsacm_ai_project_tab_export">ZIP ও গাইড</string>
+    <string name="gtsacm_ai_project_file_map_title">কোন কোড কোন ফাইলে লেখা হয়েছে</string>
+    <string name="gtsacm_ai_project_total_lines">মোট %1$d লাইন</string>
+    <string name="gtsacm_ai_project_preview_empty">এই প্রোজেক্টে কোনো HTML প্রিভিউ ফাইল নেই। কোড ট্যাবে সব ফাইল দেখুন অথবা ZIP ডাউনলোড করুন।</string>
+    <string name="gtsacm_ai_project_fallback_summary">আপনার প্রোজেক্টের সব ফাইল তৈরি হয়েছে। নিচে প্রতিটি ফাইলে ক্লিক করে কোড দেখুন অথবা উপরে ডানদিকে প্রিভিউ বাটনে চাপ দিন।</string>
+    <string name="gtsacm_ai_build_step_plan">প্রোজেক্টের কাঠামো ও ফাইল পরিকল্পনা করা হচ্ছে</string>
+    <string name="gtsacm_ai_build_step_html">মূল পেজ ও লেআউট তৈরি করা হচ্ছে</string>
+    <string name="gtsacm_ai_build_step_css">রঙ, ডিজাইন ও মোবাইল-ল্যাপটপ স্টাইল লেখা হচ্ছে</string>
+    <string name="gtsacm_ai_build_step_js">বাটন, ফাংশন ও ইন্টারঅ্যাক্টিভ লজিক যুক্ত করা হচ্ছে</string>
+    <string name="gtsacm_ai_build_step_verify">কোড যাচাই ও লাইভ প্রিভিউ প্রস্তুত করা হচ্ছে</string>
+    <string name="gtsacm_ai_build_progress_subtitle">সম্পূর্ণ ও কার্যকর কোড যত্ন করে লেখা হচ্ছে (%1$d সে.)</string>
 </resources>

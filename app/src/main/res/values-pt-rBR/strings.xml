@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Mensagens rápidas e privadas e chamadas cristalinas</string>
-    <string name="welcome_subtitle">Conversas em tempo real, mídia privada e chamadas de áudio e vídeo WebRTC com tecnologia Supabase, Cloudflare &amp; Backblaze.</string>
+    <string name="welcome_subtitle">Conversas em tempo real, mídia privada e chamadas de áudio e vídeo WebRTC com tecnologia Supabase, Cloudflare, Firebase &amp; Backblaze.</string>
     <string name="action_login">Entrar</string>
     <string name="action_create_account">Criar conta</string>
     <string name="action_continue">Continuar</string>

@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Brze, privatne poruke i kristalno jasni pozivi</string>
-    <string name="welcome_subtitle">Razgovori u stvarnom vremenu, privatni mediji te WebRTC audio i video pozivi koje pokreću Supabase, Cloudflare i Backblaze.</string>
+    <string name="welcome_subtitle">Razgovori u stvarnom vremenu, privatni mediji te WebRTC audio i video pozivi koje pokreću Supabase, Cloudflare, Firebase i Backblaze.</string>
     <string name="action_login">Prijava</string>
     <string name="action_create_account">Izradi račun</string>
     <string name="action_continue">Nastavi</string>

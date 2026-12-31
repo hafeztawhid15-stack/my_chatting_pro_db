@@ -354,6 +354,10 @@ interface CloudflareApiService {
     @GET("v1/ai/video/download")
     suspend fun downloadGtsacmAiVideo(@Query("operation") operation: String): okhttp3.ResponseBody
 
+    @retrofit2.http.Streaming
+    @POST("v1/ai/tts")
+    suspend fun synthesizeGtsacmAiSpeech(@Body body: AiTtsRequestDto): okhttp3.ResponseBody
+
     // --- Official Tawhid Sheikh Warning Chat ---
     @GET("v1/warnings")
     suspend fun getOfficialWarnings(): OfficialWarningsResponseDto

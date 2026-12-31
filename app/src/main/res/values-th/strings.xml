@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">แชทเร็ว เป็นส่วนตัว และโทรคมชัด</string>
-    <string name="welcome_subtitle">การสนทนาแบบเรียลไทม์ สื่อส่วนตัว และการโทรเสียงและวิดีโอ WebRTC ขับเคลื่อนโดย Supabase, Cloudflare &amp; Backblaze</string>
+    <string name="welcome_subtitle">การสนทนาแบบเรียลไทม์ สื่อส่วนตัว และการโทรเสียงและวิดีโอ WebRTC ขับเคลื่อนโดย Supabase, Cloudflare, Firebase &amp; Backblaze</string>
     <string name="action_login">เข้าสู่ระบบ</string>
     <string name="action_create_account">สร้างบัญชี</string>
     <string name="action_continue">ดำเนินการต่อ</string>

@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Ujumbe wa haraka, wa faragha na simu safi</string>
-    <string name="welcome_subtitle">Mazungumzo ya papo hapo, midia ya faragha, na simu za sauti na video za WebRTC zinazoendeshwa na Supabase, Cloudflare na Backblaze.</string>
+    <string name="welcome_subtitle">Mazungumzo ya papo hapo, midia ya faragha, na simu za sauti na video za WebRTC zinazoendeshwa na Supabase, Cloudflare, Firebase na Backblaze.</string>
     <string name="action_login">Ingia</string>
     <string name="action_create_account">Fungua Akaunti</string>
     <string name="action_continue">Endelea</string>

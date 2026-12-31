@@ -100,7 +100,8 @@ fun GtsacmAiSettingsSheet(
     onOpenSession: (String) -> Unit,
     onRenameSession: (String, String) -> Unit,
     onDeleteSession: (String) -> Unit,
-    onRequestClearAll: () -> Unit
+    onRequestClearAll: () -> Unit,
+    onSynthesizeSpeech: (suspend (String, AiVoiceGender) -> ByteArray?)? = null
 ) {
     val context = LocalContext.current
     // 0 = Voice & Language (Male/Female call voice + Auto + 25), 1 = History, 2 = Info
@@ -110,8 +111,11 @@ fun GtsacmAiSettingsSheet(
     var isPreviewPlaying by remember { mutableStateOf(false) }
     val activeLang = remember(currentSelectedCode) { AiLanguageOption.fromCode(currentSelectedCode) }
 
-    val previewSpeechHelper = remember(context) {
-        GtsacmAiSpeechHelper(context) {
+    val previewSpeechHelper = remember(context, onSynthesizeSpeech) {
+        GtsacmAiSpeechHelper(
+            context = context,
+            neuralTtsFetcher = onSynthesizeSpeech
+        ) {
             isPreviewPlaying = false
         }
     }

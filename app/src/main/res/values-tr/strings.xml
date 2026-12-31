@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Hızlı, gizli mesajlaşma ve kristal netliğinde aramalar</string>
-    <string name="welcome_subtitle">Supabase, Cloudflare ve Backblaze destekli gerçek zamanlı sohbetler, özel medya ve WebRTC sesli ve görüntülü aramalar.</string>
+    <string name="welcome_subtitle">Supabase, Cloudflare, Firebase ve Backblaze destekli gerçek zamanlı sohbetler, özel medya ve WebRTC sesli ve görüntülü aramalar.</string>
     <string name="action_login">Giriş Yap</string>
     <string name="action_create_account">Hesap Oluştur</string>
     <string name="action_continue">Devam Et</string>

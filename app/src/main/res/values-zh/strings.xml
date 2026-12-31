@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">快速、私密的消息与高清通话</string>
-    <string name="welcome_subtitle">由 Supabase、Cloudflare 与 Backblaze 驱动的实时聊天、私密媒体和 WebRTC 音视频通话。</string>
+    <string name="welcome_subtitle">由 Supabase、Cloudflare、Firebase 与 Backblaze 驱动的实时聊天、私密媒体和 WebRTC 音视频通话。</string>
     <string name="action_login">登录</string>
     <string name="action_create_account">创建账号</string>
     <string name="action_continue">继续</string>

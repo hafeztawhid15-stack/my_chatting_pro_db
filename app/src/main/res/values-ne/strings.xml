@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">छिटो, निजी सन्देश र स्पष्ट कलहरू</string>
-    <string name="welcome_subtitle">Supabase, Cloudflare र Backblaze द्वारा संचालित रियल-टाइम कुराकानी, निजी मिडिया, र WebRTC अडियो तथा भिडियो कलहरू।</string>
+    <string name="welcome_subtitle">Supabase, Cloudflare, Firebase र Backblaze द्वारा संचालित रियल-टाइम कुराकानी, निजी मिडिया, र WebRTC अडियो तथा भिडियो कलहरू।</string>
     <string name="action_login">लगइन</string>
     <string name="action_create_account">खाता बनाउनुहोस्</string>
     <string name="action_continue">जारी राख्नुहोस्</string>

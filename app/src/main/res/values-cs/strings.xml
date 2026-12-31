@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Rychlé, soukromé zprávy a čisté hovory</string>
-    <string name="welcome_subtitle">Konverzace v reálném čase, soukromá média a audio i video hovory WebRTC poháněné službami Supabase, Cloudflare a Backblaze.</string>
+    <string name="welcome_subtitle">Konverzace v reálném čase, soukromá média a audio i video hovory WebRTC poháněné službami Supabase, Cloudflare, Firebase a Backblaze.</string>
     <string name="action_login">Přihlásit se</string>
     <string name="action_create_account">Vytvořit účet</string>
     <string name="action_continue">Pokračovat</string>

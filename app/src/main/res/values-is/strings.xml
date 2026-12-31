@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Hröð, persónuleg skilaboð og kristaltær símtöl</string>
-    <string name="welcome_subtitle">Rauntímaspjall, persónulegir miðlar og WebRTC hljóð- og myndsímtöl knúin af Supabase, Cloudflare og Backblaze.</string>
+    <string name="welcome_subtitle">Rauntímaspjall, persónulegir miðlar og WebRTC hljóð- og myndsímtöl knúin af Supabase, Cloudflare, Firebase og Backblaze.</string>
     <string name="action_login">Innskráning</string>
     <string name="action_create_account">Stofna aðgang</string>
     <string name="action_continue">Halda áfram</string>

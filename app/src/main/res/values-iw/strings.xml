@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">הודעות מהירות ופרטיות ושיחות צלולות</string>
-    <string name="welcome_subtitle">שיחות בזמן אמת, מדיה פרטית ושיחות שמע ווידאו WebRTC מופעלות על ידי Supabase, Cloudflare ו-Backblaze.</string>
+    <string name="welcome_subtitle">שיחות בזמן אמת, מדיה פרטית ושיחות שמע ווידאו WebRTC מופעלות על ידי Supabase, Cloudflare, Firebase ו-Backblaze.</string>
     <string name="action_login">התחברות</string>
     <string name="action_create_account">יצירת חשבון</string>
     <string name="action_continue">המשך</string>

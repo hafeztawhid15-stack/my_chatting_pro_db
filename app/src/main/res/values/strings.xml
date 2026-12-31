@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Fast, private messaging &amp; crystal-clear calls</string>
-    <string name="welcome_subtitle">Real-time conversations, private media, and WebRTC audio &amp; video calls powered by Supabase, Cloudflare &amp; Backblaze.</string>
+    <string name="welcome_subtitle">Real-time conversations, private media, and WebRTC audio &amp; video calls powered by Supabase, Cloudflare, Firebase &amp; Backblaze.</string>
     <string name="action_login">Login</string>
     <string name="action_create_account">Create Account</string>
     <string name="action_continue">Continue</string>
@@ -963,4 +963,21 @@
     <string name="gtsacm_ai_project_next_steps_title">Next Steps</string>
     <string name="gtsacm_ai_project_prev_file_cd">Previous file</string>
     <string name="gtsacm_ai_project_next_file_cd">Next file</string>
+    <string name="gtsacm_ai_project_ready_badge">Ready</string>
+    <string name="gtsacm_ai_project_top_preview_btn">Preview</string>
+    <string name="gtsacm_ai_project_top_workspace_btn">Project</string>
+    <string name="gtsacm_ai_project_open_workspace">Open Code &amp; Workspace</string>
+    <string name="gtsacm_ai_project_tab_code">Code</string>
+    <string name="gtsacm_ai_project_tab_preview">Preview</string>
+    <string name="gtsacm_ai_project_tab_export">ZIP &amp; Guide</string>
+    <string name="gtsacm_ai_project_file_map_title">Where each code is written</string>
+    <string name="gtsacm_ai_project_total_lines">%1$d total lines</string>
+    <string name="gtsacm_ai_project_preview_empty">No HTML preview file found in this project. You can inspect all source files in the Code tab or download the ZIP.</string>
+    <string name="gtsacm_ai_project_fallback_summary">Your project files are ready. Tap any file below to inspect its code, or tap Preview in the top-right corner.</string>
+    <string name="gtsacm_ai_build_step_plan">Planning project structure &amp; files</string>
+    <string name="gtsacm_ai_build_step_html">Writing main pages &amp; layout</string>
+    <string name="gtsacm_ai_build_step_css">Designing colors, cards &amp; responsive styles</string>
+    <string name="gtsacm_ai_build_step_js">Adding buttons, state &amp; interactive logic</string>
+    <string name="gtsacm_ai_build_step_verify">Checking code &amp; preparing live preview</string>
+    <string name="gtsacm_ai_build_progress_subtitle">Taking time to write complete, working files (%1$ds)</string>
 </resources>

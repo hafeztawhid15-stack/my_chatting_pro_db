@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">வேகமான, தனிப்பட்ட செய்திகள் &amp; தெளிவான அழைப்புகள்</string>
-    <string name="welcome_subtitle">Supabase, Cloudflare &amp; Backblaze மூலம் இயங்கும் நிகழ்நேர உரையாடல்கள், தனிப்பட்ட ஊடகங்கள் மற்றும் WebRTC ஆடியோ &amp; வீடியோ அழைப்புகள்.</string>
+    <string name="welcome_subtitle">Supabase, Cloudflare, Firebase &amp; Backblaze மூலம் இயங்கும் நிகழ்நேர உரையாடல்கள், தனிப்பட்ட ஊடகங்கள் மற்றும் WebRTC ஆடியோ &amp; வீடியோ அழைப்புகள்.</string>
     <string name="action_login">உள்நுழை</string>
     <string name="action_create_account">கணக்கை உருவாக்கு</string>
     <string name="action_continue">தொடர்</string>

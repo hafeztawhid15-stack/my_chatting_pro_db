@@ -160,7 +160,10 @@ fun GtsacmAiCallScreen(
     val startListeningRef = remember { mutableStateOf<() -> Unit>({}) }
 
     val speechHelper = remember(context) {
-        GtsacmAiSpeechHelper(context) {
+        GtsacmAiSpeechHelper(
+            context = context,
+            neuralTtsFetcher = viewModel::synthesizeAiSpeech
+        ) {
             if (isScreenActive && !isMuted && phase == AiCallPhase.SPEAKING) {
                 scope.launch {
                     delay(400L)

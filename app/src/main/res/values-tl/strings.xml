@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">MY CHATTING PRO</string>
     <string name="app_tagline">Mabilis, pribadong pagmemensahe at malinaw na tawag</string>
-    <string name="welcome_subtitle">Real-time na usapan, pribadong media, at WebRTC na audio at video call gamit ang Supabase, Cloudflare at Backblaze.</string>
+    <string name="welcome_subtitle">Real-time na usapan, pribadong media, at WebRTC na audio at video call gamit ang Supabase, Cloudflare, Firebase at Backblaze.</string>
     <string name="action_login">Mag-login</string>
     <string name="action_create_account">Gumawa ng Account</string>
     <string name="action_continue">Magpatuloy</string>
