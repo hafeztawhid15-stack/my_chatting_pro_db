@@ -87,6 +87,7 @@ data class ChatDetailUiState(
     val selectedCallIds: Set<String> = emptySet(),
     val conversationDeleted: Boolean = false,
     val sharedSettings: ChatSharedSettings = ChatSharedSettings(),
+    val activeWallpaperLocalPath: String? = null,
     val isSavingWallpaper: Boolean = false,
     val undoDeleteMessageId: String? = null,
     val error: AppError? = null,
@@ -218,7 +219,14 @@ class ChatDetailViewModel(
 
     init {
         val cachedShared = ChatSharedSettingsStore.loadCached(context, conversationId)
-        _uiState.value = _uiState.value.copy(sharedSettings = cachedShared)
+        val initialLocalPath = ChatWallpaperOfflineStore
+            .findLocalFile(context, cachedShared.wallpaperId)
+            ?.absolutePath
+        _uiState.value = _uiState.value.copy(
+            sharedSettings = cachedShared,
+            activeWallpaperLocalPath = initialLocalPath
+        )
+        ensureRemoteWallpaperCachedOffline(cachedShared)
 
         viewModelScope.launch {
             if (isPrivate && privateChatRepository != null) {
@@ -229,17 +237,34 @@ class ChatDetailViewModel(
             }
         }
 
-        // Sync shared wallpaper from server (disappearing timer stays strictly local/one-sided)
+        // Sync shared wallpaper from server — skip if user picked a local gallery photo or has a pending offline choice
         viewModelScope.launch {
-            ChatSharedSettingsStore.fetchRemoteWallpaper(
-                context = context,
-                okHttpClient = okHttpClient,
-                baseUrl = baseUrl,
-                tokenStore = tokenStore,
-                conversationId = conversationId,
-                isPrivate = isPrivate
-            ).onSuccess { merged ->
-                _uiState.value = _uiState.value.copy(sharedSettings = merged)
+            if (cachedShared.isLocalPhotoWallpaper) {
+                return@launch
+            }
+            if (cachedShared.pendingWallpaperSync) {
+                syncPendingWallpaperIfNeeded()
+            } else {
+                ChatSharedSettingsStore.fetchRemoteWallpaper(
+                    context = context,
+                    okHttpClient = okHttpClient,
+                    baseUrl = baseUrl,
+                    tokenStore = tokenStore,
+                    conversationId = conversationId,
+                    isPrivate = isPrivate
+                ).onSuccess { merged ->
+                    val current = _uiState.value.sharedSettings
+                    if (!current.pendingWallpaperSync && !current.isLocalPhotoWallpaper) {
+                        val localPath = ChatWallpaperOfflineStore
+                            .findLocalFile(context, merged.wallpaperId)
+                            ?.absolutePath
+                        _uiState.value = _uiState.value.copy(
+                            sharedSettings = merged,
+                            activeWallpaperLocalPath = localPath
+                        )
+                        ensureRemoteWallpaperCachedOffline(merged)
+                    }
+                }
             }
         }
 
@@ -318,14 +343,27 @@ class ChatDetailViewModel(
                     }
                     is RealtimeEvent.ConversationSharedSettingsUpdated -> {
                         if (ev.conversationId == conversationId) {
+                            val current = _uiState.value.sharedSettings
+                            if (current.isLocalPhotoWallpaper && ev.updatedAtMs <= current.updatedAtMs) {
+                                return@collect
+                            }
                             val merged = ChatSharedSettingsStore.applyRemoteWallpaper(
                                 context = context,
                                 conversationId = conversationId,
                                 wallpaperId = ev.wallpaperId,
+                                wallpaperImageUrl = ev.wallpaperImageUrl,
+                                wallpaperTitle = ev.wallpaperTitle,
                                 updatedAtMs = ev.updatedAtMs,
                                 updatedByUserId = ev.updatedByUserId
                             )
-                            _uiState.value = _uiState.value.copy(sharedSettings = merged)
+                            val localPath = ChatWallpaperOfflineStore
+                                .findLocalFile(context, merged.wallpaperId)
+                                ?.absolutePath
+                            _uiState.value = _uiState.value.copy(
+                                sharedSettings = merged,
+                                activeWallpaperLocalPath = localPath
+                            )
+                            ensureRemoteWallpaperCachedOffline(merged)
                         }
                     }
                     else -> Unit
@@ -339,6 +377,7 @@ class ChatDetailViewModel(
             networkMonitor.isOnline.collect { online ->
                 if (online && !wasOnline) {
                     runCatching { messageRepository.retryAllPendingMessages() }
+                    syncPendingWallpaperIfNeeded()
                     if (isPrivate && privateChatRepository != null) {
                         runCatching { privateChatRepository.refreshPrivateConversations() }
                         runCatching { privateChatRepository.loadLatestPrivateMessages(conversationId) }
@@ -1277,16 +1316,65 @@ class ChatDetailViewModel(
         }
     }
 
-    fun setSharedWallpaper(wallpaperId: String) {
-        touchPrivateActivity()
-        val previous = _uiState.value.sharedSettings
-        val optimistic = previous.copy(
-            wallpaperId = wallpaperId,
-            updatedAtMs = System.currentTimeMillis()
+    suspend fun fetchNexWallCategories(): Result<NexWallCategoriesResponse> {
+        return NexWallWallpaperClient.fetchCategories(
+            okHttpClient = okHttpClient,
+            baseUrl = baseUrl,
+            tokenStore = tokenStore
         )
-        ChatSharedSettingsStore.saveCached(context, conversationId, optimistic)
-        _uiState.value = _uiState.value.copy(sharedSettings = optimistic, isSavingWallpaper = true)
+    }
+
+    suspend fun fetchNexWallWallpapers(
+        categoryId: String,
+        search: String,
+        page: Int
+    ): Result<NexWallWallpapersResponse> {
+        return NexWallWallpaperClient.fetchWallpapers(
+            okHttpClient = okHttpClient,
+            baseUrl = baseUrl,
+            tokenStore = tokenStore,
+            categoryId = categoryId,
+            search = search,
+            page = page,
+            perPage = 20
+        )
+    }
+
+    fun getSavedOfflineWallpapers(): List<NexWallWallpaperItem> =
+        ChatWallpaperOfflineStore.loadSavedList(context)
+
+    fun setWallpaperDim(dim: Float) {
+        val updated = ChatSharedSettingsStore.updateLocalWallpaperDim(context, conversationId, dim)
+        _uiState.value = _uiState.value.copy(sharedSettings = updated)
+    }
+
+    fun setWallpaperBlur(blurDp: Float) {
+        val updated = ChatSharedSettingsStore.updateLocalWallpaperBlur(context, conversationId, blurDp)
+        _uiState.value = _uiState.value.copy(sharedSettings = updated)
+    }
+
+    private fun ensureRemoteWallpaperCachedOffline(settings: ChatSharedSettings) {
+        if (!settings.isRemotePhotoWallpaper) return
+        if (ChatWallpaperOfflineStore.findLocalFile(context, settings.wallpaperId) != null) return
         viewModelScope.launch {
+            val savedFile = ChatWallpaperOfflineStore.downloadAndSave(
+                context = context,
+                okHttpClient = okHttpClient,
+                wallpaperId = settings.wallpaperId,
+                imageUrl = settings.wallpaperImageUrl,
+                title = settings.wallpaperTitle
+            )
+            if (savedFile != null && _uiState.value.sharedSettings.wallpaperId == settings.wallpaperId) {
+                _uiState.value = _uiState.value.copy(activeWallpaperLocalPath = savedFile.absolutePath)
+            }
+        }
+    }
+
+    private fun syncPendingWallpaperIfNeeded() {
+        val current = _uiState.value.sharedSettings
+        if (!current.pendingWallpaperSync || current.isLocalPhotoWallpaper) return
+        viewModelScope.launch {
+            ensureRemoteWallpaperCachedOffline(current)
             ChatSharedSettingsStore.updateRemoteWallpaper(
                 context = context,
                 okHttpClient = okHttpClient,
@@ -1294,7 +1382,198 @@ class ChatDetailViewModel(
                 tokenStore = tokenStore,
                 conversationId = conversationId,
                 isPrivate = isPrivate,
-                wallpaperId = wallpaperId
+                wallpaperId = current.wallpaperId,
+                wallpaperImageUrl = current.wallpaperImageUrl,
+                wallpaperTitle = current.wallpaperTitle
+            ).onSuccess { saved ->
+                if (_uiState.value.sharedSettings.wallpaperId == saved.wallpaperId) {
+                    _uiState.value = _uiState.value.copy(sharedSettings = saved)
+                }
+            }
+        }
+    }
+
+    fun applySystemWallpaper(
+        selection: WallpaperPreviewSelection,
+        target: SystemWallpaperTarget,
+        onComplete: () -> Unit = {}
+    ) {
+        touchPrivateActivity()
+        _uiState.value = _uiState.value.copy(isSavingWallpaper = true)
+        viewModelScope.launch {
+            val bitmap = ChatWallpaperExporter.resolveBitmap(
+                context = context,
+                okHttpClient = okHttpClient,
+                wallpaperId = selection.wallpaperId,
+                imageUrl = selection.imageUrl,
+                title = selection.title
+            )
+            val ok = if (bitmap != null) {
+                try {
+                    ChatWallpaperExporter.setSystemWallpaper(context, bitmap, target)
+                } finally {
+                    bitmap.recycle()
+                }
+            } else {
+                false
+            }
+            _uiState.value = _uiState.value.copy(
+                isSavingWallpaper = false,
+                infoToast = when {
+                    ok && target == SystemWallpaperTarget.HOME -> lStr(R.string.wallpaper_home_set_success)
+                    ok && target == SystemWallpaperTarget.LOCK -> lStr(R.string.wallpaper_lock_set_success)
+                    else -> lStr(R.string.wallpaper_system_set_failed)
+                }
+            )
+            onComplete()
+        }
+    }
+
+    fun downloadWallpaper(
+        selection: WallpaperPreviewSelection,
+        target: WallpaperExportTarget,
+        onComplete: () -> Unit = {}
+    ) {
+        touchPrivateActivity()
+        _uiState.value = _uiState.value.copy(isSavingWallpaper = true)
+        viewModelScope.launch {
+            val bitmap = ChatWallpaperExporter.resolveBitmap(
+                context = context,
+                okHttpClient = okHttpClient,
+                wallpaperId = selection.wallpaperId,
+                imageUrl = selection.imageUrl,
+                title = selection.title
+            )
+            val savedUri = if (bitmap != null) {
+                try {
+                    ChatWallpaperExporter.saveBitmap(context, bitmap, selection.title, target)
+                } finally {
+                    bitmap.recycle()
+                }
+            } else {
+                null
+            }
+            _uiState.value = _uiState.value.copy(
+                isSavingWallpaper = false,
+                infoToast = when {
+                    savedUri != null && target == WallpaperExportTarget.GALLERY ->
+                        lStr(R.string.wallpaper_saved_gallery_success)
+                    savedUri != null && target == WallpaperExportTarget.DOWNLOADS ->
+                        lStr(R.string.wallpaper_saved_downloads_success)
+                    else -> lStr(R.string.wallpaper_download_failed)
+                }
+            )
+            onComplete()
+        }
+    }
+
+    fun setLocalGalleryWallpaper(uri: Uri) {
+        touchPrivateActivity()
+        _uiState.value = _uiState.value.copy(isSavingWallpaper = true)
+        viewModelScope.launch {
+            val label = lStr(R.string.wallpaper_local_label)
+            val saved = ChatWallpaperOfflineStore.savePickedLocalImage(
+                context = context,
+                uri = uri,
+                title = label
+            )
+            if (saved == null) {
+                _uiState.value = _uiState.value.copy(
+                    isSavingWallpaper = false,
+                    infoToast = lStr(R.string.wallpaper_local_failed_notice)
+                )
+                return@launch
+            }
+            val (localId, localFile) = saved
+            val previous = _uiState.value.sharedSettings
+            val next = previous.copy(
+                wallpaperId = localId,
+                wallpaperImageUrl = "",
+                wallpaperTitle = label,
+                pendingWallpaperSync = false,
+                updatedAtMs = System.currentTimeMillis()
+            )
+            ChatSharedSettingsStore.saveCached(context, conversationId, next)
+            _uiState.value = _uiState.value.copy(
+                sharedSettings = next,
+                activeWallpaperLocalPath = localFile.absolutePath,
+                isSavingWallpaper = false,
+                infoToast = lStr(R.string.wallpaper_local_set_notice)
+            )
+        }
+    }
+
+    fun setSharedWallpaper(
+        wallpaperId: String,
+        wallpaperImageUrl: String = "",
+        wallpaperTitle: String = ""
+    ) {
+        touchPrivateActivity()
+        val previous = _uiState.value.sharedSettings
+
+        if (wallpaperId.startsWith("local:")) {
+            val localFile = ChatWallpaperOfflineStore.findLocalFile(context, wallpaperId)
+            if (localFile != null) {
+                val label = wallpaperTitle.ifBlank { lStrSync(R.string.wallpaper_local_label) }
+                val localOnly = previous.copy(
+                    wallpaperId = wallpaperId,
+                    wallpaperImageUrl = "",
+                    wallpaperTitle = label,
+                    pendingWallpaperSync = false,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+                ChatSharedSettingsStore.saveCached(context, conversationId, localOnly)
+                _uiState.value = _uiState.value.copy(
+                    sharedSettings = localOnly,
+                    activeWallpaperLocalPath = localFile.absolutePath,
+                    isSavingWallpaper = false,
+                    infoToast = lStrSync(R.string.wallpaper_local_set_notice)
+                )
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    isSavingWallpaper = false,
+                    infoToast = lStrSync(R.string.wallpaper_local_failed_notice)
+                )
+            }
+            return
+        }
+
+        val cleanImageUrl = if (wallpaperId.startsWith("nw:")) wallpaperImageUrl else ""
+        val cleanTitle = if (wallpaperId.startsWith("nw:")) wallpaperTitle else ""
+        val localSaved = previous.copy(
+            wallpaperId = wallpaperId,
+            wallpaperImageUrl = cleanImageUrl,
+            wallpaperTitle = cleanTitle,
+            pendingWallpaperSync = true,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        ChatSharedSettingsStore.saveCached(context, conversationId, localSaved)
+        val localPath = ChatWallpaperOfflineStore.findLocalFile(context, wallpaperId)?.absolutePath
+        _uiState.value = _uiState.value.copy(
+            sharedSettings = localSaved,
+            activeWallpaperLocalPath = localPath,
+            isSavingWallpaper = true
+        )
+        ensureRemoteWallpaperCachedOffline(localSaved)
+
+        viewModelScope.launch {
+            if (!networkMonitor.isOnline.value) {
+                _uiState.value = _uiState.value.copy(
+                    isSavingWallpaper = false,
+                    infoToast = lStr(R.string.wallpaper_saved_offline_notice)
+                )
+                return@launch
+            }
+            ChatSharedSettingsStore.updateRemoteWallpaper(
+                context = context,
+                okHttpClient = okHttpClient,
+                baseUrl = baseUrl,
+                tokenStore = tokenStore,
+                conversationId = conversationId,
+                isPrivate = isPrivate,
+                wallpaperId = wallpaperId,
+                wallpaperImageUrl = cleanImageUrl,
+                wallpaperTitle = cleanTitle
             ).onSuccess { saved ->
                 _uiState.value = _uiState.value.copy(
                     sharedSettings = saved,
@@ -1302,11 +1581,10 @@ class ChatDetailViewModel(
                     infoToast = lStr(R.string.wallpaper_updated_notice)
                 )
             }.onFailure {
-                ChatSharedSettingsStore.saveCached(context, conversationId, previous)
+                // Keep the selected wallpaper active locally and sync automatically when online
                 _uiState.value = _uiState.value.copy(
-                    sharedSettings = previous,
                     isSavingWallpaper = false,
-                    error = AppError.NetworkUnavailable
+                    infoToast = lStr(R.string.wallpaper_saved_offline_notice)
                 )
             }
         }

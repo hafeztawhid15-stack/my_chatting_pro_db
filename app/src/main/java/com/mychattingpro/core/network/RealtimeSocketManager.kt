@@ -98,6 +98,8 @@ sealed interface RealtimeEvent {
     data class ConversationSharedSettingsUpdated(
         val conversationId: String,
         val wallpaperId: String,
+        val wallpaperImageUrl: String = "",
+        val wallpaperTitle: String = "",
         val updatedAtMs: Long,
         val updatedByUserId: String
     ) : RealtimeEvent
@@ -595,6 +597,8 @@ class RealtimeSocketManager(
                                     conversationId = convId,
                                     wallpaperId = payload.optString("wallpaperId", "default")
                                         .ifBlank { "default" },
+                                    wallpaperImageUrl = payload.optString("wallpaperImageUrl", ""),
+                                    wallpaperTitle = payload.optString("wallpaperTitle", ""),
                                     updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis()),
                                     updatedByUserId = payload.optString("updatedByUserId", "")
                                 )

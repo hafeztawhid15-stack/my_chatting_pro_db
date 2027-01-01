@@ -42,3 +42,7 @@ GEMINI_MODEL=gemini-2.5-flash
 # In production run: wrangler secret put FCM_SERVICE_ACCOUNT_JSON --env production
 FCM_SERVICE_ACCOUNT_JSON=
 
+# Optional NexWall Wallpaper API key (keep strictly in Cloudflare Worker Secrets, NEVER inside APK)
+# In production run: wrangler secret put NEXWALL_API_KEY --env production
+NEXWALL_API_KEY=
+

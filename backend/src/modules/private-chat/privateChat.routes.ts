@@ -187,6 +187,8 @@ privateChatRoutes.patch('/conversations/:conversationId/shared-settings', privat
   const conversationId = c.req.param('conversationId') ?? '';
   const body = await c.req.json<{
     wallpaperId?: string;
+    wallpaperImageUrl?: string | null;
+    wallpaperTitle?: string | null;
   }>();
   const service = new ConversationsService(c.get('db'));
   const memberIds = await service.assertMember(conversationId, auth.userId, true);
@@ -201,6 +203,8 @@ privateChatRoutes.patch('/conversations/:conversationId/shared-settings', privat
       memberIds,
       updatedByUserId: auth.userId,
       wallpaperId: body.wallpaperId,
+      wallpaperImageUrl: body.wallpaperImageUrl,
+      wallpaperTitle: body.wallpaperTitle,
     }),
   });
   const data = await resp.json();

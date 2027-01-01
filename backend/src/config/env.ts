@@ -52,6 +52,9 @@ export interface Env {
   FCM_PROJECT_ID?: string;
   FCM_CLIENT_EMAIL?: string;
   FCM_PRIVATE_KEY?: string;
+
+  // Optional NexWall Wallpaper API secret (stored in Cloudflare Worker Secrets only, never in APK)
+  NEXWALL_API_KEY?: string;
 }
 
 export interface AuthContext {

@@ -2,14 +2,24 @@ import { DurableObject } from 'cloudflare:workers';
 import { Env } from '../config/env';
 import { RealtimeEnvelope } from '../websocket/events';
 
+import {
+  isBlockedText,
+  isSafeExternalImageUrl,
+  isValidNexWallWallpaperId,
+} from '../modules/wallpapers/wallpapers.filter';
+
 interface SharedConversationSettings {
   wallpaperId: string;
+  wallpaperImageUrl: string;
+  wallpaperTitle: string;
   updatedAtMs: number;
   updatedByUserId: string;
 }
 
 const DEFAULT_SHARED_SETTINGS: SharedConversationSettings = {
   wallpaperId: 'default',
+  wallpaperImageUrl: '',
+  wallpaperTitle: '',
   updatedAtMs: 0,
   updatedByUserId: '',
 };
@@ -35,6 +45,8 @@ export class ConversationCoordinator extends DurableObject<Env> {
       const saved = await this.ctx.storage.get<SharedConversationSettings>('sharedSettings');
       return Response.json({
         wallpaperId: saved?.wallpaperId ?? DEFAULT_SHARED_SETTINGS.wallpaperId,
+        wallpaperImageUrl: saved?.wallpaperImageUrl ?? '',
+        wallpaperTitle: saved?.wallpaperTitle ?? '',
         updatedAtMs: saved?.updatedAtMs ?? 0,
         updatedByUserId: saved?.updatedByUserId ?? '',
       });
@@ -46,19 +58,44 @@ export class ConversationCoordinator extends DurableObject<Env> {
         memberIds: string[];
         updatedByUserId: string;
         wallpaperId?: string;
+        wallpaperImageUrl?: string | null;
+        wallpaperTitle?: string | null;
       };
       const existing =
         (await this.ctx.storage.get<SharedConversationSettings>('sharedSettings')) ??
         DEFAULT_SHARED_SETTINGS;
       const nowMs = Date.now();
 
-      const nextWallpaperId =
-        typeof body.wallpaperId === 'string' && ALLOWED_WALLPAPER_IDS.has(body.wallpaperId)
-          ? body.wallpaperId
-          : existing.wallpaperId;
+      let nextWallpaperId = existing.wallpaperId;
+      let nextImageUrl = existing.wallpaperImageUrl ?? '';
+      let nextTitle = existing.wallpaperTitle ?? '';
+
+      if (typeof body.wallpaperId === 'string') {
+        const candidateId = body.wallpaperId.trim();
+        if (ALLOWED_WALLPAPER_IDS.has(candidateId)) {
+          nextWallpaperId = candidateId;
+          nextImageUrl = '';
+          nextTitle = '';
+        } else if (
+          isValidNexWallWallpaperId(candidateId) &&
+          typeof body.wallpaperImageUrl === 'string' &&
+          isSafeExternalImageUrl(body.wallpaperImageUrl.trim())
+        ) {
+          const cleanTitle = typeof body.wallpaperTitle === 'string'
+            ? body.wallpaperTitle.trim().slice(0, 80)
+            : '';
+          if (!isBlockedText(cleanTitle) && !isBlockedText(body.wallpaperImageUrl)) {
+            nextWallpaperId = candidateId;
+            nextImageUrl = body.wallpaperImageUrl.trim();
+            nextTitle = cleanTitle;
+          }
+        }
+      }
 
       const next: SharedConversationSettings = {
         wallpaperId: nextWallpaperId,
+        wallpaperImageUrl: nextImageUrl,
+        wallpaperTitle: nextTitle,
         updatedAtMs: nowMs,
         updatedByUserId: body.updatedByUserId,
       };
@@ -72,6 +109,8 @@ export class ConversationCoordinator extends DurableObject<Env> {
           kind: 'shared_settings',
           conversationId: body.conversationId,
           wallpaperId: next.wallpaperId,
+          wallpaperImageUrl: next.wallpaperImageUrl,
+          wallpaperTitle: next.wallpaperTitle,
           updatedAtMs: next.updatedAtMs,
           updatedByUserId: next.updatedByUserId,
         },

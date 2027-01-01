@@ -104,9 +104,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
+import android.os.Build
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -249,7 +253,33 @@ fun ChatDetailScreen(
     val activeWallpaper = remember(uiState.sharedSettings.wallpaperId) {
         ChatWallpaperCatalog.findById(uiState.sharedSettings.wallpaperId)
     }
-    val activeWallpaperLabel = activeWallpaper?.let { stringResource(it.nameRes) }
+    val activeLocalWallpaperPath = remember(
+        uiState.sharedSettings.wallpaperId,
+        uiState.activeWallpaperLocalPath
+    ) {
+        uiState.activeWallpaperLocalPath?.takeIf { path ->
+            (uiState.sharedSettings.isLocalPhotoWallpaper || uiState.sharedSettings.isRemotePhotoWallpaper) &&
+                File(path).let { it.exists() && it.length() > 1024L }
+        }
+    }
+    val activeRemoteWallpaperUrl = remember(
+        uiState.sharedSettings.wallpaperId,
+        uiState.sharedSettings.wallpaperImageUrl
+    ) {
+        uiState.sharedSettings.wallpaperImageUrl.takeIf {
+            uiState.sharedSettings.isRemotePhotoWallpaper && it.startsWith("https://")
+        }
+    }
+    val hasActiveWallpaper = activeWallpaper != null || activeLocalWallpaperPath != null || activeRemoteWallpaperUrl != null
+    val activeWallpaperLabel = when {
+        uiState.sharedSettings.isLocalPhotoWallpaper && activeLocalWallpaperPath != null ->
+            uiState.sharedSettings.wallpaperTitle.ifBlank { stringResource(R.string.wallpaper_local_label) }
+        activeRemoteWallpaperUrl != null -> uiState.sharedSettings.wallpaperTitle.ifBlank {
+            stringResource(R.string.wallpaper_photo_label)
+        }
+        activeWallpaper != null -> stringResource(activeWallpaper.nameRes)
+        else -> null
+    }
     val activeDisappearingLabel = if (uiState.sharedSettings.disappearingSeconds > 0) {
         ChatSharedSettings.timerLabel(context, uiState.sharedSettings.disappearingSeconds)
     } else {
@@ -366,6 +396,15 @@ fun ChatDetailScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         uri?.let { viewModel.showMediaPreview(it, isVideo = true) }
+    }
+
+    val wallpaperPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.setLocalGalleryWallpaper(uri)
+            showWallpaperPicker = false
+        }
     }
 
     // Zero-permission Storage Access Framework document/file picker (PDF, ZIP, APK, DOC/DOCX, Audio)
@@ -672,11 +711,34 @@ fun ChatDetailScreen(
     }
 
     if (showWallpaperPicker) {
+        val savedOfflineWallpapers = remember(uiState.activeWallpaperLocalPath, uiState.sharedSettings.wallpaperId) {
+            viewModel.getSavedOfflineWallpapers()
+        }
         ChatWallpaperPickerDialog(
             selectedWallpaperId = uiState.sharedSettings.wallpaperId,
+            currentDim = uiState.sharedSettings.wallpaperDim,
+            currentBlurDp = uiState.sharedSettings.wallpaperBlurDp,
+            isOnline = isOnline,
             isSaving = uiState.isSavingWallpaper,
-            onSelectWallpaper = { wallpaperId ->
-                viewModel.setSharedWallpaper(wallpaperId)
+            savedOfflineWallpapers = savedOfflineWallpapers,
+            networkModule = networkModule,
+            onFetchCategories = viewModel::fetchNexWallCategories,
+            onFetchWallpapers = viewModel::fetchNexWallWallpapers,
+            onDimChange = viewModel::setWallpaperDim,
+            onBlurChange = viewModel::setWallpaperBlur,
+            onPickFromLocalStorage = {
+                wallpaperPhotoPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onApplySystemWallpaper = { selection, target, onDone ->
+                viewModel.applySystemWallpaper(selection, target, onDone)
+            },
+            onDownloadWallpaper = { selection, target, onDone ->
+                viewModel.downloadWallpaper(selection, target, onDone)
+            },
+            onSelectWallpaper = { wallpaperId, imageUrl, title ->
+                viewModel.setSharedWallpaper(wallpaperId, imageUrl, title)
                 showWallpaperPicker = false
             },
             onDismiss = { showWallpaperPicker = false }
@@ -1363,12 +1425,66 @@ fun ChatDetailScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
             ) {
-                if (activeWallpaper != null) {
+                val blurDp = uiState.sharedSettings.wallpaperBlurDp.coerceIn(0f, 18f)
+                val wallpaperBlurModifier = if (blurDp > 0.25f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Modifier.blur(
+                        radius = blurDp.dp,
+                        edgeTreatment = BlurredEdgeTreatment.Rectangle
+                    )
+                } else {
+                    Modifier
+                }
+                val offlineFallbackVeil = if (blurDp > 0.25f && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                    (blurDp / 18f) * 0.24f
+                } else {
+                    0f
+                }
+                val localWallpaperFile = remember(uiState.activeWallpaperLocalPath) {
+                    uiState.activeWallpaperLocalPath
+                        ?.let { File(it) }
+                        ?.takeIf { it.exists() && it.length() > 1024L }
+                }
+                val effectivePhotoSource: Any? = localWallpaperFile ?: activeRemoteWallpaperUrl
+
+                if (effectivePhotoSource != null) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(effectivePhotoSource)
+                            .crossfade(true)
+                            .build(),
+                        imageLoader = networkModule.imageLoader,
+                        contentDescription = activeWallpaperLabel,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(wallpaperBlurModifier)
+                    )
+                    val dimAlpha = (uiState.sharedSettings.wallpaperDim + offlineFallbackVeil).coerceIn(0f, 0.62f)
+                    if (dimAlpha > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = dimAlpha))
+                        )
+                    }
+                } else if (activeWallpaper != null) {
                     ChatWallpaperBackground(
                         wallpaper = activeWallpaper,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(wallpaperBlurModifier)
                     )
+                    val dimAlpha = ((uiState.sharedSettings.wallpaperDim - 0.08f).coerceAtLeast(0f) + offlineFallbackVeil)
+                        .coerceIn(0f, 0.50f)
+                    if (dimAlpha > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = dimAlpha))
+                        )
+                    }
                 }
 
                 if (uiState.isLoadingInitial && timelineItems.isEmpty()) {
@@ -1404,7 +1520,8 @@ fun ChatDetailScreen(
                                         context,
                                         item.timestampMs,
                                         language
-                                    )
+                                    ),
+                                    hasWallpaper = hasActiveWallpaper
                                 )
                             }
 
@@ -1415,6 +1532,7 @@ fun ChatDetailScreen(
                                         isBlocked = isBlockedByMe || hasBlockedMe,
                                         isSelectionMode = uiState.selectedCallIds.isNotEmpty(),
                                         isSelected = item.call.callId in uiState.selectedCallIds,
+                                        hasWallpaper = hasActiveWallpaper,
                                         language = language,
                                         onCallback = {
                                             if (item.call.isVideo) onStartVideoCall() else onStartAudioCall()
@@ -1462,6 +1580,7 @@ fun ChatDetailScreen(
                                         audioPlaybackSpeed = uiState.audioPlaybackSpeed,
                                         hasAudioError = hasAudioError,
                                         isHighlighted = highlightedMessageId == msg.id,
+                                        hasWallpaper = hasActiveWallpaper,
                                         isDownloading = uiState.downloadingMessageId == msg.id,
                                         onCycleAudioSpeed = viewModel::cycleAudioPlaybackSpeed,
                                         onLongPress = { selectedMessageForDetails = msg },
@@ -1588,6 +1707,7 @@ private fun ChatCallTimelineCard(
     isBlocked: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    hasWallpaper: Boolean = false,
     language: AppLanguage,
     onCallback: () -> Unit,
     onToggleSelect: () -> Unit,
@@ -1627,8 +1747,9 @@ private fun ChatCallTimelineCard(
     }
 
     val containerColor = when {
-        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        isMissedOrRejected -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.52f)
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (hasWallpaper) 0.68f else 0.72f)
+        isMissedOrRejected -> MaterialTheme.colorScheme.errorContainer.copy(alpha = if (hasWallpaper) 0.62f else 0.52f)
+        hasWallpaper -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.70f)
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
@@ -1639,8 +1760,12 @@ private fun ChatCallTimelineCard(
         Surface(
             color = containerColor,
             shape = RoundedCornerShape(18.dp),
-            border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-            tonalElevation = 1.dp,
+            border = when {
+                isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                hasWallpaper -> BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f))
+                else -> null
+            },
+            tonalElevation = if (hasWallpaper) 0.dp else 1.dp,
             modifier = Modifier
                 .widthIn(min = 210.dp, max = 300.dp)
                 .clip(RoundedCornerShape(18.dp))
@@ -1730,7 +1855,10 @@ private fun ChatCallTimelineCard(
 }
 
 @Composable
-private fun DateSeparatorPill(label: String) {
+private fun DateSeparatorPill(
+    label: String,
+    hasWallpaper: Boolean = false
+) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1738,13 +1866,18 @@ private fun DateSeparatorPill(label: String) {
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            shape = RoundedCornerShape(50)
+            color = if (hasWallpaper) {
+                Color.Black.copy(alpha = 0.36f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+            },
+            shape = RoundedCornerShape(50),
+            border = if (hasWallpaper) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.18f)) else null
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (hasWallpaper) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
             )
         }
@@ -1773,6 +1906,7 @@ private fun MessageBubble(
     audioPlaybackSpeed: Float = 1.0f,
     hasAudioError: Boolean,
     isHighlighted: Boolean = false,
+    hasWallpaper: Boolean = false,
     isDownloading: Boolean,
     onCycleAudioSpeed: () -> Unit = {},
     onLongPress: () -> Unit,
@@ -1787,9 +1921,30 @@ private fun MessageBubble(
     onPhoneClick: (String) -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val bubbleColor = when {
+    val isPureMedia = (message.type == MessageType.IMAGE || message.type == MessageType.VIDEO) &&
+        message.deletedForAllAtMs == null
+    val hasCaption = !message.bodyText.isNullOrBlank()
+    val rawBubbleColor = when {
         isMine -> if (isDark) OutgoingBubbleDark else OutgoingBubbleLight
         else -> if (isDark) IncomingBubbleDark else IncomingBubbleLight
+    }
+    val bubbleColor = if (hasWallpaper) {
+        val alpha = when {
+            isPureMedia && !hasCaption -> 0.28f
+            isPureMedia -> 0.64f
+            isMine -> 0.78f
+            else -> 0.76f
+        }
+        rawBubbleColor.copy(alpha = alpha)
+    } else {
+        rawBubbleColor
+    }
+    val bubbleContentPadding = if (hasWallpaper && isPureMedia && !hasCaption) {
+        PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+    } else if (hasWallpaper && isPureMedia) {
+        PaddingValues(start = 5.dp, end = 5.dp, top = 5.dp, bottom = 7.dp)
+    } else {
+        PaddingValues(horizontal = 12.dp, vertical = 8.dp)
     }
     val contentColor = if (isMine) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
     val context = LocalContext.current
@@ -1908,9 +2063,16 @@ private fun MessageBubble(
                         bottomStart = 18.dp,
                         bottomEnd = if (isMine) 4.dp else 18.dp
                     ),
-                    tonalElevation = if (isMine) 0.dp else 2.dp,
-                    shadowElevation = 1.dp,
-                    border = if (isHighlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                    tonalElevation = if (isMine || hasWallpaper) 0.dp else 2.dp,
+                    shadowElevation = if (hasWallpaper) 0.dp else 1.dp,
+                    border = when {
+                        isHighlighted -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                        hasWallpaper && !(isPureMedia && !hasCaption) -> BorderStroke(
+                            0.75.dp,
+                            Color.White.copy(alpha = if (isMine) 0.22f else 0.30f)
+                        )
+                        else -> null
+                    },
                     modifier = Modifier
                         .widthIn(max = if (isMine) 310.dp else 274.dp)
                         .combinedClickable(
@@ -1926,7 +2088,7 @@ private fun MessageBubble(
                         )
                         .testTag("message_bubble_${message.id}")
                 ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(bubbleContentPadding)) {
                 if (message.deletedForAllAtMs != null) {
                     Text(
                         text = stringResource(R.string.msg_deleted_placeholder),
@@ -2394,15 +2556,27 @@ private fun MessageBubble(
 
                 Spacer(modifier = Modifier.height(3.dp))
 
+                val useMediaMetaPill = hasWallpaper && isPureMedia && !hasCaption
+                val metaTextColor = if (useMediaMetaPill) Color.White else contentColor.copy(alpha = 0.78f)
+                Surface(
+                    color = if (useMediaMetaPill) Color.Black.copy(alpha = 0.45f) else Color.Transparent,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(end = if (useMediaMetaPill) 4.dp else 0.dp, bottom = if (useMediaMetaPill) 2.dp else 0.dp)
+                ) {
                 Row(
-                    modifier = Modifier.align(Alignment.End),
+                    modifier = Modifier.padding(
+                        horizontal = if (useMediaMetaPill) 7.dp else 0.dp,
+                        vertical = if (useMediaMetaPill) 2.dp else 0.dp
+                    ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = DateTimeFormatters.formatExactDateTime(message.createdAtMs, language),
                         style = MaterialTheme.typography.labelSmall,
-                        color = contentColor.copy(alpha = 0.78f)
+                        color = metaTextColor
                     )
                     if (isMine) {
                         when {
@@ -2411,19 +2585,19 @@ private fun MessageBubble(
                                 Icons.Rounded.Schedule,
                                 contentDescription = stringResource(R.string.msg_status_sending),
                                 modifier = Modifier.size(15.dp),
-                                tint = contentColor.copy(alpha = 0.80f)
+                                tint = metaTextColor
                             )
                             message.status == MessageStatus.SENT -> Icon(
                                 Icons.Rounded.Done,
                                 contentDescription = stringResource(R.string.msg_status_sent),
                                 modifier = Modifier.size(15.dp),
-                                tint = contentColor.copy(alpha = 0.85f)
+                                tint = metaTextColor
                             )
                             message.status == MessageStatus.DELIVERED -> Icon(
                                 Icons.Rounded.DoneAll,
                                 contentDescription = stringResource(R.string.msg_status_delivered),
                                 modifier = Modifier.size(15.dp),
-                                tint = contentColor.copy(alpha = 0.85f)
+                                tint = metaTextColor
                             )
                             message.status == MessageStatus.READ -> Icon(
                                 Icons.Rounded.DoneAll,
@@ -2439,6 +2613,7 @@ private fun MessageBubble(
                             )
                         }
                     }
+                }
                 }
             }
             }

@@ -599,12 +599,28 @@ private fun DrawScope.drawPrisms(accent: Color, secondary: Color) {
 
 data class ChatSharedSettings(
     val wallpaperId: String = ChatWallpaperCatalog.DEFAULT_ID,
+    val wallpaperImageUrl: String = "",
+    val wallpaperTitle: String = "",
+    val wallpaperDim: Float = DEFAULT_WALLPAPER_DIM,
+    val wallpaperBlurDp: Float = DEFAULT_WALLPAPER_BLUR_DP,
+    val pendingWallpaperSync: Boolean = false,
     val disappearingSeconds: Int = 0,
     val disappearingSinceMs: Long = 0L,
     val updatedAtMs: Long = 0L,
     val updatedByUserId: String = ""
 ) {
+    val isRemotePhotoWallpaper: Boolean
+        get() = wallpaperId.startsWith("nw:") && wallpaperImageUrl.startsWith("https://")
+
+    val isLocalPhotoWallpaper: Boolean
+        get() = wallpaperId.startsWith("local:")
+
+    val hasAnyWallpaper: Boolean
+        get() = isLocalPhotoWallpaper || isRemotePhotoWallpaper || ChatWallpaperCatalog.findById(wallpaperId) != null
+
     companion object {
+        const val DEFAULT_WALLPAPER_DIM = 0.14f
+        const val DEFAULT_WALLPAPER_BLUR_DP = 6f
         val ALLOWED_TIMERS = listOf(0, 86400, 604800, 2592000)
 
         fun timerLabel(context: Context, seconds: Int): String = when (seconds) {
@@ -616,9 +632,438 @@ data class ChatSharedSettings(
     }
 }
 
+data class NexWallCategory(
+    val id: String,
+    val name: String,
+    val slug: String,
+    val wallpaperCount: Int = 0,
+    val coverImageUrl: String? = null
+)
+
+data class NexWallWallpaperItem(
+    val id: String,
+    val categoryId: String,
+    val title: String,
+    val imageUrl: String,
+    val thumbnailUrl: String,
+    val resolution: String = ""
+)
+
+data class NexWallCategoriesResponse(
+    val configured: Boolean,
+    val categories: List<NexWallCategory>,
+    val rateLimited: Boolean = false
+)
+
+data class NexWallWallpapersResponse(
+    val configured: Boolean,
+    val items: List<NexWallWallpaperItem>,
+    val currentPage: Int,
+    val lastPage: Int,
+    val total: Int,
+    val rateLimited: Boolean = false,
+    val blocked: Boolean = false
+)
+
+/**
+ * Permanent offline file store for photo wallpapers under internal filesDir/chat_wallpapers.
+ * Once a NexWall photo wallpaper is chosen or received, it renders instantly offline forever.
+ */
+object ChatWallpaperOfflineStore {
+    private const val DIR_NAME = "chat_wallpapers"
+    private const val META_PREFS = "mcp_saved_wallpapers_meta"
+    private const val KEY_ITEMS = "saved_items_json"
+    private const val MAX_SAVED_ITEMS = 40
+
+    private fun dir(context: Context): java.io.File =
+        java.io.File(context.applicationContext.filesDir, DIR_NAME).apply { mkdirs() }
+
+    private fun metaPrefs(context: Context) =
+        context.applicationContext.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+
+    private fun safeKey(wallpaperId: String): String =
+        wallpaperId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64).ifBlank { "wp" }
+
+    fun fileForWallpaper(context: Context, wallpaperId: String): java.io.File =
+        java.io.File(dir(context), "${safeKey(wallpaperId)}.img")
+
+    fun findLocalFile(context: Context, wallpaperId: String): java.io.File? {
+        if (!wallpaperId.startsWith("nw:") && !wallpaperId.startsWith("local:")) return null
+        val f = fileForWallpaper(context, wallpaperId)
+        return f.takeIf { it.exists() && it.length() > 1024L }
+    }
+
+    /**
+     * Copies a user-selected gallery image into internal filesDir/chat_wallpapers,
+     * validates it as a real decodable image, fixes EXIF rotation, and downscales huge photos
+     * so the chat screen stays crisp and 60fps offline forever.
+     */
+    suspend fun savePickedLocalImage(
+        context: Context,
+        uri: android.net.Uri,
+        title: String = ""
+    ): Pair<String, java.io.File>? = withContext(Dispatchers.IO) {
+        val resolver = context.applicationContext.contentResolver
+        val mime = resolver.getType(uri)
+        if (mime != null && !mime.startsWith("image/")) return@withContext null
+
+        val maxRawBytes = 20L * 1024L * 1024L
+        val id = "local:${java.util.UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val target = fileForWallpaper(context, id)
+        val rawTemp = java.io.File(target.parentFile, "${target.name}.raw.tmp")
+        val outTemp = java.io.File(target.parentFile, "${target.name}.tmp")
+
+        runCatching {
+            val copiedBytes = resolver.openInputStream(uri)?.use { input ->
+                java.io.FileOutputStream(rawTemp).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxRawBytes) error("Image too large")
+                        output.write(buffer, 0, read)
+                    }
+                    output.flush()
+                    total
+                }
+            } ?: return@runCatching null
+
+            if (copiedBytes < 128L) return@runCatching null
+
+            val bounds = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            android.graphics.BitmapFactory.decodeFile(rawTemp.absolutePath, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return@runCatching null
+
+            val maxDim = 2048
+            var sampleSize = 1
+            while (srcW / sampleSize > maxDim * 2 || srcH / sampleSize > maxDim * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+            }
+            var bitmap = android.graphics.BitmapFactory.decodeFile(rawTemp.absolutePath, decodeOpts)
+                ?: return@runCatching null
+
+            val rotationDeg = runCatching {
+                java.io.FileInputStream(rawTemp).use { fis ->
+                    val exif = android.media.ExifInterface(fis)
+                    when (
+                        exif.getAttributeInt(
+                            android.media.ExifInterface.TAG_ORIENTATION,
+                            android.media.ExifInterface.ORIENTATION_NORMAL
+                        )
+                    ) {
+                        android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                }
+            }.getOrDefault(0f)
+
+            val longest = maxOf(bitmap.width, bitmap.height)
+            val scale = if (longest > maxDim) maxDim.toFloat() / longest.toFloat() else 1f
+            if (rotationDeg != 0f || scale < 0.999f) {
+                val matrix = android.graphics.Matrix().apply {
+                    if (scale < 0.999f) postScale(scale, scale)
+                    if (rotationDeg != 0f) postRotate(rotationDeg)
+                }
+                val transformed = android.graphics.Bitmap.createBitmap(
+                    bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
+                )
+                if (transformed !== bitmap) {
+                    bitmap.recycle()
+                    bitmap = transformed
+                }
+            }
+
+            java.io.FileOutputStream(outTemp).use { output ->
+                if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, output)) {
+                    bitmap.recycle()
+                    return@runCatching null
+                }
+                output.flush()
+            }
+            bitmap.recycle()
+
+            if (outTemp.exists() && outTemp.length() > 1024L) {
+                if (target.exists()) target.delete()
+                if (!outTemp.renameTo(target)) {
+                    outTemp.copyTo(target, overwrite = true)
+                    outTemp.delete()
+                }
+                recordMeta(context, id, "", title.ifBlank { "My Photo" })
+                id to target
+            } else {
+                null
+            }
+        }.also {
+            rawTemp.delete()
+            if (outTemp.exists()) outTemp.delete()
+        }.getOrNull()
+    }
+
+    suspend fun downloadAndSave(
+        context: Context,
+        okHttpClient: OkHttpClient,
+        wallpaperId: String,
+        imageUrl: String,
+        title: String
+    ): java.io.File? = withContext(Dispatchers.IO) {
+        if (!wallpaperId.startsWith("nw:") || !imageUrl.startsWith("https://")) return@withContext null
+        val target = fileForWallpaper(context, wallpaperId)
+        if (target.exists() && target.length() > 1024L) {
+            recordMeta(context, wallpaperId, imageUrl, title)
+            return@withContext target
+        }
+        val temp = java.io.File(target.parentFile, "${target.name}.tmp")
+        runCatching {
+            val req = Request.Builder().url(imageUrl).get().build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val body = resp.body ?: return@runCatching null
+                body.byteStream().use { input ->
+                    java.io.FileOutputStream(temp).use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+            }
+            if (temp.exists() && temp.length() > 1024L) {
+                if (target.exists()) target.delete()
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                    temp.delete()
+                }
+                recordMeta(context, wallpaperId, imageUrl, title)
+                target
+            } else {
+                temp.delete()
+                null
+            }
+        }.getOrElse {
+            temp.delete()
+            null
+        }
+    }
+
+    private fun recordMeta(context: Context, wallpaperId: String, imageUrl: String, title: String) {
+        val prefs = metaPrefs(context)
+        val existing = loadSavedList(context).toMutableList()
+        existing.removeAll { it.id == wallpaperId }
+        existing.add(
+            0,
+            NexWallWallpaperItem(
+                id = wallpaperId,
+                categoryId = "",
+                title = title.ifBlank { "Wallpaper" },
+                imageUrl = imageUrl,
+                thumbnailUrl = imageUrl
+            )
+        )
+        val trimmed = existing.take(MAX_SAVED_ITEMS)
+        val arr = org.json.JSONArray()
+        trimmed.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("title", item.title)
+                    put("imageUrl", item.imageUrl)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_ITEMS, arr.toString()).apply()
+    }
+
+    fun loadSavedList(context: Context): List<NexWallWallpaperItem> {
+        val raw = metaPrefs(context).getString(KEY_ITEMS, null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            val result = mutableListOf<NexWallWallpaperItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val url = obj.optString("imageUrl").trim()
+                val isLocal = id.startsWith("local:")
+                if (id.isEmpty()) continue
+                if (!isLocal && !url.startsWith("https://")) continue
+                val localFile = findLocalFile(context, id) ?: continue
+                result.add(
+                    NexWallWallpaperItem(
+                        id = id,
+                        categoryId = "",
+                        title = obj.optString("title", "Wallpaper").ifBlank { "Wallpaper" },
+                        imageUrl = if (isLocal) "" else url,
+                        thumbnailUrl = localFile.absolutePath
+                    )
+                )
+            }
+            result
+        }.getOrDefault(emptyList())
+    }
+}
+
+/**
+ * Authenticated client for the Cloudflare Worker NexWall proxy.
+ * Uses a light in-memory TTL cache to preserve the NexWall Free tier 100 req/day quota.
+ */
+object NexWallWallpaperClient {
+    private const val CATEGORIES_CACHE_MS = 12L * 60L * 60L * 1000L
+    private const val FEED_CACHE_MS = 30L * 60L * 1000L
+
+    private var cachedCategories: Pair<Long, NexWallCategoriesResponse>? = null
+    private val cachedFeeds = object : LinkedHashMap<String, Pair<Long, NexWallWallpapersResponse>>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, NexWallWallpapersResponse>>?): Boolean =
+            size > 24
+    }
+
+    suspend fun fetchCategories(
+        okHttpClient: OkHttpClient,
+        baseUrl: String,
+        tokenStore: EncryptedTokenStore,
+        forceRefresh: Boolean = false
+    ): Result<NexWallCategoriesResponse> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            cachedCategories?.let { (ts, data) ->
+                if (now - ts < CATEGORIES_CACHE_MS) return@withContext Result.success(data)
+            }
+        }
+        runCatching {
+            val token = tokenStore.getSession()?.accessToken ?: error("Missing session token")
+            val url = "${baseUrl.trimEnd('/')}/v1/wallpapers/categories"
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("Authorization", "Bearer $token")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val obj = JSONObject(raw)
+                val configured = obj.optBoolean("configured", false)
+                val rateLimited = obj.optBoolean("rateLimited", false)
+                val arr = obj.optJSONArray("categories")
+                val list = mutableListOf<NexWallCategory>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id").trim()
+                        val name = item.optString("name").trim()
+                        if (id.isEmpty() || name.isEmpty()) continue
+                        val cover = if (item.isNull("coverImageUrl")) null else item.optString("coverImageUrl").takeIf { it.startsWith("https://") }
+                        list.add(
+                            NexWallCategory(
+                                id = id,
+                                name = name,
+                                slug = item.optString("slug"),
+                                wallpaperCount = item.optInt("wallpaperCount", 0),
+                                coverImageUrl = cover
+                            )
+                        )
+                    }
+                }
+                NexWallCategoriesResponse(configured, list, rateLimited).also { parsed ->
+                    if (parsed.configured && !parsed.rateLimited && parsed.categories.isNotEmpty()) {
+                        cachedCategories = now to parsed
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun fetchWallpapers(
+        okHttpClient: OkHttpClient,
+        baseUrl: String,
+        tokenStore: EncryptedTokenStore,
+        categoryId: String = "",
+        search: String = "",
+        page: Int = 1,
+        perPage: Int = 20
+    ): Result<NexWallWallpapersResponse> = withContext(Dispatchers.IO) {
+        val cleanCat = categoryId.trim()
+        val cleanSearch = search.trim()
+        val cacheKey = "$cleanCat|${cleanSearch.lowercase()}|$page|$perPage"
+        val now = System.currentTimeMillis()
+        synchronized(cachedFeeds) {
+            cachedFeeds[cacheKey]?.let { (ts, data) ->
+                if (now - ts < FEED_CACHE_MS) return@withContext Result.success(data)
+            }
+        }
+        runCatching {
+            val token = tokenStore.getSession()?.accessToken ?: error("Missing session token")
+            val queryParams = buildList {
+                if (cleanCat.isNotEmpty()) add("categoryId=${java.net.URLEncoder.encode(cleanCat, "UTF-8")}")
+                if (cleanSearch.length >= 2) add("search=${java.net.URLEncoder.encode(cleanSearch, "UTF-8")}")
+                add("page=$page")
+                add("perPage=$perPage")
+                add("sort=popular")
+            }.joinToString("&")
+            val url = "${baseUrl.trimEnd('/')}/v1/wallpapers?$queryParams"
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("Authorization", "Bearer $token")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val obj = JSONObject(raw)
+                val configured = obj.optBoolean("configured", false)
+                val rateLimited = obj.optBoolean("rateLimited", false)
+                val blocked = obj.optBoolean("blocked", false)
+                val arr = obj.optJSONArray("items")
+                val list = mutableListOf<NexWallWallpaperItem>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id").trim()
+                        val imageUrl = item.optString("imageUrl").trim()
+                        if (id.isEmpty() || !imageUrl.startsWith("https://")) continue
+                        val thumbUrl = item.optString("thumbnailUrl").trim()
+                            .takeIf { it.startsWith("https://") } ?: imageUrl
+                        list.add(
+                            NexWallWallpaperItem(
+                                id = id,
+                                categoryId = item.optString("categoryId"),
+                                title = item.optString("title", "Wallpaper").ifBlank { "Wallpaper" },
+                                imageUrl = imageUrl,
+                                thumbnailUrl = thumbUrl,
+                                resolution = item.optString("resolution")
+                            )
+                        )
+                    }
+                }
+                NexWallWallpapersResponse(
+                    configured = configured,
+                    items = list,
+                    currentPage = obj.optInt("currentPage", page),
+                    lastPage = obj.optInt("lastPage", page),
+                    total = obj.optInt("total", list.size),
+                    rateLimited = rateLimited,
+                    blocked = blocked
+                ).also { parsed ->
+                    if (parsed.configured && !parsed.rateLimited) {
+                        synchronized(cachedFeeds) {
+                            cachedFeeds[cacheKey] = now to parsed
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Local SharedPreferences cache + authenticated HTTP sync client for per-conversation
- * shared wallpaper and disappearing messages. Both members see the exact same settings live.
+ * shared wallpaper (built-in or filtered NexWall photo) and one-sided auto-delete timer.
  */
 object ChatSharedSettingsStore {
     private const val PREFS_NAME = "mcp_chat_shared_settings"
@@ -634,6 +1079,15 @@ object ChatSharedSettingsStore {
             ChatSharedSettings(
                 wallpaperId = obj.optString("wallpaperId", ChatWallpaperCatalog.DEFAULT_ID)
                     .ifBlank { ChatWallpaperCatalog.DEFAULT_ID },
+                wallpaperImageUrl = obj.optString("wallpaperImageUrl", ""),
+                wallpaperTitle = obj.optString("wallpaperTitle", ""),
+                wallpaperDim = obj.optDouble("wallpaperDim", ChatSharedSettings.DEFAULT_WALLPAPER_DIM.toDouble())
+                    .toFloat()
+                    .coerceIn(0f, 0.55f),
+                wallpaperBlurDp = obj.optDouble("wallpaperBlurDp", ChatSharedSettings.DEFAULT_WALLPAPER_BLUR_DP.toDouble())
+                    .toFloat()
+                    .coerceIn(0f, 18f),
+                pendingWallpaperSync = obj.optBoolean("pendingWallpaperSync", false),
                 disappearingSeconds = obj.optInt("disappearingSeconds", 0),
                 disappearingSinceMs = obj.optLong("disappearingSinceMs", 0L),
                 updatedAtMs = obj.optLong("updatedAtMs", 0L),
@@ -645,6 +1099,11 @@ object ChatSharedSettingsStore {
     fun saveCached(context: Context, conversationId: String, settings: ChatSharedSettings) {
         val obj = JSONObject().apply {
             put("wallpaperId", settings.wallpaperId)
+            put("wallpaperImageUrl", settings.wallpaperImageUrl)
+            put("wallpaperTitle", settings.wallpaperTitle)
+            put("wallpaperDim", settings.wallpaperDim.toDouble())
+            put("wallpaperBlurDp", settings.wallpaperBlurDp.toDouble())
+            put("pendingWallpaperSync", settings.pendingWallpaperSync)
             put("disappearingSeconds", settings.disappearingSeconds)
             put("disappearingSinceMs", settings.disappearingSinceMs)
             put("updatedAtMs", settings.updatedAtMs)
@@ -653,16 +1112,20 @@ object ChatSharedSettingsStore {
         prefs(context).edit().putString("conv_$conversationId", obj.toString()).apply()
     }
 
-    private fun saveLocalDisappearing(context: Context, conversationId: String, seconds: Int, sinceMs: Long) {
+    fun updateLocalWallpaperDim(context: Context, conversationId: String, dim: Float): ChatSharedSettings {
+        val clamped = dim.coerceIn(0f, 0.55f)
         val current = loadCached(context, conversationId)
-        saveCached(
-            context,
-            conversationId,
-            current.copy(
-                disappearingSeconds = seconds,
-                disappearingSinceMs = sinceMs
-            )
-        )
+        val next = current.copy(wallpaperDim = clamped)
+        saveCached(context, conversationId, next)
+        return next
+    }
+
+    fun updateLocalWallpaperBlur(context: Context, conversationId: String, blurDp: Float): ChatSharedSettings {
+        val clamped = blurDp.coerceIn(0f, 18f)
+        val current = loadCached(context, conversationId)
+        val next = current.copy(wallpaperBlurDp = clamped)
+        saveCached(context, conversationId, next)
+        return next
     }
 
     fun updateLocalDisappearing(context: Context, conversationId: String, seconds: Int): ChatSharedSettings {
@@ -681,10 +1144,21 @@ object ChatSharedSettingsStore {
         return next
     }
 
-    fun applyRemoteWallpaper(context: Context, conversationId: String, wallpaperId: String, updatedAtMs: Long, updatedByUserId: String): ChatSharedSettings {
+    fun applyRemoteWallpaper(
+        context: Context,
+        conversationId: String,
+        wallpaperId: String,
+        wallpaperImageUrl: String,
+        wallpaperTitle: String,
+        updatedAtMs: Long,
+        updatedByUserId: String
+    ): ChatSharedSettings {
         val current = loadCached(context, conversationId)
         val next = current.copy(
             wallpaperId = wallpaperId.ifBlank { ChatWallpaperCatalog.DEFAULT_ID },
+            wallpaperImageUrl = wallpaperImageUrl,
+            wallpaperTitle = wallpaperTitle,
+            pendingWallpaperSync = false,
             updatedAtMs = updatedAtMs,
             updatedByUserId = updatedByUserId
         )
@@ -701,9 +1175,11 @@ object ChatSharedSettingsStore {
         val obj = JSONObject(body)
         val wpId = obj.optString("wallpaperId", ChatWallpaperCatalog.DEFAULT_ID)
             .ifBlank { ChatWallpaperCatalog.DEFAULT_ID }
+        val wpImageUrl = obj.optString("wallpaperImageUrl", "")
+        val wpTitle = obj.optString("wallpaperTitle", "")
         val updatedAtMs = obj.optLong("updatedAtMs", 0L)
         val updatedByUserId = obj.optString("updatedByUserId", "")
-        return applyRemoteWallpaper(context, conversationId, wpId, updatedAtMs, updatedByUserId)
+        return applyRemoteWallpaper(context, conversationId, wpId, wpImageUrl, wpTitle, updatedAtMs, updatedByUserId)
     }
 
     suspend fun fetchRemoteWallpaper(
@@ -737,13 +1213,19 @@ object ChatSharedSettingsStore {
         tokenStore: EncryptedTokenStore,
         conversationId: String,
         isPrivate: Boolean,
-        wallpaperId: String
+        wallpaperId: String,
+        wallpaperImageUrl: String = "",
+        wallpaperTitle: String = ""
     ): Result<ChatSharedSettings> = withContext(Dispatchers.IO) {
         runCatching {
             val token = tokenStore.getSession()?.accessToken
                 ?: error("Missing session token")
             val payload = JSONObject().apply {
                 put("wallpaperId", wallpaperId)
+                if (wallpaperId.startsWith("nw:")) {
+                    put("wallpaperImageUrl", wallpaperImageUrl)
+                    put("wallpaperTitle", wallpaperTitle)
+                }
             }.toString()
             val req = Request.Builder()
                 .url(endpoint(baseUrl, conversationId, isPrivate))
