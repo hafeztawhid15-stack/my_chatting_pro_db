@@ -64,133 +64,7 @@ data class ChatWallpaperOption(
 object ChatWallpaperCatalog {
     const val DEFAULT_ID = "default"
 
-    val ALL: List<ChatWallpaperOption> = listOf(
-        ChatWallpaperOption(
-            "wp_01", R.string.wallpaper_01,
-            Color(0xFF0A1220), Color(0xFF10203A), Color(0xFF0B172B),
-            Color(0xFF7EC8FF), Color(0xFFCFE8FF), WallpaperPattern.STARS, true
-        ),
-        ChatWallpaperOption(
-            "wp_02", R.string.wallpaper_02,
-            Color(0xFF062326), Color(0xFF0C3B3E), Color(0xFF0A1E33),
-            Color(0xFF3EF2C8), Color(0xFF68A6FF), WallpaperPattern.AURORA, true
-        ),
-        ChatWallpaperOption(
-            "wp_03", R.string.wallpaper_03,
-            Color(0xFF0E3342), Color(0xFF154E5E), Color(0xFF0B2531),
-            Color(0xFF56C9D6), Color(0xFF8BE2EA), WallpaperPattern.WAVES, true
-        ),
-        ChatWallpaperOption(
-            "wp_04", R.string.wallpaper_04,
-            Color(0xFF2B1D36), Color(0xFF5A2E4C), Color(0xFF8F4C4C),
-            Color(0xFFFFB27D), Color(0xFFFFDC9A), WallpaperPattern.DUNES, true
-        ),
-        ChatWallpaperOption(
-            "wp_05", R.string.wallpaper_05,
-            Color(0xFF0C2318), Color(0xFF133A28), Color(0xFF0A1E15),
-            Color(0xFF4ED190), Color(0xFF9BE7BC), WallpaperPattern.BOTANICAL, true
-        ),
-        ChatWallpaperOption(
-            "wp_06", R.string.wallpaper_06,
-            Color(0xFF102A26), Color(0xFF19423B), Color(0xFF0B1F1C),
-            Color(0xFFE0BA6B), Color(0xFF65C7AF), WallpaperPattern.DIAMONDS, true
-        ),
-        ChatWallpaperOption(
-            "wp_07", R.string.wallpaper_07,
-            Color(0xFF181126), Color(0xFF2E1E4A), Color(0xFF130D1F),
-            Color(0xFFA982FF), Color(0xFFFF8FC7), WallpaperPattern.BOKEH, true
-        ),
-        ChatWallpaperOption(
-            "wp_08", R.string.wallpaper_08,
-            Color(0xFF12161E), Color(0xFF1C2330), Color(0xFF10141C),
-            Color(0xFF4CE0D2), Color(0xFF5A8BFF), WallpaperPattern.GRID, true
-        ),
-        ChatWallpaperOption(
-            "wp_09", R.string.wallpaper_09,
-            Color(0xFF161C24), Color(0xFF273444), Color(0xFF121820),
-            Color(0xFF7CA4C7), Color(0xFFC2D7EB), WallpaperPattern.MOUNTAINS, true
-        ),
-        ChatWallpaperOption(
-            "wp_10", R.string.wallpaper_10,
-            Color(0xFF1A1412), Color(0xFF2B201C), Color(0xFF140F0E),
-            Color(0xFFD8AF6E), Color(0xFFF3D5A3), WallpaperPattern.ARCS, true
-        ),
-        ChatWallpaperOption(
-            "wp_11", R.string.wallpaper_11,
-            Color(0xFF0A1B33), Color(0xFF13335E), Color(0xFF091628),
-            Color(0xFF60A9FF), Color(0xFFA6D1FF), WallpaperPattern.HEXAGONS, true
-        ),
-        ChatWallpaperOption(
-            "wp_12", R.string.wallpaper_12,
-            Color(0xFF2C1322), Color(0xFF4B1E38), Color(0xFF210E1A),
-            Color(0xFFFF88B5), Color(0xFFFFC1D8), WallpaperPattern.DIAGONAL_SILK, true
-        ),
-        ChatWallpaperOption(
-            "wp_13", R.string.wallpaper_13,
-            Color(0xFF141E22), Color(0xFF1F3036), Color(0xFF0F181B),
-            Color(0xFF7DE0D4), Color(0xFFA7BFFF), WallpaperPattern.PRISM, true
-        ),
-        ChatWallpaperOption(
-            "wp_14", R.string.wallpaper_14,
-            Color(0xFFEAF7F3), Color(0xFFD6EFE8), Color(0xFFE5F4F0),
-            Color(0xFF1B8A72), Color(0xFF5FBFA8), WallpaperPattern.BOTANICAL, false
-        ),
-        ChatWallpaperOption(
-            "wp_15", R.string.wallpaper_15,
-            Color(0xFFE8F1FC), Color(0xFFD4E5FA), Color(0xFFECF3FC),
-            Color(0xFF2E6CC4), Color(0xFF7AAAE8), WallpaperPattern.WAVES, false
-        ),
-        ChatWallpaperOption(
-            "wp_16", R.string.wallpaper_16,
-            Color(0xFFFFF1E8), Color(0xFFFDE0CF), Color(0xFFFFEFE6),
-            Color(0xFFD96B43), Color(0xFFF2A47C), WallpaperPattern.DUNES, false
-        ),
-        ChatWallpaperOption(
-            "wp_17", R.string.wallpaper_17,
-            Color(0xFFF2ECFA), Color(0xFFE4D8F5), Color(0xFFF5F0FC),
-            Color(0xFF6B46B8), Color(0xFFA788E0), WallpaperPattern.CIRCLES, false
-        ),
-        ChatWallpaperOption(
-            "wp_18", R.string.wallpaper_18,
-            Color(0xFFFDF6E8), Color(0xFFF6E7CE), Color(0xFFFAF1DF),
-            Color(0xFFB38136), Color(0xFFD9B26C), WallpaperPattern.DIAMONDS, false
-        ),
-        ChatWallpaperOption(
-            "wp_19", R.string.wallpaper_19,
-            Color(0xFFEDF6E8), Color(0xFFDCECD2), Color(0xFFEBF4E6),
-            Color(0xFF427D35), Color(0xFF83B872), WallpaperPattern.ARCS, false
-        ),
-        ChatWallpaperOption(
-            "wp_20", R.string.wallpaper_20,
-            Color(0xFFFDEEF3), Color(0xFFF9DAE6), Color(0xFFFCEEF2),
-            Color(0xFFC24775), Color(0xFFE88CAF), WallpaperPattern.BOKEH, false
-        ),
-        ChatWallpaperOption(
-            "wp_21", R.string.wallpaper_21,
-            Color(0xFFF3EFEA), Color(0xFFE6DED4), Color(0xFFF0ECE6),
-            Color(0xFF7D6B5A), Color(0xFFB39E8A), WallpaperPattern.DOTS, false
-        ),
-        ChatWallpaperOption(
-            "wp_22", R.string.wallpaper_22,
-            Color(0xFFEAF6FA), Color(0xFFD5ECF3), Color(0xFFE6F4F9),
-            Color(0xFF1F7B91), Color(0xFF6AB5C7), WallpaperPattern.MOUNTAINS, false
-        ),
-        ChatWallpaperOption(
-            "wp_23", R.string.wallpaper_23,
-            Color(0xFF1F1630), Color(0xFF34224E), Color(0xFF191228),
-            Color(0xFF4EF0FF), Color(0xFFC26CFF), WallpaperPattern.AURORA, true
-        ),
-        ChatWallpaperOption(
-            "wp_24", R.string.wallpaper_24,
-            Color(0xFF282018), Color(0xFF433322), Color(0xFF201912),
-            Color(0xFFFFBC6B), Color(0xFFD98448), WallpaperPattern.HEXAGONS, true
-        ),
-        ChatWallpaperOption(
-            "wp_25", R.string.wallpaper_25,
-            Color(0xFF0E1D1B), Color(0xFF16302D), Color(0xFF0A1615),
-            Color(0xFF4ED9C6), Color(0xFFB9A86A), WallpaperPattern.DIAGONAL_SILK, true
-        )
-    )
+    val ALL: List<ChatWallpaperOption> = emptyList()
 
     fun findById(id: String?): ChatWallpaperOption? {
         if (id.isNullOrBlank() || id == DEFAULT_ID) return null
@@ -810,6 +684,39 @@ object ChatWallpaperOfflineStore {
         }.getOrNull()
     }
 
+    suspend fun saveBitmapOffline(
+        context: Context,
+        wallpaperId: String,
+        bitmap: android.graphics.Bitmap,
+        imageUrl: String,
+        title: String
+    ): java.io.File? = withContext(Dispatchers.IO) {
+        if (!wallpaperId.startsWith("nw:") && !wallpaperId.startsWith("local:")) return@withContext null
+        val target = fileForWallpaper(context, wallpaperId)
+        val outTemp = java.io.File(target.parentFile, "${target.name}.tmp")
+        runCatching {
+            java.io.FileOutputStream(outTemp).use { output ->
+                if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, output)) {
+                    return@runCatching null
+                }
+                output.flush()
+            }
+            if (outTemp.exists() && outTemp.length() > 1024L) {
+                if (target.exists()) target.delete()
+                if (!outTemp.renameTo(target)) {
+                    outTemp.copyTo(target, overwrite = true)
+                    outTemp.delete()
+                }
+                recordMeta(context, wallpaperId, imageUrl, title.ifBlank { "Wallpaper" })
+                target
+            } else {
+                null
+            }
+        }.also {
+            if (outTemp.exists()) outTemp.delete()
+        }.getOrNull()
+    }
+
     suspend fun downloadAndSave(
         context: Context,
         okHttpClient: OkHttpClient,
@@ -1050,7 +957,7 @@ object NexWallWallpaperClient {
                     rateLimited = rateLimited,
                     blocked = blocked
                 ).also { parsed ->
-                    if (parsed.configured && !parsed.rateLimited) {
+                    if (parsed.configured && !parsed.rateLimited && parsed.items.isNotEmpty()) {
                         synchronized(cachedFeeds) {
                             cachedFeeds[cacheKey] = now to parsed
                         }

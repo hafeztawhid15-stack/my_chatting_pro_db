@@ -101,7 +101,7 @@ async function loadSafeCategories(apiKey: string): Promise<{
   }
 
   const res = await fetchEdgeCachedJson(
-    'https://cache.internal/nexwall/v1/categories/safe-v2',
+    'https://cache.internal/nexwall/v1/categories/safe-v3',
     CATEGORIES_TTL_SECONDS,
     async () => {
       const upstream = await fetch(`${NEXWALL_BASE}/categories`, {
@@ -188,7 +188,7 @@ wallpapersRoutes.get('/categories', authMiddleware, async (c) => {
         rateLimited: result.status === 429,
         message:
           result.status === 429
-            ? 'Daily wallpaper API limit reached. Showing built-in wallpapers.'
+            ? 'Daily wallpaper API limit reached. Please try again later.'
             : 'Could not load categories right now.',
       },
       200
@@ -277,7 +277,7 @@ wallpapersRoutes.get('/', authMiddleware, async (c) => {
     pp: String(perPage),
     s: sort,
   });
-  const cacheKeyUrl = `https://cache.internal/nexwall/v1/wallpapers/safe-v2?${cacheKeyParts.toString()}`;
+  const cacheKeyUrl = `https://cache.internal/nexwall/v1/wallpapers/safe-v3?${cacheKeyParts.toString()}`;
   const now = Date.now();
   const memHit = memoryFeedCache.get(cacheKeyUrl);
   if (memHit && memHit.expiresAtMs > now) {

@@ -83,7 +83,8 @@ object ChatWallpaperSafetyFilter {
         // Bengali terms
         "হনুমান", "শিব", "মহাদেব", "ভোলে", "রাম", "সীতা", "কৃষ্ণ", "রাধা",
         "গণেশ", "দুর্গা", "কালী", "লক্ষ্মী", "সরস্বতী", "বিষ্ণু", "ব্রহ্মা", "ভগবান",
-        "দেবতা", "দেবী", "দেবদেবী", "মন্দির", "পূজা", "পূজো", "আরতি", "মন্ত্র", "ধর্ম", "ধর্মীয়"
+        "দেবতা", "দেবী", "দেবদেবী", "মন্দির", "পূজা", "পূজো", "আরতি", "মন্ত্র", "ধর্ম", "ধর্মীয়",
+        "christmas", "xmas", "santa", "easter", "nativity", "krismas"
     )
 
     private val blockedShortWords = listOf(
@@ -103,17 +104,104 @@ object ChatWallpaperSafetyFilter {
         }
     }
 
+    private val bengaliToEnglishTerms = listOf(
+        "প্রাকৃতিক" to "nature",
+        "প্রকৃতি" to "nature",
+        "মোটরসাইকেল" to "motorcycle",
+        "জলপ্রপাত" to "waterfall",
+        "সূর্যাস্ত" to "sunset",
+        "সূর্যোদয়" to "sunrise",
+        "মরুভূমি" to "desert",
+        "গাড়ি" to "car",
+        "গাড়ি" to "car",
+        "কার" to "car",
+        "ঘোড়া" to "horse",
+        "ঘোড়া" to "horse",
+        "পাহাড়" to "mountain",
+        "পাহাড়" to "mountain",
+        "পর্বত" to "mountain",
+        "সমুদ্র" to "ocean",
+        "সাগর" to "ocean",
+        "আকাশ" to "sky",
+        "নদী" to "river",
+        "ঝর্ণা" to "waterfall",
+        "ফুল" to "flower",
+        "বাগান" to "garden",
+        "গাছ" to "tree",
+        "বন" to "forest",
+        "জঙ্গল" to "forest",
+        "সূর্য" to "sunset",
+        "চাঁদ" to "moon",
+        "তারা" to "stars",
+        "নক্ষত্র" to "stars",
+        "রাত" to "night",
+        "বৃষ্টি" to "rain",
+        "মেঘ" to "clouds",
+        "তুষার" to "snow",
+        "বরফ" to "snow",
+        "শহর" to "city",
+        "পাখি" to "bird",
+        "বিড়াল" to "cat",
+        "বিড়াল" to "cat",
+        "কুকুর" to "dog",
+        "বাঘ" to "tiger",
+        "সিংহ" to "lion",
+        "প্রাণী" to "animal",
+        "বাইক" to "bike",
+        "রাস্তা" to "road",
+        "সড়ক" to "road",
+        "সড়ক" to "road",
+        "বিমান" to "airplane",
+        "নৌকা" to "boat",
+        "জাহাজ" to "ship",
+        "কালো" to "dark",
+        "সাদা" to "white",
+        "সবুজ" to "green",
+        "নীল" to "blue",
+        "লাল" to "red",
+        "হলুদ" to "yellow",
+        "গোলাপি" to "pink",
+        "বেগুনি" to "purple",
+        "আলো" to "light",
+        "মিনিমাল" to "minimal",
+        "অ্যাবস্ট্রাক্ট" to "abstract",
+        "খেলা" to "sports",
+        "ক্রিকেট" to "cricket",
+        "ফুটবল" to "football",
+        "স্পেস" to "space",
+        "মহাকাশ" to "space",
+        "গ্যালাক্সি" to "galaxy"
+    )
+
     fun isBlockedText(input: String?): Boolean {
         if (input.isNullOrBlank()) return false
         val normalized = input.lowercase().replace(Regex("[-_./]+"), " ").replace(Regex("\\s+"), " ").trim()
         if (blockedShortWords.any { it.containsMatchIn(normalized) }) return true
         return blockedPhraseRegexes.any { it.containsMatchIn(normalized) }
     }
+
+    /**
+     * Converts common Bengali wallpaper terms to English equivalents for NexWall search
+     * (only call AFTER checking [isBlockedText] on the raw user input).
+     */
+    fun normalizeSearchQuery(rawQuery: String): String {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) return ""
+        val hasNonAscii = trimmed.any { it.code > 127 }
+        if (!hasNonAscii) return trimmed
+        var mapped = trimmed
+        for ((bn, en) in bengaliToEnglishTerms) {
+            if (mapped.contains(bn)) {
+                mapped = mapped.replace(bn, en)
+            }
+        }
+        return mapped.replace(Regex("\\s+"), " ").trim()
+    }
 }
 
 /**
  * Resolves built-in Canvas styles or downloaded/local photo wallpapers into crisp Bitmaps
- * so users can set them on Home Screen, Lock Screen, or download to Gallery / Downloads folder.
+ * so users can set them on Home Screen, Lock Screen, download to Gallery / App local storage, or share.
  */
 object ChatWallpaperExporter {
 
@@ -173,6 +261,60 @@ object ChatWallpaperExporter {
                 SystemWallpaperTarget.LOCK -> WallpaperManager.FLAG_LOCK
             }
             manager.setBitmap(bitmap, null, true, flag)
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun saveBitmapToAppStorage(
+        context: Context,
+        bitmap: Bitmap,
+        wallpaperId: String,
+        imageUrl: String,
+        title: String
+    ): File? = withContext(Dispatchers.IO) {
+        val storeId = when {
+            wallpaperId.startsWith("nw:") || wallpaperId.startsWith("local:") -> wallpaperId
+            else -> "local:builtin_$wallpaperId"
+        }
+        val cleanUrl = if (storeId.startsWith("nw:")) imageUrl else ""
+        ChatWallpaperOfflineStore.saveBitmapOffline(
+            context = context,
+            wallpaperId = storeId,
+            bitmap = bitmap,
+            imageUrl = cleanUrl,
+            title = title
+        )
+    }
+
+    suspend fun shareBitmap(
+        context: Context,
+        bitmap: Bitmap,
+        title: String,
+        chooserTitle: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val tempDir = File(context.applicationContext.cacheDir, "temp_media").apply { mkdirs() }
+            val outFile = File(tempDir, "${safeFileName(title)}.jpg")
+            FileOutputStream(outFile).use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) return@runCatching false
+                out.flush()
+            }
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context.applicationContext,
+                "${context.packageName}.fileprovider",
+                outFile
+            )
+            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "image/jpeg"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = android.content.Intent.createChooser(intent, chooserTitle).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            withContext(Dispatchers.Main) {
+                context.startActivity(chooser)
+            }
             true
         }.getOrDefault(false)
     }

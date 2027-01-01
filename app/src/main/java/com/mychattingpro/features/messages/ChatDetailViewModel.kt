@@ -1343,16 +1343,6 @@ class ChatDetailViewModel(
     fun getSavedOfflineWallpapers(): List<NexWallWallpaperItem> =
         ChatWallpaperOfflineStore.loadSavedList(context)
 
-    fun setWallpaperDim(dim: Float) {
-        val updated = ChatSharedSettingsStore.updateLocalWallpaperDim(context, conversationId, dim)
-        _uiState.value = _uiState.value.copy(sharedSettings = updated)
-    }
-
-    fun setWallpaperBlur(blurDp: Float) {
-        val updated = ChatSharedSettingsStore.updateLocalWallpaperBlur(context, conversationId, blurDp)
-        _uiState.value = _uiState.value.copy(sharedSettings = updated)
-    }
-
     private fun ensureRemoteWallpaperCachedOffline(settings: ChatSharedSettings) {
         if (!settings.isRemotePhotoWallpaper) return
         if (ChatWallpaperOfflineStore.findLocalFile(context, settings.wallpaperId) != null) return
@@ -1462,6 +1452,83 @@ class ChatDetailViewModel(
                         lStr(R.string.wallpaper_saved_downloads_success)
                     else -> lStr(R.string.wallpaper_download_failed)
                 }
+            )
+            onComplete()
+        }
+    }
+
+    fun saveWallpaperToAppStorage(
+        selection: WallpaperPreviewSelection,
+        onComplete: () -> Unit = {}
+    ) {
+        touchPrivateActivity()
+        _uiState.value = _uiState.value.copy(isSavingWallpaper = true)
+        viewModelScope.launch {
+            val bitmap = ChatWallpaperExporter.resolveBitmap(
+                context = context,
+                okHttpClient = okHttpClient,
+                wallpaperId = selection.wallpaperId,
+                imageUrl = selection.imageUrl,
+                title = selection.title
+            )
+            val savedFile = if (bitmap != null) {
+                try {
+                    ChatWallpaperExporter.saveBitmapToAppStorage(
+                        context = context,
+                        bitmap = bitmap,
+                        wallpaperId = selection.wallpaperId,
+                        imageUrl = selection.imageUrl,
+                        title = selection.title
+                    )
+                } finally {
+                    bitmap.recycle()
+                }
+            } else {
+                null
+            }
+            _uiState.value = _uiState.value.copy(
+                isSavingWallpaper = false,
+                infoToast = if (savedFile != null) {
+                    lStr(R.string.wallpaper_saved_app_success)
+                } else {
+                    lStr(R.string.wallpaper_download_failed)
+                }
+            )
+            onComplete()
+        }
+    }
+
+    fun shareWallpaper(
+        selection: WallpaperPreviewSelection,
+        onComplete: () -> Unit = {}
+    ) {
+        touchPrivateActivity()
+        _uiState.value = _uiState.value.copy(isSavingWallpaper = true)
+        viewModelScope.launch {
+            val bitmap = ChatWallpaperExporter.resolveBitmap(
+                context = context,
+                okHttpClient = okHttpClient,
+                wallpaperId = selection.wallpaperId,
+                imageUrl = selection.imageUrl,
+                title = selection.title
+            )
+            val ok = if (bitmap != null) {
+                try {
+                    ChatWallpaperExporter.shareBitmap(
+                        context = context,
+                        bitmap = bitmap,
+                        title = selection.title,
+                        chooserTitle = lStr(R.string.action_share)
+                    )
+                } finally {
+                    bitmap.recycle()
+                }
+            } else {
+                false
+            }
+            _uiState.value = _uiState.value.copy(
+                isSavingWallpaper = false,
+                infoToast = if (ok) null else lStr(R.string.share_failed)
             )
             onComplete()
         }

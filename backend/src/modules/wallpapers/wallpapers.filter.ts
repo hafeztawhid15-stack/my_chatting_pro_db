@@ -45,7 +45,8 @@ const BLOCKED_PHRASES: string[] = [
   'tirthankar', 'hindutva', 'pujari', 'bhajan', 'kirtan', 'satsang', 'prasad',
   'হনুমান', 'শিব', 'মহাদেব', 'ভোলে', 'রাম', 'সীতা', 'কৃষ্ণ', 'রাধা',
   'গণেশ', 'দুর্গা', 'কালী', 'লক্ষ্মী', 'সরস্বতী', 'বিষ্ণু', 'ব্রহ্মা', 'ভগবান',
-  'দেবতা', 'দেবী', 'দেবদেবী', 'মন্দির', 'পূজা', 'পূজো', 'আরতি', 'মন্ত্র', 'ধর্ম', 'ধর্মীয়'
+  'দেবতা', 'দেবী', 'দেবদেবী', 'মন্দির', 'পূজা', 'পূজো', 'আরতি', 'মন্ত্র', 'ধর্ম', 'ধর্মীয়',
+  'christmas', 'xmas', 'santa', 'easter', 'nativity', 'krismas', 'cristhmas'
 ];
 
 // Short tokens matched strictly on word boundaries so normal words (e.g. panorama, program, room, freedom) stay allowed.

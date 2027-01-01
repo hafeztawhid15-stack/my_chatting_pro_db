@@ -1,6 +1,11 @@
 package com.mychattingpro.features.messages
 
-import androidx.compose.animation.AnimatedVisibility
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.os.Build
+import android.view.Gravity
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,45 +15,55 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.BlurOn
-import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,49 +73,65 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.mychattingpro.core.common.findActivity
 import com.mychattingpro.core.network.NetworkModule
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-private const val CATEGORY_ALL = "__all__"
-private const val CATEGORY_BUILTIN = "__builtin__"
-private const val CATEGORY_SAVED = "__saved__"
+
+private enum class WallpaperWorldTab {
+    HOME,
+    CATEGORIES,
+    DOWNLOADS
+}
 
 /**
- * Clean, chat-only wallpaper picker with Search icon, safe categories, offline-saved
- * photo wallpapers, 25 built-in Canvas styles, and Dim + Soft Blur controls.
+ * Full-screen Wallpaper World accessed exclusively from a chat's 3-dot menu.
+ * Features a top search bar and 3 bottom tabs:
+ * Home (infinite-scroll wallpaper feed), Categories (accurate counts per category),
+ * and Downloads (permanently saved local wallpapers).
  */
 @Composable
 fun ChatWallpaperPickerDialog(
     selectedWallpaperId: String,
-    currentDim: Float,
-    currentBlurDp: Float,
     isOnline: Boolean,
     isSaving: Boolean,
     savedOfflineWallpapers: List<NexWallWallpaperItem>,
     networkModule: NetworkModule,
     onFetchCategories: suspend () -> Result<NexWallCategoriesResponse>,
     onFetchWallpapers: suspend (categoryId: String, search: String, page: Int) -> Result<NexWallWallpapersResponse>,
-    onDimChange: (Float) -> Unit,
-    onBlurChange: (Float) -> Unit,
     onPickFromLocalStorage: () -> Unit,
     onApplySystemWallpaper: (WallpaperPreviewSelection, SystemWallpaperTarget, () -> Unit) -> Unit,
-    onDownloadWallpaper: (WallpaperPreviewSelection, WallpaperExportTarget, () -> Unit) -> Unit,
+    onSaveToGallery: (WallpaperPreviewSelection, () -> Unit) -> Unit,
+    onSaveToAppStorage: (WallpaperPreviewSelection, () -> Unit) -> Unit,
+    onShareWallpaper: (WallpaperPreviewSelection, () -> Unit) -> Unit,
+    onRefreshSavedList: () -> List<NexWallWallpaperItem>,
     onSelectWallpaper: (wallpaperId: String, imageUrl: String, title: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -108,77 +139,134 @@ fun ChatWallpaperPickerDialog(
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
 
-    var showSearch by remember { mutableStateOf(false) }
+    var currentTab by remember { mutableStateOf(WallpaperWorldTab.HOME) }
+    var activeCategory by remember { mutableStateOf<NexWallCategory?>(null) }
+
     var searchDraft by remember { mutableStateOf("") }
     var committedSearch by remember { mutableStateOf("") }
 
-    var selectedCategoryKey by remember {
-        mutableStateOf(if (isOnline) CATEGORY_ALL else CATEGORY_BUILTIN)
-    }
     var remoteCategories by remember { mutableStateOf<List<NexWallCategory>>(emptyList()) }
     var apiConfigured by remember { mutableStateOf(true) }
     var rateLimited by remember { mutableStateOf(false) }
     var blockedSearch by remember { mutableStateOf(false) }
     var isLoadingCategories by remember { mutableStateOf(isOnline) }
 
-    var remoteItems by remember { mutableStateOf<List<NexWallWallpaperItem>>(emptyList()) }
-    var currentPage by remember { mutableIntStateOf(1) }
-    var lastPage by remember { mutableIntStateOf(1) }
-    var isLoadingItems by remember { mutableStateOf(false) }
-    var isLoadingMore by remember { mutableStateOf(false) }
+    // Separate paginated feeds for Home vs selected Category
+    var homeItems by remember { mutableStateOf<List<NexWallWallpaperItem>>(emptyList()) }
+    var homePage by remember { mutableIntStateOf(1) }
+    var homeLastPage by remember { mutableIntStateOf(1) }
+    var isLoadingHome by remember { mutableStateOf(false) }
+    var isLoadingMoreHome by remember { mutableStateOf(false) }
+    var homeLoadFailed by remember { mutableStateOf(false) }
+
+    var catItems by remember { mutableStateOf<List<NexWallWallpaperItem>>(emptyList()) }
+    var catPage by remember { mutableIntStateOf(1) }
+    var catLastPage by remember { mutableIntStateOf(1) }
+    var isLoadingCat by remember { mutableStateOf(false) }
+    var isLoadingMoreCat by remember { mutableStateOf(false) }
+    var catLoadFailed by remember { mutableStateOf(false) }
+
+    var localDownloads by remember(savedOfflineWallpapers) { mutableStateOf(savedOfflineWallpapers) }
     var previewSelection by remember { mutableStateOf<WallpaperPreviewSelection?>(null) }
+
+    val homeGridState = rememberLazyGridState()
+    val catGridState = rememberLazyGridState()
 
     val categoryNameById = remember(remoteCategories) {
         remoteCategories.associate { it.id to it.name }
     }
 
-    fun loadFeed(catKey: String, query: String, page: Int, append: Boolean) {
-        if (catKey == CATEGORY_BUILTIN || catKey == CATEGORY_SAVED || !isOnline) return
-        if (query.isNotBlank() && ChatWallpaperSafetyFilter.isBlockedText(query)) {
+    fun filterSafeItems(items: List<NexWallWallpaperItem>, requiredCatId: String): List<NexWallWallpaperItem> {
+        return items.filter { item ->
+            val catName = categoryNameById[item.categoryId].orEmpty()
+            val urlPath = runCatching { Uri.parse(item.imageUrl).path.orEmpty() }.getOrDefault("")
+            val matchesCat = requiredCatId.isEmpty() || item.categoryId == requiredCatId
+            matchesCat &&
+                !ChatWallpaperSafetyFilter.isBlockedText(item.title) &&
+                !ChatWallpaperSafetyFilter.isBlockedText(catName) &&
+                !ChatWallpaperSafetyFilter.isBlockedText(urlPath)
+        }
+    }
+
+    fun loadHomeFeed(rawQuery: String, page: Int, append: Boolean) {
+        if (!isOnline) return
+        val trimmed = rawQuery.trim()
+        if (trimmed.isNotBlank() && ChatWallpaperSafetyFilter.isBlockedText(trimmed)) {
             blockedSearch = true
-            remoteItems = emptyList()
-            currentPage = 1
-            lastPage = 1
+            homeLoadFailed = false
+            homeItems = emptyList()
+            homePage = 1
+            homeLastPage = 1
             return
         }
+        val apiQuery = ChatWallpaperSafetyFilter.normalizeSearchQuery(trimmed)
         scope.launch {
-            if (append) isLoadingMore = true else isLoadingItems = true
+            if (append) isLoadingMoreHome = true else isLoadingHome = true
             blockedSearch = false
-            val apiCatId = if (catKey == CATEGORY_ALL) "" else catKey
-            onFetchWallpapers(apiCatId, query, page).onSuccess { resp ->
+            if (!append) {
+                homeLoadFailed = false
+                runCatching { homeGridState.scrollToItem(0) }
+            }
+            onFetchWallpapers("", apiQuery, page).onSuccess { resp ->
                 apiConfigured = resp.configured
                 rateLimited = resp.rateLimited
                 blockedSearch = resp.blocked
-                currentPage = resp.currentPage
-                lastPage = resp.lastPage
-                val safeItems = resp.items.filter { item ->
-                    val catName = categoryNameById[item.categoryId].orEmpty()
-                    val urlPath = runCatching { android.net.Uri.parse(item.imageUrl).path.orEmpty() }.getOrDefault("")
-                    val matchesCategory = apiCatId.isEmpty() || item.categoryId == apiCatId
-                    matchesCategory &&
-                        !ChatWallpaperSafetyFilter.isBlockedText(item.title) &&
-                        !ChatWallpaperSafetyFilter.isBlockedText(catName) &&
-                        !ChatWallpaperSafetyFilter.isBlockedText(urlPath)
-                }
-                remoteItems = if (append) {
-                    (remoteItems + safeItems).distinctBy { it.id }
-                } else {
-                    safeItems
-                }
+                homePage = resp.currentPage
+                homeLastPage = resp.lastPage
+                val safe = filterSafeItems(resp.items, "")
+                homeItems = if (append) (homeItems + safe).distinctBy { it.id } else safe
             }.onFailure {
-                if (!append) remoteItems = emptyList()
+                if (!append) {
+                    homeItems = emptyList()
+                    homeLoadFailed = true
+                }
             }
-            isLoadingItems = false
-            isLoadingMore = false
+            isLoadingHome = false
+            isLoadingMoreHome = false
+        }
+    }
+
+    fun loadCategoryFeed(catId: String, rawQuery: String, page: Int, append: Boolean) {
+        if (!isOnline) return
+        val trimmed = rawQuery.trim()
+        if (trimmed.isNotBlank() && ChatWallpaperSafetyFilter.isBlockedText(trimmed)) {
+            blockedSearch = true
+            catLoadFailed = false
+            catItems = emptyList()
+            catPage = 1
+            catLastPage = 1
+            return
+        }
+        val apiQuery = ChatWallpaperSafetyFilter.normalizeSearchQuery(trimmed)
+        scope.launch {
+            if (append) isLoadingMoreCat = true else isLoadingCat = true
+            blockedSearch = false
+            if (!append) {
+                catLoadFailed = false
+                runCatching { catGridState.scrollToItem(0) }
+            }
+            onFetchWallpapers(catId, apiQuery, page).onSuccess { resp ->
+                apiConfigured = resp.configured
+                rateLimited = resp.rateLimited
+                blockedSearch = resp.blocked
+                catPage = resp.currentPage
+                catLastPage = resp.lastPage
+                val safe = filterSafeItems(resp.items, catId)
+                catItems = if (append) (catItems + safe).distinctBy { it.id } else safe
+            }.onFailure {
+                if (!append) {
+                    catItems = emptyList()
+                    catLoadFailed = true
+                }
+            }
+            isLoadingCat = false
+            isLoadingMoreCat = false
         }
     }
 
     LaunchedEffect(isOnline) {
         if (!isOnline) {
             isLoadingCategories = false
-            if (selectedCategoryKey != CATEGORY_SAVED) {
-                selectedCategoryKey = CATEGORY_BUILTIN
-            }
             return@LaunchedEffect
         }
         isLoadingCategories = true
@@ -190,77 +278,194 @@ fun ChatWallpaperPickerDialog(
                     !ChatWallpaperSafetyFilter.isBlockedText(cat.slug)
             }
             remoteCategories = safeCats
-            if (resp.configured && !resp.rateLimited && safeCats.isNotEmpty()) {
-                if (selectedCategoryKey == CATEGORY_ALL) {
-                    loadFeed(CATEGORY_ALL, committedSearch, 1, append = false)
-                }
-            } else if (!resp.configured) {
-                selectedCategoryKey = CATEGORY_BUILTIN
+            if (resp.configured && !resp.rateLimited && safeCats.isNotEmpty() && homeItems.isEmpty()) {
+                loadHomeFeed(committedSearch, 1, append = false)
             }
         }.onFailure {
             apiConfigured = false
-            selectedCategoryKey = CATEGORY_BUILTIN
         }
         isLoadingCategories = false
     }
 
-    val filteredBuiltIn = remember(searchDraft) {
+    // Automatic infinite scroll for Home tab
+    val shouldLoadMoreHome by remember {
+        derivedStateOf {
+            val total = homeGridState.layoutInfo.totalItemsCount
+            val lastVisible = homeGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 4
+        }
+    }
+    LaunchedEffect(shouldLoadMoreHome, homePage, homeLastPage, isLoadingHome, isLoadingMoreHome, isOnline, apiConfigured, rateLimited) {
+        if (currentTab == WallpaperWorldTab.HOME &&
+            shouldLoadMoreHome &&
+            isOnline &&
+            apiConfigured &&
+            !rateLimited &&
+            !isLoadingHome &&
+            !isLoadingMoreHome &&
+            homePage < homeLastPage
+        ) {
+            loadHomeFeed(committedSearch, homePage + 1, append = true)
+        }
+    }
+
+    // Automatic infinite scroll for Category detail view
+    val shouldLoadMoreCat by remember {
+        derivedStateOf {
+            val total = catGridState.layoutInfo.totalItemsCount
+            val lastVisible = catGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 4
+        }
+    }
+    LaunchedEffect(shouldLoadMoreCat, catPage, catLastPage, activeCategory, isLoadingCat, isLoadingMoreCat, isOnline, apiConfigured, rateLimited) {
+        val cat = activeCategory ?: return@LaunchedEffect
+        if (currentTab == WallpaperWorldTab.CATEGORIES &&
+            shouldLoadMoreCat &&
+            isOnline &&
+            apiConfigured &&
+            !rateLimited &&
+            !isLoadingCat &&
+            !isLoadingMoreCat &&
+            catPage < catLastPage
+        ) {
+            loadCategoryFeed(cat.id, committedSearch, catPage + 1, append = true)
+        }
+    }
+
+    val filteredDownloads = remember(localDownloads, searchDraft) {
         val q = searchDraft.trim()
-        if (q.isEmpty()) {
-            ChatWallpaperCatalog.ALL
-        } else {
-            ChatWallpaperCatalog.ALL.filter { wp ->
-                context.getString(wp.nameRes).contains(q, ignoreCase = true) ||
-                    wp.id.contains(q, ignoreCase = true)
+        if (q.isEmpty()) localDownloads
+        else localDownloads.filter { it.title.contains(q, ignoreCase = true) }
+    }
+
+    val filteredCategories = remember(remoteCategories, searchDraft) {
+        val q = searchDraft.trim()
+        val safeRemote = if (q.isEmpty()) remoteCategories else remoteCategories.filter {
+            it.name.contains(q, ignoreCase = true)
+        }
+        safeRemote
+    }
+
+    fun executeSearch(query: String, fromExplicitSubmit: Boolean = true) {
+        if (fromExplicitSubmit) {
+            keyboard?.hide()
+        }
+        val q = query.trim()
+        committedSearch = q
+        if (q.isNotBlank() && ChatWallpaperSafetyFilter.isBlockedText(q)) {
+            blockedSearch = true
+            homeItems = emptyList()
+            catItems = emptyList()
+            return
+        }
+        blockedSearch = false
+        val cat = activeCategory
+        when {
+            currentTab == WallpaperWorldTab.CATEGORIES && cat != null -> {
+                loadCategoryFeed(cat.id, q, 1, append = false)
+            }
+            currentTab == WallpaperWorldTab.CATEGORIES && fromExplicitSubmit -> {
+                currentTab = WallpaperWorldTab.HOME
+                if (isOnline && apiConfigured) {
+                    loadHomeFeed(q, 1, append = false)
+                }
+            }
+            currentTab == WallpaperWorldTab.HOME && isOnline && apiConfigured -> {
+                loadHomeFeed(q, 1, append = false)
             }
         }
     }
 
-    val filteredSaved = remember(savedOfflineWallpapers, searchDraft) {
-        val q = searchDraft.trim()
-        if (q.isEmpty()) {
-            savedOfflineWallpapers
-        } else {
-            savedOfflineWallpapers.filter { it.title.contains(q, ignoreCase = true) }
+    // Live debounced search on Home & opened Category (saves NexWall free 100 req/day quota)
+    LaunchedEffect(searchDraft, currentTab, activeCategory, isOnline, apiConfigured) {
+        val trimmed = searchDraft.trim()
+        if (trimmed == committedSearch) return@LaunchedEffect
+        if (currentTab == WallpaperWorldTab.DOWNLOADS) return@LaunchedEffect
+        if (currentTab == WallpaperWorldTab.CATEGORIES && activeCategory == null) return@LaunchedEffect
+        if (!isOnline || !apiConfigured) return@LaunchedEffect
+        if (trimmed.isNotEmpty() && trimmed.length < 2 && trimmed.all { it.code < 128 }) return@LaunchedEffect
+        delay(650L)
+        if (searchDraft.trim() != committedSearch) {
+            executeSearch(searchDraft, fromExplicitSubmit = false)
         }
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = {
+            if (currentTab == WallpaperWorldTab.CATEGORIES && activeCategory != null) {
+                activeCategory = null
+                catItems = emptyList()
+            } else {
+                onDismiss()
+            }
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ConfigureFullScreenDialogWindow()
+        val (safeTopInset, safeBottomInset) = rememberSafeSystemBarInsets()
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.background,
             modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .heightIn(min = 470.dp, max = 730.dp)
+                .fillMaxSize()
                 .testTag("chat_wallpaper_picker_dialog")
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Header with Search Icon + Close Icon
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = safeTopInset)
+            ) {
+                // Header
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 4.dp)
+                        .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Wallpaper,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
+                        onClick = {
+                            if (currentTab == WallpaperWorldTab.CATEGORIES && activeCategory != null) {
+                                activeCategory = null
+                                catItems = emptyList()
+                            } else {
+                                onDismiss()
+                            }
+                        },
+                        modifier = Modifier.testTag("wallpaper_picker_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back)
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
+                        val headerTitle = when {
+                            currentTab == WallpaperWorldTab.CATEGORIES && activeCategory != null ->
+                                activeCategory!!.name
+                            currentTab == WallpaperWorldTab.CATEGORIES ->
+                                stringResource(R.string.wallpaper_tab_categories)
+                            currentTab == WallpaperWorldTab.DOWNLOADS ->
+                                stringResource(R.string.wallpaper_tab_downloads)
+                            else -> stringResource(R.string.wallpaper_world_title)
+                        }
+                        val headerSubtitle = when {
+                            currentTab == WallpaperWorldTab.CATEGORIES && activeCategory != null ->
+                                stringResource(R.string.wallpaper_category_count, activeCategory!!.wallpaperCount)
+                            currentTab == WallpaperWorldTab.DOWNLOADS ->
+                                stringResource(R.string.wallpaper_category_count, localDownloads.size)
+                            else -> stringResource(R.string.wallpaper_shared_notice)
+                        }
                         Text(
-                            text = stringResource(R.string.chat_menu_wallpaper),
+                            text = headerTitle,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = stringResource(R.string.wallpaper_shared_notice),
+                            text = headerSubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -268,51 +473,47 @@ fun ChatWallpaperPickerDialog(
                         )
                     }
                     IconButton(
-                        onClick = {
-                            showSearch = !showSearch
-                            if (!showSearch && searchDraft.isNotEmpty()) {
-                                searchDraft = ""
-                                committedSearch = ""
-                                if (isOnline && selectedCategoryKey != CATEGORY_BUILTIN && selectedCategoryKey != CATEGORY_SAVED && apiConfigured) {
-                                    loadFeed(selectedCategoryKey, "", 1, append = false)
-                                }
-                            }
-                        },
-                        modifier = Modifier.testTag("wallpaper_search_toggle")
+                        onClick = onPickFromLocalStorage,
+                        modifier = Modifier.testTag("wallpaper_pick_local_btn")
                     ) {
                         Icon(
-                            imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = stringResource(R.string.wallpaper_search_hint)
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("wallpaper_picker_close")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.action_close)
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = stringResource(R.string.wallpaper_from_phone),
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
 
-                // Inline Search Bar (revealed via Search Icon)
-                AnimatedVisibility(visible = showSearch) {
-                    OutlinedTextField(
-                        value = searchDraft,
-                        onValueChange = { searchDraft = it },
-                        placeholder = { Text(stringResource(R.string.wallpaper_search_hint)) },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (searchDraft.isNotEmpty()) {
+                // Always-visible sleek Search Bar at the top
+                OutlinedTextField(
+                    value = searchDraft,
+                    onValueChange = { searchDraft = it },
+                    placeholder = { Text(stringResource(R.string.wallpaper_search_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchDraft.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { executeSearch(searchDraft, fromExplicitSubmit = true) },
+                                    modifier = Modifier.testTag("wallpaper_search_submit")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = stringResource(R.string.wallpaper_search_hint),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         searchDraft = ""
                                         committedSearch = ""
                                         blockedSearch = false
-                                        if (isOnline && selectedCategoryKey != CATEGORY_BUILTIN && selectedCategoryKey != CATEGORY_SAVED && apiConfigured) {
-                                            loadFeed(selectedCategoryKey, "", 1, append = false)
+                                        val cat = activeCategory
+                                        if (currentTab == WallpaperWorldTab.CATEGORIES && cat != null) {
+                                            loadCategoryFeed(cat.id, "", 1, append = false)
+                                        } else if (isOnline && apiConfigured) {
+                                            loadHomeFeed("", 1, append = false)
                                         }
                                     },
                                     modifier = Modifier.testTag("wallpaper_search_clear")
@@ -320,107 +521,29 @@ fun ChatWallpaperPickerDialog(
                                     Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel))
                                 }
                             }
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                keyboard?.hide()
-                                val q = searchDraft.trim()
-                                committedSearch = q
-                                if (q.isNotBlank() && ChatWallpaperSafetyFilter.isBlockedText(q)) {
-                                    blockedSearch = true
-                                    remoteItems = emptyList()
-                                    return@KeyboardActions
-                                }
-                                blockedSearch = false
-                                if (isOnline && selectedCategoryKey != CATEGORY_BUILTIN && selectedCategoryKey != CATEGORY_SAVED && apiConfigured) {
-                                    loadFeed(selectedCategoryKey, q, 1, append = false)
-                                }
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp)
-                            .testTag("wallpaper_search_input")
-                    )
-                }
+                        }
+                    },
+                    shape = RoundedCornerShape(28.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { executeSearch(searchDraft, fromExplicitSubmit = true) }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .testTag("wallpaper_search_input")
+                )
 
-                // Category Chips Row
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isOnline && apiConfigured && remoteCategories.isNotEmpty()) {
-                        item(key = CATEGORY_ALL) {
-                            FilterChip(
-                                selected = selectedCategoryKey == CATEGORY_ALL,
-                                onClick = {
-                                    selectedCategoryKey = CATEGORY_ALL
-                                    loadFeed(CATEGORY_ALL, committedSearch, 1, append = false)
-                                },
-                                label = { Text(stringResource(R.string.wallpaper_cat_all)) },
-                                modifier = Modifier.testTag("wallpaper_cat_all")
-                            )
-                        }
-                    }
-                    item(key = CATEGORY_BUILTIN) {
-                        FilterChip(
-                            selected = selectedCategoryKey == CATEGORY_BUILTIN,
-                            onClick = {
-                                selectedCategoryKey = CATEGORY_BUILTIN
-                                blockedSearch = false
-                            },
-                            label = { Text(stringResource(R.string.wallpaper_cat_builtin)) },
-                            modifier = Modifier.testTag("wallpaper_cat_builtin")
-                        )
-                    }
-                    if (savedOfflineWallpapers.isNotEmpty()) {
-                        item(key = CATEGORY_SAVED) {
-                            FilterChip(
-                                selected = selectedCategoryKey == CATEGORY_SAVED,
-                                onClick = {
-                                    selectedCategoryKey = CATEGORY_SAVED
-                                    blockedSearch = false
-                                },
-                                label = { Text(stringResource(R.string.wallpaper_cat_saved)) },
-                                modifier = Modifier.testTag("wallpaper_cat_saved")
-                            )
-                        }
-                    }
-                    if (isOnline) {
-                        items(remoteCategories, key = { it.id }) { cat ->
-                            FilterChip(
-                                selected = selectedCategoryKey == cat.id,
-                                onClick = {
-                                    selectedCategoryKey = cat.id
-                                    loadFeed(cat.id, committedSearch, 1, append = false)
-                                },
-                                label = {
-                                    val labelText = if (cat.wallpaperCount > 0) {
-                                        "${cat.name} (${cat.wallpaperCount})"
-                                    } else {
-                                        cat.name
-                                    }
-                                    Text(
-                                        text = labelText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag("wallpaper_cat_${cat.id}")
-                            )
-                        }
-                    }
-                }
-
-                // Optional calm notice banner
+                // Subtle Notice Banner (when offline, blocked, or API key missing)
                 val noticeText = when {
-                    !isOnline -> stringResource(R.string.wallpaper_offline_hint)
-                    blockedSearch -> stringResource(R.string.wallpaper_search_blocked_notice)
-                    rateLimited -> stringResource(R.string.wallpaper_rate_limit_notice)
-                    !isLoadingCategories && !apiConfigured -> stringResource(R.string.wallpaper_api_pending_notice)
+                    !isOnline && currentTab != WallpaperWorldTab.DOWNLOADS -> stringResource(R.string.wallpaper_offline_hint)
+                    blockedSearch && !rateLimited -> stringResource(R.string.wallpaper_search_blocked_notice)
+                    isOnline && !isLoadingCategories && !apiConfigured && currentTab != WallpaperWorldTab.DOWNLOADS ->
+                        stringResource(R.string.wallpaper_api_pending_notice)
                     else -> null
                 }
                 if (noticeText != null) {
@@ -429,263 +552,484 @@ fun ChatWallpaperPickerDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = noticeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
                     }
                 }
 
-                // Wallpaper Grid
+                // Main Content Area for Selected Tab
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    val isRemoteMode = isOnline && apiConfigured &&
-                        selectedCategoryKey != CATEGORY_BUILTIN && selectedCategoryKey != CATEGORY_SAVED
-
-                    if (isLoadingCategories || (isRemoteMode && isLoadingItems && remoteItems.isEmpty())) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(30.dp), strokeWidth = 2.5.dp)
-                        }
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
-                            contentPadding = PaddingValues(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            // Pick from local phone storage / gallery (zero-permission Android Photo Picker)
-                            if (selectedCategoryKey == CATEGORY_BUILTIN || selectedCategoryKey == CATEGORY_ALL || selectedCategoryKey == CATEGORY_SAVED || !isRemoteMode) {
-                                item(key = "__pick_local__") {
-                                    WallpaperGridTile(
-                                        isSelected = false,
-                                        enabled = !isSaving,
-                                        onClick = onPickFromLocalStorage,
-                                        testTag = "wallpaper_tile_pick_local",
-                                        caption = stringResource(R.string.wallpaper_from_phone)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AddPhotoAlternate,
-                                                contentDescription = stringResource(R.string.wallpaper_from_phone),
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.size(32.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                    if (rateLimited && currentTab != WallpaperWorldTab.DOWNLOADS) {
+                        QuotaLimitWarningCard(
+                            onPickFromPhone = onPickFromLocalStorage,
+                            onOpenDownloads = {
+                                localDownloads = onRefreshSavedList()
+                                currentTab = WallpaperWorldTab.DOWNLOADS
                             }
-
-                            // Default theme reset tile
-                            if (selectedCategoryKey == CATEGORY_BUILTIN || selectedCategoryKey == CATEGORY_ALL || !isRemoteMode) {
-                                item(key = ChatWallpaperCatalog.DEFAULT_ID) {
-                                    val isSelected = selectedWallpaperId == ChatWallpaperCatalog.DEFAULT_ID
-                                    WallpaperGridTile(
-                                        isSelected = isSelected,
-                                        enabled = !isSaving,
-                                        onClick = { onSelectWallpaper(ChatWallpaperCatalog.DEFAULT_ID, "", "") },
-                                        testTag = "wallpaper_tile_default",
-                                        caption = stringResource(R.string.wallpaper_default)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Security,
-                                                contentDescription = stringResource(R.string.wallpaper_default),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                                modifier = Modifier.size(28.dp)
-                                            )
-                                        }
-                                    }
+                        )
+                    } else when (currentTab) {
+                        WallpaperWorldTab.HOME -> {
+                            val showRemoteHome = isOnline && apiConfigured && !rateLimited && (
+                                homeItems.isNotEmpty() ||
+                                    isLoadingHome ||
+                                    committedSearch.isNotBlank() ||
+                                    blockedSearch ||
+                                    homeLoadFailed
+                                )
+                            if (isLoadingCategories || (showRemoteHome && isLoadingHome && homeItems.isEmpty())) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(strokeWidth = 3.dp)
                                 }
-                            }
-
-                            when {
-                                selectedCategoryKey == CATEGORY_SAVED -> {
-                                    if (filteredSaved.isEmpty()) {
-                                        item(span = { GridItemSpan(3) }, key = "saved_empty") {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 36.dp, horizontal = 16.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.wallpaper_empty_notice),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        items(filteredSaved, key = { it.id }) { wp ->
-                                            val isSelected = selectedWallpaperId == wp.id
-                                            val localModel: Any = File(wp.thumbnailUrl).takeIf { it.exists() }
-                                                ?: wp.imageUrl
-                                            WallpaperGridTile(
-                                                isSelected = isSelected,
-                                                enabled = !isSaving,
-                                                onClick = {
-                                                    val localPath = File(wp.thumbnailUrl).takeIf { it.exists() }?.absolutePath
-                                                    previewSelection = WallpaperPreviewSelection(
-                                                        wallpaperId = wp.id,
-                                                        imageUrl = wp.imageUrl,
-                                                        title = wp.title,
-                                                        categoryLabel = context.getString(R.string.wallpaper_cat_saved),
-                                                        resolution = wp.resolution,
-                                                        localFilePath = localPath
+                            } else {
+                                LazyVerticalGrid(
+                                    state = homeGridState,
+                                    columns = GridCells.Fixed(2),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("wallpaper_home_grid")
+                                ) {
+                                    if (showRemoteHome) {
+                                        if (homeItems.isEmpty()) {
+                                            item(span = { GridItemSpan(2) }, key = "home_empty") {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(vertical = 40.dp, horizontal = 20.dp)
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(
+                                                            if (blockedSearch) R.string.wallpaper_search_blocked_notice
+                                                            else R.string.wallpaper_empty_notice
+                                                        ),
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        textAlign = TextAlign.Center
                                                     )
-                                                },
-                                                testTag = "wallpaper_tile_${wp.id}",
-                                                caption = null
-                                            ) {
-                                                AsyncImage(
-                                                    model = ImageRequest.Builder(context)
-                                                        .data(localModel)
-                                                        .crossfade(true)
-                                                        .build(),
-                                                    imageLoader = networkModule.imageLoader,
-                                                    contentDescription = wp.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
+                                                    Spacer(modifier = Modifier.height(12.dp))
+                                                    if (committedSearch.isNotBlank() || blockedSearch) {
+                                                        Button(
+                                                            onClick = {
+                                                                searchDraft = ""
+                                                                committedSearch = ""
+                                                                blockedSearch = false
+                                                                loadHomeFeed("", 1, append = false)
+                                                            }
+                                                        ) {
+                                                            Text(stringResource(R.string.wallpaper_cat_all))
+                                                        }
+                                                    } else if (homeLoadFailed) {
+                                                        Button(onClick = { loadHomeFeed(committedSearch, 1, append = false) }) {
+                                                            Text(stringResource(R.string.media_retry))
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        }
-                                    }
-                                }
-
-                                isRemoteMode -> {
-                                    if (remoteItems.isEmpty()) {
-                                        item(span = { GridItemSpan(3) }, key = "remote_empty") {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 36.dp, horizontal = 16.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.wallpaper_empty_notice),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        items(remoteItems, key = { it.id }) { wp ->
-                                            val isSelected = selectedWallpaperId == wp.id
-                                            val localFile = remember(wp.id) {
-                                                ChatWallpaperOfflineStore.findLocalFile(context, wp.id)
-                                            }
-                                            WallpaperGridTile(
-                                                isSelected = isSelected,
-                                                enabled = !isSaving,
-                                                onClick = {
-                                                    previewSelection = WallpaperPreviewSelection(
-                                                        wallpaperId = wp.id,
-                                                        imageUrl = wp.imageUrl,
-                                                        title = wp.title,
-                                                        categoryLabel = categoryNameById[wp.categoryId].orEmpty(),
-                                                        resolution = wp.resolution,
-                                                        localFilePath = localFile?.absolutePath
-                                                    )
-                                                },
-                                                testTag = "wallpaper_tile_${wp.id}",
-                                                caption = null
-                                            ) {
-                                                AsyncImage(
-                                                    model = ImageRequest.Builder(context)
-                                                        .data(localFile ?: wp.thumbnailUrl)
-                                                        .crossfade(true)
-                                                        .build(),
-                                                    imageLoader = networkModule.imageLoader,
-                                                    contentDescription = wp.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    if (currentPage < lastPage && !rateLimited) {
-                                        item(span = { GridItemSpan(3) }, key = "load_more_btn") {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 8.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                OutlinedButton(
-                                                    enabled = !isLoadingMore,
+                                        } else {
+                                            items(homeItems, key = { it.id }) { wp ->
+                                                val localFile = remember(wp.id) {
+                                                    ChatWallpaperOfflineStore.findLocalFile(context, wp.id)
+                                                }
+                                                PortraitWallpaperCard(
+                                                    isSelected = selectedWallpaperId == wp.id,
                                                     onClick = {
-                                                        loadFeed(
-                                                            selectedCategoryKey,
-                                                            committedSearch,
-                                                            currentPage + 1,
-                                                            append = true
+                                                        previewSelection = WallpaperPreviewSelection(
+                                                            wallpaperId = wp.id,
+                                                            imageUrl = wp.imageUrl,
+                                                            title = wp.title,
+                                                            categoryLabel = categoryNameById[wp.categoryId].orEmpty(),
+                                                            resolution = wp.resolution,
+                                                            localFilePath = localFile?.absolutePath
                                                         )
                                                     },
-                                                    modifier = Modifier
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("wallpaper_load_more")
+                                                    testTag = "wallpaper_tile_${wp.id}"
                                                 ) {
-                                                    if (isLoadingMore) {
-                                                        CircularProgressIndicator(
-                                                            modifier = Modifier.size(18.dp),
-                                                            strokeWidth = 2.dp
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(context)
+                                                            .data(localFile ?: wp.thumbnailUrl)
+                                                            .crossfade(true)
+                                                            .build(),
+                                                        imageLoader = networkModule.imageLoader,
+                                                        contentDescription = wp.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            }
+                                            if (isLoadingMoreHome) {
+                                                item(span = { GridItemSpan(2) }, key = "home_loading_more") {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(vertical = 16.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        // Offline / API fallback: offer Phone Gallery + any locally saved wallpapers
+                                        item(span = { GridItemSpan(2) }, key = "home_gallery_cta") {
+                                            Surface(
+                                                onClick = onPickFromLocalStorage,
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                                shape = RoundedCornerShape(16.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 56.dp)
+                                                    .testTag("wallpaper_home_gallery_cta")
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.AddPhotoAlternate,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    )
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                    Text(
+                                                        text = stringResource(R.string.wallpaper_from_phone),
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (filteredDownloads.isEmpty()) {
+                                            item(span = { GridItemSpan(2) }, key = "home_offline_empty") {
+                                                EmptyWallpaperState(stringResource(R.string.wallpaper_empty_notice))
+                                            }
+                                        } else {
+                                            items(filteredDownloads, key = { it.id }) { wp ->
+                                                val localModel: Any = File(wp.thumbnailUrl).takeIf { it.exists() }
+                                                    ?: wp.imageUrl
+                                                PortraitWallpaperCard(
+                                                    isSelected = selectedWallpaperId == wp.id,
+                                                    onClick = {
+                                                        previewSelection = WallpaperPreviewSelection(
+                                                            wallpaperId = wp.id,
+                                                            imageUrl = wp.imageUrl,
+                                                            title = wp.title,
+                                                            categoryLabel = context.getString(R.string.wallpaper_tab_downloads),
+                                                            resolution = wp.resolution,
+                                                            localFilePath = File(wp.thumbnailUrl).takeIf { it.exists() }?.absolutePath
                                                         )
-                                                    } else {
-                                                        Text(stringResource(R.string.wallpaper_load_more))
+                                                    },
+                                                    testTag = "wallpaper_tile_${wp.id}"
+                                                ) {
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(context)
+                                                            .data(localModel)
+                                                            .crossfade(true)
+                                                            .build(),
+                                                        imageLoader = networkModule.imageLoader,
+                                                        contentDescription = wp.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        WallpaperWorldTab.CATEGORIES -> {
+                            val openedCategory = activeCategory
+                            if (openedCategory == null) {
+                                // Visual Category Cards showing exact counts
+                                val defaultLabel = stringResource(R.string.wallpaper_default)
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(2),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("wallpaper_categories_grid")
+                                ) {
+                                    // Reset Chat to Default Theme Card
+                                    item(span = { GridItemSpan(2) }, key = "cat_reset_default") {
+                                        Surface(
+                                            onClick = {
+                                                onSelectWallpaper(ChatWallpaperCatalog.DEFAULT_ID, "", "")
+                                                onDismiss()
+                                            },
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 52.dp)
+                                                .testTag("wallpaper_tile_default")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Wallpaper,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Text(
+                                                    text = stringResource(R.string.wallpaper_reset_default_label),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (selectedWallpaperId == ChatWallpaperCatalog.DEFAULT_ID) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = defaultLabel,
+                                                        tint = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Pick from Phone Gallery Card
+                                    item(span = { GridItemSpan(2) }, key = "cat_pick_gallery") {
+                                        Surface(
+                                            onClick = onPickFromLocalStorage,
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 52.dp)
+                                                .testTag("wallpaper_cat_gallery_cta")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AddPhotoAlternate,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Text(
+                                                    text = stringResource(R.string.wallpaper_from_phone),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Safe NexWall Categories with exact wallpaperCount
+                                    items(filteredCategories, key = { it.id }) { cat ->
+                                        CategoryPosterCard(
+                                            title = cat.name,
+                                            count = cat.wallpaperCount,
+                                            coverUrl = cat.coverImageUrl,
+                                            networkModule = networkModule,
+                                            onClick = {
+                                                activeCategory = cat
+                                                catItems = emptyList()
+                                                catPage = 1
+                                                catLastPage = 1
+                                                loadCategoryFeed(cat.id, committedSearch, 1, append = false)
+                                            },
+                                            testTag = "wallpaper_cat_card_${cat.id}"
+                                        )
+                                    }
+                                }
+                            } else {
+                                if (isLoadingCat && catItems.isEmpty()) {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(strokeWidth = 3.dp)
+                                    }
+                                } else {
+                                    LazyVerticalGrid(
+                                        state = catGridState,
+                                        columns = GridCells.Fixed(2),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        if (catItems.isEmpty()) {
+                                            item(span = { GridItemSpan(2) }, key = "cat_empty") {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(vertical = 40.dp, horizontal = 20.dp)
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(
+                                                            if (blockedSearch) R.string.wallpaper_search_blocked_notice
+                                                            else R.string.wallpaper_empty_notice
+                                                        ),
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        textAlign = TextAlign.Center
+                                                    )
+                                                    Spacer(modifier = Modifier.height(12.dp))
+                                                    if (committedSearch.isNotBlank() || blockedSearch) {
+                                                        Button(
+                                                            onClick = {
+                                                                searchDraft = ""
+                                                                committedSearch = ""
+                                                                blockedSearch = false
+                                                                loadCategoryFeed(openedCategory.id, "", 1, append = false)
+                                                            }
+                                                        ) {
+                                                            Text(stringResource(R.string.wallpaper_cat_all))
+                                                        }
+                                                    } else if (catLoadFailed) {
+                                                        Button(
+                                                            onClick = {
+                                                                loadCategoryFeed(openedCategory.id, committedSearch, 1, append = false)
+                                                            }
+                                                        ) {
+                                                            Text(stringResource(R.string.media_retry))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            items(catItems, key = { it.id }) { wp ->
+                                                val localFile = remember(wp.id) {
+                                                    ChatWallpaperOfflineStore.findLocalFile(context, wp.id)
+                                                }
+                                                PortraitWallpaperCard(
+                                                    isSelected = selectedWallpaperId == wp.id,
+                                                    onClick = {
+                                                        previewSelection = WallpaperPreviewSelection(
+                                                            wallpaperId = wp.id,
+                                                            imageUrl = wp.imageUrl,
+                                                            title = wp.title,
+                                                            categoryLabel = openedCategory.name,
+                                                            resolution = wp.resolution,
+                                                            localFilePath = localFile?.absolutePath
+                                                        )
+                                                    },
+                                                    testTag = "wallpaper_tile_${wp.id}"
+                                                ) {
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(context)
+                                                            .data(localFile ?: wp.thumbnailUrl)
+                                                            .crossfade(true)
+                                                            .build(),
+                                                        imageLoader = networkModule.imageLoader,
+                                                        contentDescription = wp.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            }
+                                            if (isLoadingMoreCat) {
+                                                item(span = { GridItemSpan(2) }, key = "cat_loading_more") {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(vertical = 16.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                            }
+                        }
 
-                                else -> {
-                                    // 25 built-in Canvas wallpapers (always work offline!)
-                                    items(filteredBuiltIn, key = { it.id }) { wp ->
-                                        val isSelected = selectedWallpaperId == wp.id
-                                        val wpTitle = stringResource(wp.nameRes)
-                                        val builtInCatLabel = stringResource(R.string.wallpaper_cat_builtin)
-                                        WallpaperGridTile(
-                                            isSelected = isSelected,
-                                            enabled = !isSaving,
+                        WallpaperWorldTab.DOWNLOADS -> {
+                            if (filteredDownloads.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(48.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = stringResource(R.string.wallpaper_downloads_empty),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(onClick = { currentTab = WallpaperWorldTab.HOME }) {
+                                                Text(stringResource(R.string.wallpaper_tab_home))
+                                            }
+                                            TextButton(onClick = onPickFromLocalStorage) {
+                                                Text(stringResource(R.string.wallpaper_from_phone))
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(2),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("wallpaper_downloads_grid")
+                                ) {
+                                    items(filteredDownloads, key = { it.id }) { wp ->
+                                        val localModel: Any = File(wp.thumbnailUrl).takeIf { it.exists() }
+                                            ?: wp.imageUrl
+                                        PortraitWallpaperCard(
+                                            isSelected = selectedWallpaperId == wp.id,
                                             onClick = {
                                                 previewSelection = WallpaperPreviewSelection(
                                                     wallpaperId = wp.id,
-                                                    imageUrl = "",
-                                                    title = wpTitle,
-                                                    categoryLabel = builtInCatLabel,
-                                                    builtInOption = wp
+                                                    imageUrl = wp.imageUrl,
+                                                    title = wp.title,
+                                                    categoryLabel = context.getString(R.string.wallpaper_tab_downloads),
+                                                    resolution = wp.resolution,
+                                                    localFilePath = File(wp.thumbnailUrl).takeIf { it.exists() }?.absolutePath
                                                 )
                                             },
-                                            testTag = "wallpaper_tile_${wp.id}",
-                                            caption = wpTitle
+                                            testTag = "wallpaper_tile_${wp.id}"
                                         ) {
-                                            ChatWallpaperBackground(
-                                                wallpaper = wp,
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(context)
+                                                    .data(localModel)
+                                                    .crossfade(true)
+                                                    .build(),
+                                                imageLoader = networkModule.imageLoader,
+                                                contentDescription = wp.title,
+                                                contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -696,72 +1040,58 @@ fun ChatWallpaperPickerDialog(
                     }
                 }
 
-                // Bottom local Blur + Dim sliders so wallpaper stays softly blurred & readable behind chat bubbles
+                // Bottom Navigation Bar: Home | Categories | Downloads (edge-to-edge safe, zero clipping)
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    tonalElevation = 3.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .padding(bottom = safeBottomInset)
                     ) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        )
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 68.dp)
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.BlurOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                            WallpaperBottomTabItem(
+                                icon = Icons.Rounded.Home,
+                                label = stringResource(R.string.wallpaper_tab_home),
+                                selected = currentTab == WallpaperWorldTab.HOME,
+                                testTag = "wallpaper_tab_home",
+                                onClick = { currentTab = WallpaperWorldTab.HOME },
+                                modifier = Modifier.weight(1f)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.wallpaper_blur_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.width(82.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            WallpaperBottomTabItem(
+                                icon = Icons.Rounded.Category,
+                                label = stringResource(R.string.wallpaper_tab_categories),
+                                selected = currentTab == WallpaperWorldTab.CATEGORIES,
+                                testTag = "wallpaper_tab_categories",
+                                onClick = {
+                                    currentTab = WallpaperWorldTab.CATEGORIES
+                                    activeCategory = null
+                                },
+                                modifier = Modifier.weight(1f)
                             )
-                            Slider(
-                                value = currentBlurDp.coerceIn(0f, 18f),
-                                onValueChange = onBlurChange,
-                                valueRange = 0f..18f,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(34.dp)
-                                    .testTag("wallpaper_blur_slider")
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Brightness6,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.wallpaper_dim_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.width(82.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Slider(
-                                value = currentDim.coerceIn(0f, 0.55f),
-                                onValueChange = onDimChange,
-                                valueRange = 0f..0.55f,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(34.dp)
-                                    .testTag("wallpaper_dim_slider")
+                            WallpaperBottomTabItem(
+                                icon = Icons.Rounded.Download,
+                                label = stringResource(R.string.wallpaper_tab_downloads),
+                                selected = currentTab == WallpaperWorldTab.DOWNLOADS,
+                                testTag = "wallpaper_tab_downloads",
+                                onClick = {
+                                    localDownloads = onRefreshSavedList()
+                                    currentTab = WallpaperWorldTab.DOWNLOADS
+                                },
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
@@ -784,10 +1114,16 @@ fun ChatWallpaperPickerDialog(
                     previewSelection = null
                 }
             },
-            onConfirmDownload = { target ->
-                onDownloadWallpaper(selected, target) {
-                    previewSelection = null
+            onSaveToGallery = {
+                onSaveToGallery(selected) {}
+            },
+            onSaveToAppStorage = {
+                onSaveToAppStorage(selected) {
+                    localDownloads = onRefreshSavedList()
                 }
+            },
+            onShareWallpaper = {
+                onShareWallpaper(selected) {}
             },
             onDismiss = { previewSelection = null }
         )
@@ -795,68 +1131,365 @@ fun ChatWallpaperPickerDialog(
 }
 
 @Composable
-private fun WallpaperGridTile(
+private fun PortraitWallpaperCard(
     isSelected: Boolean,
-    enabled: Boolean,
     onClick: () -> Unit,
     testTag: String,
-    caption: String?,
-    preview: @Composable () -> Unit
+    caption: String? = null,
+    content: @Composable () -> Unit
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        border = if (isSelected) {
+            BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        },
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(2.dp)
+            .aspectRatio(0.60f)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            border = if (isSelected) {
-                BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
-            } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.68f)
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                preview()
-                if (isSelected) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(24.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            content()
+            if (isSelected) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(26.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
+            if (!caption.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                            )
+                        )
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = caption,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
-        if (!caption.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = caption,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+    }
+}
+
+@Composable
+private fun CategoryPosterCard(
+    title: String,
+    count: Int,
+    coverUrl: String?,
+    networkModule: NetworkModule,
+    onClick: () -> Unit,
+    testTag: String,
+    customBackground: (@Composable () -> Unit)? = null
+) {
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1.15f)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            when {
+                customBackground != null -> customBackground()
+                !coverUrl.isNullOrBlank() -> {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(coverUrl)
+                            .crossfade(true)
+                            .build(),
+                        imageLoader = networkModule.imageLoader,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                else -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f),
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                        )
+                    )
             )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(R.string.wallpaper_category_count, count),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.85f),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyWallpaperState(message: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 48.dp, horizontal = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun WallpaperBottomTabItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp, horizontal = 4.dp)
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .width(56.dp)
+                .height(30.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(
+                    if (selected) MaterialTheme.colorScheme.secondaryContainer
+                    else Color.Transparent
+                )
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+/**
+ * Forces Compose Dialog windows to span edge-to-edge cleanly from (0, 0) at MATCH_PARENT
+ * so full-screen wallpaper dialogs never shift down or clip their bottom controls.
+ */
+@Composable
+internal fun ConfigureFullScreenDialogWindow() {
+    val view = LocalView.current
+    SideEffect {
+        val dialogWindow = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+        dialogWindow.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        dialogWindow.attributes = dialogWindow.attributes.apply {
+            gravity = Gravity.TOP or Gravity.START
+            width = ViewGroup.LayoutParams.MATCH_PARENT
+            height = ViewGroup.LayoutParams.MATCH_PARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+    }
+}
+
+/**
+ * Returns guaranteed top & bottom system bar insets inside a Dialog by taking the max
+ * of Compose's Dialog WindowInsets and the host Activity's root WindowInsets.
+ */
+@Composable
+internal fun rememberSafeSystemBarInsets(): Pair<Dp, Dp> {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val composeTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val composeBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val activityInsets = remember(context) {
+        val decorView = context.findActivity()?.window?.decorView
+        val rootInsets = decorView?.let { ViewCompat.getRootWindowInsets(it) }
+        val bars = rootInsets?.getInsets(WindowInsetsCompat.Type.systemBars())
+        val cutout = rootInsets?.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val topPx = maxOf(bars?.top ?: 0, cutout?.top ?: 0)
+        val bottomPx = maxOf(bars?.bottom ?: 0, cutout?.bottom ?: 0)
+        topPx to bottomPx
+    }
+    val activityTopDp = with(density) { activityInsets.first.toDp() }
+    val activityBottomDp = with(density) { activityInsets.second.toDp() }
+    return maxOf(composeTop, activityTopDp) to maxOf(composeBottom, activityBottomDp)
+}
+
+@Composable
+private fun QuotaLimitWarningCard(
+    onPickFromPhone: () -> Unit,
+    onOpenDownloads: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+            .testTag("wallpaper_quota_warning"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+            tonalElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = stringResource(R.string.wallpaper_quota_title),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.wallpaper_quota_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = stringResource(R.string.wallpaper_rate_limit_notice),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.88f),
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = onPickFromPhone,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("wallpaper_quota_gallery_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.wallpaper_from_phone),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(
+                        onClick = onOpenDownloads,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("wallpaper_quota_downloads_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.wallpaper_tab_downloads),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

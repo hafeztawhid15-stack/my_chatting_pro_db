@@ -1082,13 +1082,13 @@
     <string name="wallpaper_load_more">Load more</string>
     <string name="wallpaper_empty_notice">No wallpapers found for this filter.</string>
     <string name="wallpaper_search_blocked_notice">This search topic is blocked. Try nature, cars, ocean, or sky.</string>
-    <string name="wallpaper_rate_limit_notice">Daily free wallpaper limit reached. Built-in wallpapers remain available.</string>
-    <string name="wallpaper_api_pending_notice">Add NEXWALL_API_KEY in Cloudflare Secrets to unlock online photos. Showing built-in wallpapers.</string>
+    <string name="wallpaper_rate_limit_notice">Daily free wallpaper limit reached. You can still use saved wallpapers or choose a photo from your phone.</string>
+    <string name="wallpaper_api_pending_notice">Add NEXWALL_API_KEY in Cloudflare Secrets to unlock online photos. You can also choose a photo from your phone.</string>
     <string name="wallpaper_dim_label">Dim</string>
     <string name="wallpaper_blur_label">Blur</string>
     <string name="wallpaper_cat_saved">Saved</string>
     <string name="wallpaper_saved_offline_notice">Wallpaper set offline. It will sync to the other person when back online.</string>
-    <string name="wallpaper_offline_hint">Offline mode: showing built-in and saved wallpapers. Changes sync when online.</string>
+    <string name="wallpaper_offline_hint">Offline mode: showing saved wallpapers. You can also choose a photo from your phone.</string>
     <string name="wallpaper_from_phone">From phone</string>
     <string name="wallpaper_local_label">My photo</string>
     <string name="wallpaper_local_set_notice">Wallpaper set from your phone (saved locally on this device).</string>
@@ -1115,4 +1115,17 @@
     <string name="wallpaper_saved_gallery_success">Wallpaper saved to Gallery</string>
     <string name="wallpaper_saved_downloads_success">Wallpaper saved to Downloads</string>
     <string name="wallpaper_download_failed">Could not download wallpaper</string>
+    <string name="wallpaper_world_title">Wallpapers</string>
+    <string name="wallpaper_tab_home">Home</string>
+    <string name="wallpaper_tab_categories">Categories</string>
+    <string name="wallpaper_tab_downloads">Downloads</string>
+    <string name="wallpaper_category_count">%1$d wallpapers</string>
+    <string name="wallpaper_downloads_empty">No downloaded wallpapers yet. Download from Home or choose a photo from your phone.</string>
+    <string name="wallpaper_adjust_label">Blur &amp; Dim</string>
+    <string name="wallpaper_reset_default_label">Use default chat background</string>
+    <string name="wallpaper_action_set">Set</string>
+    <string name="wallpaper_set_popup_title">Set Wallpaper</string>
+    <string name="wallpaper_download_to_app">Save to App Storage</string>
+    <string name="wallpaper_saved_app_success">Wallpaper saved inside app Downloads</string>
+    <string name="wallpaper_quota_title">Daily Limit Reached</string>
 </resources>

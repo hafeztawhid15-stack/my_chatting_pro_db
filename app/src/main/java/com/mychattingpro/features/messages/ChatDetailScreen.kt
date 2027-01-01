@@ -107,8 +107,6 @@ import androidx.compose.ui.AbsoluteAlignment
 import android.os.Build
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -716,16 +714,12 @@ fun ChatDetailScreen(
         }
         ChatWallpaperPickerDialog(
             selectedWallpaperId = uiState.sharedSettings.wallpaperId,
-            currentDim = uiState.sharedSettings.wallpaperDim,
-            currentBlurDp = uiState.sharedSettings.wallpaperBlurDp,
             isOnline = isOnline,
             isSaving = uiState.isSavingWallpaper,
             savedOfflineWallpapers = savedOfflineWallpapers,
             networkModule = networkModule,
             onFetchCategories = viewModel::fetchNexWallCategories,
             onFetchWallpapers = viewModel::fetchNexWallWallpapers,
-            onDimChange = viewModel::setWallpaperDim,
-            onBlurChange = viewModel::setWallpaperBlur,
             onPickFromLocalStorage = {
                 wallpaperPhotoPicker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -734,9 +728,16 @@ fun ChatDetailScreen(
             onApplySystemWallpaper = { selection, target, onDone ->
                 viewModel.applySystemWallpaper(selection, target, onDone)
             },
-            onDownloadWallpaper = { selection, target, onDone ->
-                viewModel.downloadWallpaper(selection, target, onDone)
+            onSaveToGallery = { selection, onDone ->
+                viewModel.downloadWallpaper(selection, WallpaperExportTarget.GALLERY, onDone)
             },
+            onSaveToAppStorage = { selection, onDone ->
+                viewModel.saveWallpaperToAppStorage(selection, onDone)
+            },
+            onShareWallpaper = { selection, onDone ->
+                viewModel.shareWallpaper(selection, onDone)
+            },
+            onRefreshSavedList = { viewModel.getSavedOfflineWallpapers() },
             onSelectWallpaper = { wallpaperId, imageUrl, title ->
                 viewModel.setSharedWallpaper(wallpaperId, imageUrl, title)
                 showWallpaperPicker = false
@@ -1427,20 +1428,6 @@ fun ChatDetailScreen(
                     .fillMaxWidth()
                     .clipToBounds()
             ) {
-                val blurDp = uiState.sharedSettings.wallpaperBlurDp.coerceIn(0f, 18f)
-                val wallpaperBlurModifier = if (blurDp > 0.25f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    Modifier.blur(
-                        radius = blurDp.dp,
-                        edgeTreatment = BlurredEdgeTreatment.Rectangle
-                    )
-                } else {
-                    Modifier
-                }
-                val offlineFallbackVeil = if (blurDp > 0.25f && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                    (blurDp / 18f) * 0.24f
-                } else {
-                    0f
-                }
                 val localWallpaperFile = remember(uiState.activeWallpaperLocalPath) {
                     uiState.activeWallpaperLocalPath
                         ?.let { File(it) }
@@ -1457,34 +1444,13 @@ fun ChatDetailScreen(
                         imageLoader = networkModule.imageLoader,
                         contentDescription = activeWallpaperLabel,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(wallpaperBlurModifier)
+                        modifier = Modifier.fillMaxSize()
                     )
-                    val dimAlpha = (uiState.sharedSettings.wallpaperDim + offlineFallbackVeil).coerceIn(0f, 0.62f)
-                    if (dimAlpha > 0.005f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = dimAlpha))
-                        )
-                    }
                 } else if (activeWallpaper != null) {
                     ChatWallpaperBackground(
                         wallpaper = activeWallpaper,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(wallpaperBlurModifier)
+                        modifier = Modifier.fillMaxSize()
                     )
-                    val dimAlpha = ((uiState.sharedSettings.wallpaperDim - 0.08f).coerceAtLeast(0f) + offlineFallbackVeil)
-                        .coerceIn(0f, 0.50f)
-                    if (dimAlpha > 0.005f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = dimAlpha))
-                        )
-                    }
                 }
 
                 if (uiState.isLoadingInitial && timelineItems.isEmpty()) {

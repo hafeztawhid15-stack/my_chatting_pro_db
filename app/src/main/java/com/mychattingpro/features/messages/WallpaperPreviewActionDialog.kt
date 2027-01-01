@@ -5,14 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,13 +21,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Chat
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -56,7 +55,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -78,18 +76,17 @@ data class WallpaperPreviewSelection(
     val builtInOption: ChatWallpaperOption? = null
 )
 
-private enum class PendingWallpaperPopup {
+private enum class PreviewPopupState {
     NONE,
-    CONFIRM_CHAT,
-    CONFIRM_HOME,
-    CONFIRM_LOCK,
-    CHOOSE_DOWNLOAD
+    DOWNLOAD_OPTIONS,
+    SET_OPTIONS
 }
 
 /**
- * Full-preview popup for any selected wallpaper with 4 separate action buttons:
- * Chat Screen, Home Screen, Lock Screen, and Download (Gallery or Downloads folder).
- * Each action opens its own separate confirmation popup.
+ * Full-screen wallpaper preview with 3 sleek bottom buttons:
+ * Download (Gallery vs App local storage popup),
+ * Set (Chat screen, Home screen, Lock screen popup),
+ * and Share (Android share sheet).
  */
 @Composable
 fun WallpaperPreviewActionDialog(
@@ -98,123 +95,115 @@ fun WallpaperPreviewActionDialog(
     networkModule: NetworkModule,
     onConfirmChatScreen: () -> Unit,
     onConfirmSystemWallpaper: (SystemWallpaperTarget) -> Unit,
-    onConfirmDownload: (WallpaperExportTarget) -> Unit,
+    onSaveToGallery: () -> Unit,
+    onSaveToAppStorage: () -> Unit,
+    onShareWallpaper: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var activePopup by remember { mutableStateOf(PendingWallpaperPopup.NONE) }
-    var pendingExportTarget by remember { mutableStateOf<WallpaperExportTarget?>(null) }
+    var activePopup by remember { mutableStateOf(PreviewPopupState.NONE) }
+    var pendingGallerySave by remember { mutableStateOf(false) }
 
     val legacyWritePermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val target = pendingExportTarget
-        pendingExportTarget = null
-        if (granted && target != null) {
-            onConfirmDownload(target)
+        val shouldSave = pendingGallerySave
+        pendingGallerySave = false
+        if (granted && shouldSave) {
+            onSaveToGallery()
         }
     }
 
-    fun triggerDownload(target: WallpaperExportTarget) {
-        activePopup = PendingWallpaperPopup.NONE
+    fun triggerGalleryDownload() {
+        activePopup = PreviewPopupState.NONE
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
-                pendingExportTarget = target
+                pendingGallerySave = true
                 legacyWritePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 return
             }
         }
-        onConfirmDownload(target)
+        onSaveToGallery()
     }
 
     Dialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(26.dp),
+        ConfigureFullScreenDialogWindow()
+        val (safeTopInset, safeBottomInset) = rememberSafeSystemBarInsets()
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.93f)
+                .fillMaxSize()
+                .background(Color.Black)
                 .testTag("wallpaper_preview_action_dialog")
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Full-bleed Wallpaper Preview
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 320.dp, max = 440.dp)
-                        .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                ) {
-                    val localFile = remember(selection.localFilePath) {
-                        selection.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 1024L }
-                    }
-                    when {
-                        selection.builtInOption != null -> {
-                            ChatWallpaperBackground(
-                                wallpaper = selection.builtInOption,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        localFile != null || selection.imageUrl.startsWith("https://") -> {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(localFile ?: selection.imageUrl)
-                                    .crossfade(true)
-                                    .build(),
-                                imageLoader = networkModule.imageLoader,
-                                contentDescription = selection.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-
-                    // Bottom gradient for legible title & metadata
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(104.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
-                                )
-                            )
+            // Full-bleed Wallpaper Preview
+            val localFile = remember(selection.localFilePath) {
+                selection.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 1024L }
+            }
+            when {
+                selection.builtInOption != null -> {
+                    ChatWallpaperBackground(
+                        wallpaper = selection.builtInOption,
+                        modifier = Modifier.fillMaxSize()
                     )
+                }
+                localFile != null || selection.imageUrl.startsWith("https://") -> {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(localFile ?: selection.imageUrl)
+                            .crossfade(true)
+                            .build(),
+                        imageLoader = networkModule.imageLoader,
+                        contentDescription = selection.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
 
-                    // Close button
+            // Top Scrim + Header
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                        )
+                    )
+                    .padding(top = safeTopInset)
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.45f),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp)
+                        color = Color.Black.copy(alpha = 0.42f),
+                        shape = CircleShape
                     ) {
                         IconButton(
                             onClick = { if (!isBusy) onDismiss() },
                             modifier = Modifier.testTag("wallpaper_preview_close")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.action_close),
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
                                 tint = Color.White
                             )
                         }
                     }
-
-                    // Title + Category / Resolution chip
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                    ) {
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = selection.title,
                             style = MaterialTheme.typography.titleMedium,
@@ -223,14 +212,13 @@ fun WallpaperPreviewActionDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val metaParts = listOfNotNull(
+                        val meta = listOfNotNull(
                             selection.categoryLabel.takeIf { it.isNotBlank() },
                             selection.resolution.takeIf { it.isNotBlank() }
-                        )
-                        if (metaParts.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(2.dp))
+                        ).joinToString(" • ")
+                        if (meta.isNotEmpty()) {
                             Text(
-                                text = metaParts.joinToString(" • "),
+                                text = meta,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.85f),
                                 maxLines = 1,
@@ -238,175 +226,80 @@ fun WallpaperPreviewActionDialog(
                             )
                         }
                     }
-
-                    if (isBusy) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.36f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
-                        }
-                    }
                 }
+            }
 
-                // 4 Separate Action Buttons (each opens its own popup)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.wallpaper_choose_action_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 2.dp)
+            // Bottom Glass Dock with 3 Actions: Download, Set, Share
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                        )
                     )
-
+                    .padding(bottom = safeBottomInset)
+                    .padding(horizontal = 16.dp, vertical = 20.dp)
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.52f),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        WallpaperActionTile(
-                            icon = Icons.Rounded.Chat,
-                            label = stringResource(R.string.wallpaper_action_chat_screen),
-                            highlighted = true,
-                            enabled = !isBusy,
-                            testTag = "wallpaper_action_chat",
-                            onClick = { activePopup = PendingWallpaperPopup.CONFIRM_CHAT },
-                            modifier = Modifier.weight(1f)
-                        )
-                        WallpaperActionTile(
-                            icon = Icons.Rounded.Home,
-                            label = stringResource(R.string.wallpaper_action_home_screen),
-                            highlighted = false,
-                            enabled = !isBusy,
-                            testTag = "wallpaper_action_home",
-                            onClick = { activePopup = PendingWallpaperPopup.CONFIRM_HOME },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        WallpaperActionTile(
-                            icon = Icons.Rounded.Lock,
-                            label = stringResource(R.string.wallpaper_action_lock_screen),
-                            highlighted = false,
-                            enabled = !isBusy,
-                            testTag = "wallpaper_action_lock",
-                            onClick = { activePopup = PendingWallpaperPopup.CONFIRM_LOCK },
-                            modifier = Modifier.weight(1f)
-                        )
-                        WallpaperActionTile(
+                        PreviewDockButton(
                             icon = Icons.Rounded.Download,
                             label = stringResource(R.string.wallpaper_action_download),
-                            highlighted = false,
                             enabled = !isBusy,
                             testTag = "wallpaper_action_download",
-                            onClick = { activePopup = PendingWallpaperPopup.CHOOSE_DOWNLOAD },
+                            onClick = { activePopup = PreviewPopupState.DOWNLOAD_OPTIONS },
+                            modifier = Modifier.weight(1f)
+                        )
+                        PreviewDockButton(
+                            icon = Icons.Rounded.Wallpaper,
+                            label = stringResource(R.string.wallpaper_action_set),
+                            highlighted = true,
+                            enabled = !isBusy,
+                            testTag = "wallpaper_action_set",
+                            onClick = { activePopup = PreviewPopupState.SET_OPTIONS },
+                            modifier = Modifier.weight(1f)
+                        )
+                        PreviewDockButton(
+                            icon = Icons.Rounded.Share,
+                            label = stringResource(R.string.action_share),
+                            enabled = !isBusy,
+                            testTag = "wallpaper_action_share",
+                            onClick = onShareWallpaper,
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+            }
+
+            if (isBusy) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.42f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
                 }
             }
         }
     }
 
-    // Separate Confirmation Popup for Chat Screen
-    if (activePopup == PendingWallpaperPopup.CONFIRM_CHAT) {
+    // Download Choice Popup: Gallery vs App Local Storage
+    if (activePopup == PreviewPopupState.DOWNLOAD_OPTIONS) {
         AlertDialog(
-            onDismissRequest = { activePopup = PendingWallpaperPopup.NONE },
-            icon = { Icon(Icons.Rounded.Chat, contentDescription = null) },
-            title = { Text(stringResource(R.string.wallpaper_confirm_chat_title)) },
-            text = {
-                Text(
-                    text = if (selection.wallpaperId.startsWith("local:")) {
-                        stringResource(R.string.wallpaper_confirm_chat_local_body)
-                    } else {
-                        stringResource(R.string.wallpaper_confirm_chat_body)
-                    }
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        activePopup = PendingWallpaperPopup.NONE
-                        onConfirmChatScreen()
-                    },
-                    modifier = Modifier.testTag("wallpaper_confirm_chat_btn")
-                ) {
-                    Text(stringResource(R.string.action_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { activePopup = PendingWallpaperPopup.NONE }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    // Separate Confirmation Popup for Phone Home Screen
-    if (activePopup == PendingWallpaperPopup.CONFIRM_HOME) {
-        AlertDialog(
-            onDismissRequest = { activePopup = PendingWallpaperPopup.NONE },
-            icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-            title = { Text(stringResource(R.string.wallpaper_confirm_home_title)) },
-            text = { Text(stringResource(R.string.wallpaper_confirm_home_body)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        activePopup = PendingWallpaperPopup.NONE
-                        onConfirmSystemWallpaper(SystemWallpaperTarget.HOME)
-                    },
-                    modifier = Modifier.testTag("wallpaper_confirm_home_btn")
-                ) {
-                    Text(stringResource(R.string.action_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { activePopup = PendingWallpaperPopup.NONE }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    // Separate Confirmation Popup for Phone Lock Screen
-    if (activePopup == PendingWallpaperPopup.CONFIRM_LOCK) {
-        AlertDialog(
-            onDismissRequest = { activePopup = PendingWallpaperPopup.NONE },
-            icon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-            title = { Text(stringResource(R.string.wallpaper_confirm_lock_title)) },
-            text = { Text(stringResource(R.string.wallpaper_confirm_lock_body)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        activePopup = PendingWallpaperPopup.NONE
-                        onConfirmSystemWallpaper(SystemWallpaperTarget.LOCK)
-                    },
-                    modifier = Modifier.testTag("wallpaper_confirm_lock_btn")
-                ) {
-                    Text(stringResource(R.string.action_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { activePopup = PendingWallpaperPopup.NONE }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    // Separate Download Choice Popup (Gallery vs Downloads folder)
-    if (activePopup == PendingWallpaperPopup.CHOOSE_DOWNLOAD) {
-        AlertDialog(
-            onDismissRequest = { activePopup = PendingWallpaperPopup.NONE },
+            onDismissRequest = { activePopup = PreviewPopupState.NONE },
             icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
             title = { Text(stringResource(R.string.wallpaper_download_popup_title)) },
             text = {
@@ -419,7 +312,7 @@ fun WallpaperPreviewActionDialog(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Button(
-                        onClick = { triggerDownload(WallpaperExportTarget.GALLERY) },
+                        onClick = { triggerGalleryDownload() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -430,21 +323,88 @@ fun WallpaperPreviewActionDialog(
                         Text(stringResource(R.string.wallpaper_download_to_gallery))
                     }
                     OutlinedButton(
-                        onClick = { triggerDownload(WallpaperExportTarget.DOWNLOADS) },
+                        onClick = {
+                            activePopup = PreviewPopupState.NONE
+                            onSaveToAppStorage()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("wallpaper_download_folder_btn")
+                            .testTag("wallpaper_download_app_btn")
                     ) {
-                        Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.wallpaper_download_to_folder))
+                        Text(stringResource(R.string.wallpaper_download_to_app))
                     }
                 }
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { activePopup = PendingWallpaperPopup.NONE }) {
+                TextButton(onClick = { activePopup = PreviewPopupState.NONE }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    // Set Wallpaper Choice Popup: Chat Screen / Home Screen / Lock Screen
+    if (activePopup == PreviewPopupState.SET_OPTIONS) {
+        AlertDialog(
+            onDismissRequest = { activePopup = PreviewPopupState.NONE },
+            icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
+            title = { Text(stringResource(R.string.wallpaper_set_popup_title)) },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = {
+                            activePopup = PreviewPopupState.NONE
+                            onConfirmChatScreen()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("wallpaper_set_chat_btn")
+                    ) {
+                        Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.wallpaper_action_chat_screen))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            activePopup = PreviewPopupState.NONE
+                            onConfirmSystemWallpaper(SystemWallpaperTarget.HOME)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("wallpaper_set_home_btn")
+                    ) {
+                        Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.wallpaper_action_home_screen))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            activePopup = PreviewPopupState.NONE
+                            onConfirmSystemWallpaper(SystemWallpaperTarget.LOCK)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("wallpaper_set_lock_btn")
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.wallpaper_action_lock_screen))
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { activePopup = PreviewPopupState.NONE }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
@@ -453,63 +413,44 @@ fun WallpaperPreviewActionDialog(
 }
 
 @Composable
-private fun WallpaperActionTile(
+private fun PreviewDockButton(
     icon: ImageVector,
     label: String,
-    highlighted: Boolean,
     enabled: Boolean,
     testTag: String,
     onClick: () -> Unit,
+    highlighted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
         enabled = enabled,
-        color = if (highlighted) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        shape = RoundedCornerShape(16.dp),
-        border = if (highlighted) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        },
+        color = if (highlighted) MaterialTheme.colorScheme.primary else Color.Transparent,
+        shape = RoundedCornerShape(18.dp),
         modifier = modifier
             .heightIn(min = 54.dp)
+            .padding(horizontal = 4.dp)
             .testTag(testTag)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 12.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
-                tint = if (highlighted) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-                modifier = Modifier.size(20.dp)
+                contentDescription = label,
+                tint = if (highlighted) MaterialTheme.colorScheme.onPrimary else Color.White,
+                modifier = Modifier.size(22.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = if (highlighted) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
+                color = if (highlighted) MaterialTheme.colorScheme.onPrimary else Color.White,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
