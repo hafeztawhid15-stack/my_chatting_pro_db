@@ -154,7 +154,7 @@ export interface RawNexWallWallpaper {
   resolution?: string;
   type?: string;
   tags?: unknown;
-  category?: { name?: string; slug?: string } | string;
+  category?: { id?: string | number; name?: string; slug?: string } | string;
 }
 
 export function isSafeExternalImageUrl(rawUrl: string | null | undefined): boolean {
@@ -187,7 +187,11 @@ export function isSafeWallpaperItem(
   const type = typeof item.type === 'string' ? item.type.toLowerCase() : 'image';
   if (type !== 'image') return false;
 
-  const catId = item.category_id != null ? String(item.category_id) : '';
+  const nestedCatId =
+    item.category && typeof item.category === 'object' && item.category.id != null
+      ? String(item.category.id).trim()
+      : '';
+  const catId = (item.category_id != null ? String(item.category_id).trim() : '') || nestedCatId;
   if (safeCategoryIds.size > 0 && (!catId || !safeCategoryIds.has(catId))) {
     return false;
   }

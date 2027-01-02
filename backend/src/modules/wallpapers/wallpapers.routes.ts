@@ -289,6 +289,163 @@ wallpapersRoutes.get('/', authMiddleware, async (c) => {
     }
   }
 
+  const matchSafeCategoryForSearch = (query: string): SafeWallpaperCategory | null => {
+    const q = query.toLowerCase().trim().replace(/[-_]+/g, ' ');
+    if (q.length < 2) return null;
+    const stem = (w: string): string => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w);
+    const qStem = stem(q);
+    const qWords = q.split(/\s+/).filter((w) => w.length >= 2);
+
+    // 1) Exact / singular-plural match on name or slug
+    for (const cat of catRes.categories) {
+      const nameL = cat.name.toLowerCase().trim();
+      const slugL = cat.slug.toLowerCase().trim().replace(/[-_]+/g, ' ');
+      if (
+        (nameL && (nameL === q || stem(nameL) === qStem)) ||
+        (slugL && (slugL === q || stem(slugL) === qStem))
+      ) {
+        return cat;
+      }
+    }
+    // 2) Prefix / substring match on full query
+    for (const cat of catRes.categories) {
+      const nameL = cat.name.toLowerCase().trim();
+      const slugL = cat.slug.toLowerCase().trim().replace(/[-_]+/g, ' ');
+      if (
+        (nameL && (nameL.includes(q) || q.includes(nameL))) ||
+        (slugL && (slugL.includes(q) || q.includes(slugL)))
+      ) {
+        return cat;
+      }
+    }
+    // 3) Individual word match (e.g. "blue car" -> "Cars", "dark night" -> "Dark")
+    for (const word of qWords) {
+      const wStem = stem(word);
+      for (const cat of catRes.categories) {
+        const nameWords = cat.name.toLowerCase().split(/[\s\-_]+/).filter(Boolean);
+        const slugWords = cat.slug.toLowerCase().split(/[\s\-_]+/).filter(Boolean);
+        if (
+          nameWords.some((nw) => nw === word || stem(nw) === wStem) ||
+          slugWords.some((sw) => sw === word || stem(sw) === wStem)
+        ) {
+          return cat;
+        }
+      }
+    }
+    return null;
+  };
+
+  interface RawNexWallFeedResponse {
+    data?: RawNexWallWallpaper[];
+    current_page?: number;
+    last_page?: number;
+    total?: number;
+    remaining_requests_today?: number;
+    meta?: {
+      current_page?: number;
+      last_page?: number;
+      total?: number;
+      remaining_requests_today?: number;
+    };
+  }
+
+  const fetchUpstreamFeed = async (
+    params: URLSearchParams
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    items: SafeWallpaperItem[];
+    currentPage: number;
+    lastPage: number;
+    total: number;
+    remainingRequestsToday: number | null;
+  }> => {
+    const upstream = await fetch(`${NEXWALL_BASE}/wallpapers?${params.toString()}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!upstream.ok) {
+      return {
+        ok: false,
+        status: upstream.status,
+        items: [],
+        currentPage: page,
+        lastPage: page,
+        total: 0,
+        remainingRequestsToday: null,
+      };
+    }
+    const raw = (await upstream.json()) as RawNexWallFeedResponse;
+    const rawItems = Array.isArray(raw?.data) ? raw.data : [];
+    const safeItems: SafeWallpaperItem[] = [];
+    for (const item of rawItems) {
+      if (!isSafeWallpaperItem(item, safeCategoryIds, safeCategoryNamesById)) continue;
+      const id = item.id != null ? String(item.id).trim() : '';
+      const nestedCatId =
+        item.category && typeof item.category === 'object' && item.category.id != null
+          ? String(item.category.id).trim()
+          : '';
+      const catId = (item.category_id != null ? String(item.category_id).trim() : '') || nestedCatId;
+      if (!id) continue;
+      if (categoryIdParam && catId !== categoryIdParam) continue;
+      const imageUrl = String(item.image_url);
+      const thumbnailUrl =
+        typeof item.thumbnail_url === 'string' && isSafeExternalImageUrl(item.thumbnail_url)
+          ? item.thumbnail_url
+          : imageUrl;
+      const categoryName = safeCategoryNamesById.get(catId) ?? '';
+      const rawTitle =
+        (typeof item.title === 'string' && item.title.trim()) ||
+        (typeof item.name === 'string' && item.name.trim()) ||
+        categoryName ||
+        'Wallpaper';
+      safeItems.push({
+        id: `nw:${id}`,
+        categoryId: catId,
+        title: rawTitle.slice(0, 80),
+        imageUrl,
+        thumbnailUrl,
+        resolution: typeof item.resolution === 'string' ? item.resolution : '',
+      });
+    }
+    const resolvedCurrentPage =
+      typeof raw?.current_page === 'number'
+        ? raw.current_page
+        : typeof raw?.meta?.current_page === 'number'
+          ? raw.meta.current_page
+          : page;
+    const resolvedLastPage =
+      typeof raw?.last_page === 'number'
+        ? raw.last_page
+        : typeof raw?.meta?.last_page === 'number'
+          ? raw.meta.last_page
+          : resolvedCurrentPage;
+    const resolvedTotal =
+      typeof raw?.total === 'number'
+        ? raw.total
+        : typeof raw?.meta?.total === 'number'
+          ? raw.meta.total
+          : safeItems.length;
+    const resolvedRemaining =
+      typeof raw?.remaining_requests_today === 'number'
+        ? raw.remaining_requests_today
+        : typeof raw?.meta?.remaining_requests_today === 'number'
+          ? raw.meta.remaining_requests_today
+          : null;
+    return {
+      ok: true,
+      status: 200,
+      items: safeItems,
+      currentPage: resolvedCurrentPage,
+      lastPage: resolvedLastPage,
+      total: resolvedTotal,
+      remainingRequestsToday: resolvedRemaining,
+    };
+  };
+
   const cacheKeyParts = new URLSearchParams({
     cat: categoryIdParam || 'all',
     q: searchParam.toLowerCase(),
@@ -296,7 +453,7 @@ wallpapersRoutes.get('/', authMiddleware, async (c) => {
     pp: String(perPage),
     s: sort,
   });
-  const cacheKeyUrl = `https://cache.internal/nexwall/v1/wallpapers/safe-v3?${cacheKeyParts.toString()}`;
+  const cacheKeyUrl = `https://cache.internal/nexwall/v1/wallpapers/safe-v4?${cacheKeyParts.toString()}`;
   const now = Date.now();
   const memHit = memoryFeedCache.get(cacheKeyUrl);
   if (memHit && memHit.expiresAtMs > now) {
@@ -318,66 +475,52 @@ wallpapersRoutes.get('/', authMiddleware, async (c) => {
     upstreamParams.set('search', searchParam);
   }
 
-  const res = await fetchEdgeCachedJson(cacheKeyUrl, ttlSeconds, async () => {
-    const upstream = await fetch(`${NEXWALL_BASE}/wallpapers?${upstreamParams.toString()}`, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        Accept: 'application/json',
-      },
-    });
-    if (!upstream.ok) {
-      return { ok: false, status: upstream.status, data: null };
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheReq = new Request(cacheKeyUrl, { method: 'GET' });
+  if (cache) {
+    const cached = await cache.match(cacheReq);
+    if (cached) {
+      try {
+        const parsed = await cached.json();
+        memoryFeedCache.set(cacheKeyUrl, {
+          expiresAtMs: now + ttlSeconds * 1000,
+          payload: parsed,
+        });
+        c.header('Cache-Control', 'private, max-age=1800');
+        return c.json(parsed);
+      } catch {
+        // fall through to reload
+      }
     }
-    const raw = (await upstream.json()) as {
-      data?: RawNexWallWallpaper[];
-      current_page?: number;
-      last_page?: number;
-      total?: number;
-      remaining_requests_today?: number;
-    };
-    const rawItems = Array.isArray(raw?.data) ? raw.data : [];
-    const safeItems: SafeWallpaperItem[] = [];
-    for (const item of rawItems) {
-      if (!isSafeWallpaperItem(item, safeCategoryIds, safeCategoryNamesById)) continue;
-      const id = item.id != null ? String(item.id).trim() : '';
-      const catId = item.category_id != null ? String(item.category_id).trim() : '';
-      if (!id) continue;
-      // Ensure selected category only shows wallpapers that actually belong to that category
-      if (categoryIdParam && catId !== categoryIdParam) continue;
-      const imageUrl = String(item.image_url);
-      const thumbnailUrl =
-        typeof item.thumbnail_url === 'string' && isSafeExternalImageUrl(item.thumbnail_url)
-          ? item.thumbnail_url
-          : imageUrl;
-      const categoryName = safeCategoryNamesById.get(catId) ?? '';
-      const rawTitle = (typeof item.title === 'string' && item.title.trim()) ||
-        (typeof item.name === 'string' && item.name.trim()) ||
-        categoryName ||
-        'Wallpaper';
-      safeItems.push({
-        id: `nw:${id}`,
-        categoryId: catId,
-        title: rawTitle.slice(0, 80),
-        imageUrl,
-        thumbnailUrl,
-        resolution: typeof item.resolution === 'string' ? item.resolution : '',
+  }
+
+  let primary = await fetchUpstreamFeed(upstreamParams);
+
+  // Smart fallback: NexWall's `search` only matches tags, so when a user searches a category name
+  // (e.g., "car", "nature", "dark", "mountain", "flower"), automatically serve that safe category.
+  if (
+    primary.ok &&
+    primary.items.length === 0 &&
+    !categoryIdParam &&
+    searchParam.length >= 2
+  ) {
+    const matchedCat = matchSafeCategoryForSearch(searchParam);
+    if (matchedCat) {
+      const catParams = new URLSearchParams({
+        page: String(page),
+        per_page: String(perPage),
+        sort,
+        type: 'image',
+        category_id: matchedCat.id,
       });
+      const fallback = await fetchUpstreamFeed(catParams);
+      if (fallback.ok && fallback.items.length > 0) {
+        primary = fallback;
+      }
     }
+  }
 
-    const payload = {
-      configured: true,
-      items: safeItems,
-      currentPage: typeof raw?.current_page === 'number' ? raw.current_page : page,
-      lastPage: typeof raw?.last_page === 'number' ? raw.last_page : page,
-      total: typeof raw?.total === 'number' ? raw.total : safeItems.length,
-      remainingRequestsToday:
-        typeof raw?.remaining_requests_today === 'number' ? raw.remaining_requests_today : null,
-    };
-    return { ok: true, status: 200, data: payload };
-  });
-
-  if (!res.ok || !res.data) {
+  if (!primary.ok) {
     return c.json(
       {
         configured: true,
@@ -385,19 +528,41 @@ wallpapersRoutes.get('/', authMiddleware, async (c) => {
         currentPage: page,
         lastPage: page,
         total: 0,
-        rateLimited: res.status === 429,
+        rateLimited: primary.status === 429,
         remainingRequestsToday: null,
       },
       200
     );
   }
 
-  trimFeedCache();
-  memoryFeedCache.set(cacheKeyUrl, {
-    expiresAtMs: now + ttlSeconds * 1000,
-    payload: res.data,
-  });
+  const payload = {
+    configured: true,
+    items: primary.items,
+    currentPage: primary.currentPage,
+    lastPage: primary.lastPage,
+    total: primary.total,
+    remainingRequestsToday: primary.remainingRequestsToday,
+  };
 
-  c.header('Cache-Control', 'private, max-age=1800');
-  return c.json(res.data);
+  // Only cache non-empty results so transient empty searches never get stuck for 30 minutes.
+  if (primary.items.length > 0) {
+    if (cache) {
+      const resp = new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': `public, max-age=${ttlSeconds}`,
+        },
+      });
+      await cache.put(cacheReq, resp).catch(() => undefined);
+    }
+    trimFeedCache();
+    memoryFeedCache.set(cacheKeyUrl, {
+      expiresAtMs: now + ttlSeconds * 1000,
+      payload,
+    });
+  }
+
+  c.header('Cache-Control', primary.items.length > 0 ? 'private, max-age=1800' : 'no-store');
+  return c.json(payload);
 });

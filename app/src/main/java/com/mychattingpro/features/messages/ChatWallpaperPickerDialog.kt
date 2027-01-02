@@ -53,6 +53,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -63,13 +64,13 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,7 +102,9 @@ import coil.size.Precision
 import com.example.R
 import com.mychattingpro.core.common.findActivity
 import com.mychattingpro.core.network.NetworkModule
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -156,7 +159,7 @@ fun ChatWallpaperPickerDialog(
         cachedCatsInit?.categories.orEmpty().filter { cat ->
             !ChatWallpaperSafetyFilter.isBlockedText(cat.name) &&
                 !ChatWallpaperSafetyFilter.isBlockedText(cat.slug)
-        }
+        }.distinctBy { it.id }
     }
     val initialSafeHome = remember(cachedHomeInit, initialSafeCats) {
         val catNames = initialSafeCats.associate { it.id to it.name }
@@ -166,7 +169,7 @@ fun ChatWallpaperPickerDialog(
             !ChatWallpaperSafetyFilter.isBlockedText(item.title) &&
                 !ChatWallpaperSafetyFilter.isBlockedText(catName) &&
                 !ChatWallpaperSafetyFilter.isBlockedText(urlPath)
-        }
+        }.distinctBy { it.id }
     }
 
     var remoteCategories by remember { mutableStateOf(initialSafeCats) }
@@ -179,16 +182,25 @@ fun ChatWallpaperPickerDialog(
     var homeItems by remember { mutableStateOf(initialSafeHome) }
     var homePage by remember { mutableIntStateOf(cachedHomeInit?.currentPage ?: 1) }
     var homeLastPage by remember { mutableIntStateOf(cachedHomeInit?.lastPage ?: 1) }
+    var homeReachedEnd by remember { mutableStateOf(false) }
+    var homePaginationError by remember { mutableStateOf(false) }
     var isLoadingHome by remember { mutableStateOf(false) }
     var isLoadingMoreHome by remember { mutableStateOf(false) }
     var homeLoadFailed by remember { mutableStateOf(false) }
+    var homeLoadJob by remember { mutableStateOf<Job?>(null) }
+    var homeRequestSeq by remember { mutableIntStateOf(0) }
+    var homeActiveCatFallbackId by remember { mutableStateOf("") }
 
     var catItems by remember { mutableStateOf<List<NexWallWallpaperItem>>(emptyList()) }
     var catPage by remember { mutableIntStateOf(1) }
     var catLastPage by remember { mutableIntStateOf(1) }
+    var catReachedEnd by remember { mutableStateOf(false) }
+    var catPaginationError by remember { mutableStateOf(false) }
     var isLoadingCat by remember { mutableStateOf(false) }
     var isLoadingMoreCat by remember { mutableStateOf(false) }
     var catLoadFailed by remember { mutableStateOf(false) }
+    var catLoadJob by remember { mutableStateOf<Job?>(null) }
+    var catRequestSeq by remember { mutableIntStateOf(0) }
 
     var localDownloads by remember(savedOfflineWallpapers) { mutableStateOf(savedOfflineWallpapers) }
     val savedLocalFileMap = remember(localDownloads) {
@@ -222,41 +234,149 @@ fun ChatWallpaperPickerDialog(
         }
     }
 
-    fun loadHomeFeed(rawQuery: String, page: Int, append: Boolean) {
+    fun findMatchingCategory(rawQuery: String): NexWallCategory? {
+        val q = rawQuery.lowercase().trim().replace(Regex("[-_]+"), " ")
+        if (q.length < 2) return null
+        fun stem(w: String): String = if (w.length > 3 && w.endsWith("s")) w.dropLast(1) else w
+        val qStem = stem(q)
+        val words = q.split(Regex("\\s+")).filter { it.length >= 2 }
+        remoteCategories.firstOrNull { cat ->
+            val n = cat.name.lowercase().trim()
+            val s = cat.slug.lowercase().trim().replace(Regex("[-_]+"), " ")
+            (n.isNotEmpty() && (n == q || stem(n) == qStem)) ||
+                (s.isNotEmpty() && (s == q || stem(s) == qStem))
+        }?.let { return it }
+        remoteCategories.firstOrNull { cat ->
+            val n = cat.name.lowercase().trim()
+            val s = cat.slug.lowercase().trim().replace(Regex("[-_]+"), " ")
+            (n.isNotEmpty() && (n.contains(q) || q.contains(n))) ||
+                (s.isNotEmpty() && (s.contains(q) || q.contains(s)))
+        }?.let { return it }
+        for (word in words) {
+            val wStem = stem(word)
+            remoteCategories.firstOrNull { cat ->
+                val nw = cat.name.lowercase().split(Regex("[\\s\\-_]+")).filter { it.isNotEmpty() }
+                val sw = cat.slug.lowercase().split(Regex("[\\s\\-_]+")).filter { it.isNotEmpty() }
+                nw.any { it == word || stem(it) == wStem } || sw.any { it == word || stem(it) == wStem }
+            }?.let { return it }
+        }
+        return null
+    }
+
+    fun loadHomeFeed(rawQuery: String, page: Int, append: Boolean, categoryOverrideId: String? = null) {
         if (!isOnline) return
         val trimmed = rawQuery.trim()
         if (trimmed.isNotBlank() && ChatWallpaperSafetyFilter.isBlockedText(trimmed)) {
+            homeLoadJob?.cancel()
+            homeRequestSeq += 1
             blockedSearch = true
             homeLoadFailed = false
+            homePaginationError = false
+            homeReachedEnd = true
+            homeActiveCatFallbackId = ""
+            isLoadingHome = false
+            isLoadingMoreHome = false
             homeItems = emptyList()
             homePage = 1
             homeLastPage = 1
             return
         }
         val apiQuery = ChatWallpaperSafetyFilter.normalizeSearchQuery(trimmed)
-        scope.launch {
-            if (append) isLoadingMoreHome = true else isLoadingHome = true
-            blockedSearch = false
-            if (!append) {
-                homeLoadFailed = false
+        val effectiveCatId = categoryOverrideId ?: if (append) homeActiveCatFallbackId else ""
+        val effectiveSearch = if (effectiveCatId.isNotEmpty()) "" else apiQuery
+
+        if (!append) {
+            homeLoadJob?.cancel()
+            homeActiveCatFallbackId = effectiveCatId
+            homeReachedEnd = false
+            homePaginationError = false
+            homeLoadFailed = false
+            isLoadingMoreHome = false
+        } else {
+            if (isLoadingMoreHome || isLoadingHome || homeReachedEnd) return
+            homePaginationError = false
+        }
+
+        val mySeq = ++homeRequestSeq
+        homeLoadJob = scope.launch {
+            if (append) {
+                isLoadingMoreHome = true
+            } else {
+                isLoadingHome = true
+                blockedSearch = false
                 runCatching { homeGridState.scrollToItem(0) }
             }
-            onFetchWallpapers("", apiQuery, page).onSuccess { resp ->
+
+            onFetchWallpapers(effectiveCatId, effectiveSearch, page).onSuccess { resp ->
+                if (mySeq != homeRequestSeq) return@onSuccess
                 apiConfigured = resp.configured
                 rateLimited = resp.rateLimited
                 blockedSearch = resp.blocked
-                homePage = resp.currentPage
-                homeLastPage = resp.lastPage
-                val safe = filterSafeItems(resp.items, "")
-                homeItems = if (append) (homeItems + safe).distinctBy { it.id } else safe
+
+                var safe = filterSafeItems(resp.items, effectiveCatId)
+                var resolvedPage = resp.currentPage
+                var resolvedLastPage = resp.lastPage
+                var resolvedCatId = effectiveCatId
+
+                // Client-side smart fallback: if NexWall tag search returns 0 items, try matching safe category
+                if (!append &&
+                    safe.isEmpty() &&
+                    effectiveCatId.isEmpty() &&
+                    effectiveSearch.length >= 2 &&
+                    resp.configured &&
+                    !resp.rateLimited &&
+                    !resp.blocked
+                ) {
+                    val matchedCat = findMatchingCategory(effectiveSearch)
+                    if (matchedCat != null) {
+                        onFetchWallpapers(matchedCat.id, "", 1).onSuccess { catResp ->
+                            if (mySeq != homeRequestSeq) return@onSuccess
+                            if (catResp.configured && !catResp.rateLimited && catResp.items.isNotEmpty()) {
+                                val catSafe = filterSafeItems(catResp.items, matchedCat.id)
+                                if (catSafe.isNotEmpty()) {
+                                    safe = catSafe
+                                    resolvedPage = catResp.currentPage
+                                    resolvedLastPage = catResp.lastPage
+                                    resolvedCatId = matchedCat.id
+                                    homeActiveCatFallbackId = matchedCat.id
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (mySeq != homeRequestSeq) return@onSuccess
+                homePage = resolvedPage
+                homeLastPage = resolvedLastPage
+                if (append) {
+                    val prevCount = homeItems.size
+                    val merged = (homeItems + safe).distinctBy { it.id }
+                    homeItems = merged
+                    val noNewItems = merged.size == prevCount
+                    if (resp.items.isEmpty() || resolvedPage >= resolvedLastPage || noNewItems) {
+                        homeReachedEnd = true
+                    }
+                } else {
+                    homeItems = safe.distinctBy { it.id }
+                    homeActiveCatFallbackId = resolvedCatId
+                    if (safe.isEmpty() || resolvedPage >= resolvedLastPage) {
+                        homeReachedEnd = true
+                    }
+                }
             }.onFailure {
-                if (!append) {
+                if (mySeq != homeRequestSeq) return@onFailure
+                if (append) {
+                    homePaginationError = true
+                } else {
                     homeItems = emptyList()
                     homeLoadFailed = true
+                    homeReachedEnd = true
                 }
             }
-            isLoadingHome = false
-            isLoadingMoreHome = false
+            if (mySeq == homeRequestSeq) {
+                isLoadingHome = false
+                isLoadingMoreHome = false
+            }
         }
     }
 
@@ -264,37 +384,78 @@ fun ChatWallpaperPickerDialog(
         if (!isOnline) return
         val trimmed = rawQuery.trim()
         if (trimmed.isNotBlank() && ChatWallpaperSafetyFilter.isBlockedText(trimmed)) {
+            catLoadJob?.cancel()
+            catRequestSeq += 1
             blockedSearch = true
             catLoadFailed = false
+            catPaginationError = false
+            catReachedEnd = true
+            isLoadingCat = false
+            isLoadingMoreCat = false
             catItems = emptyList()
             catPage = 1
             catLastPage = 1
             return
         }
         val apiQuery = ChatWallpaperSafetyFilter.normalizeSearchQuery(trimmed)
-        scope.launch {
-            if (append) isLoadingMoreCat = true else isLoadingCat = true
-            blockedSearch = false
-            if (!append) {
-                catLoadFailed = false
+
+        if (!append) {
+            catLoadJob?.cancel()
+            catReachedEnd = false
+            catPaginationError = false
+            catLoadFailed = false
+            isLoadingMoreCat = false
+        } else {
+            if (isLoadingMoreCat || isLoadingCat || catReachedEnd) return
+            catPaginationError = false
+        }
+
+        val mySeq = ++catRequestSeq
+        catLoadJob = scope.launch {
+            if (append) {
+                isLoadingMoreCat = true
+            } else {
+                isLoadingCat = true
+                blockedSearch = false
                 runCatching { catGridState.scrollToItem(0) }
             }
+
             onFetchWallpapers(catId, apiQuery, page).onSuccess { resp ->
+                if (mySeq != catRequestSeq) return@onSuccess
                 apiConfigured = resp.configured
                 rateLimited = resp.rateLimited
                 blockedSearch = resp.blocked
                 catPage = resp.currentPage
                 catLastPage = resp.lastPage
                 val safe = filterSafeItems(resp.items, catId)
-                catItems = if (append) (catItems + safe).distinctBy { it.id } else safe
+                if (append) {
+                    val prevCount = catItems.size
+                    val merged = (catItems + safe).distinctBy { it.id }
+                    catItems = merged
+                    val noNewItems = merged.size == prevCount
+                    if (resp.items.isEmpty() || resp.currentPage >= resp.lastPage || noNewItems) {
+                        catReachedEnd = true
+                    }
+                } else {
+                    catItems = safe.distinctBy { it.id }
+                    if (safe.isEmpty() || resp.currentPage >= resp.lastPage) {
+                        catReachedEnd = true
+                    }
+                }
             }.onFailure {
-                if (!append) {
+                if (mySeq != catRequestSeq) return@onFailure
+                if (append) {
+                    catPaginationError = true
+                } else {
                     catItems = emptyList()
                     catLoadFailed = true
+                    catReachedEnd = true
                 }
             }
-            isLoadingCat = false
-            isLoadingMoreCat = false
+            if (mySeq == catRequestSeq) {
+                isLoadingCat = false
+                isLoadingMoreCat = false
+            }
         }
     }
 
@@ -303,22 +464,33 @@ fun ChatWallpaperPickerDialog(
             isLoadingCategories = false
             return@LaunchedEffect
         }
-        // Launch categories and home feed IN PARALLEL to cut cold-load time in half
         val hasCachedCats = remoteCategories.isNotEmpty()
         val hasCachedHome = homeItems.isNotEmpty()
         if (!hasCachedCats) isLoadingCategories = true
         if (!hasCachedHome && committedSearch.isBlank()) {
-            loadHomeFeed(committedSearch, 1, append = false)
-        } else if (hasCachedHome && committedSearch.isBlank()) {
-            // Silently refresh in background without wiping visible cards
+            loadHomeFeed("", 1, append = false)
+        } else if (
+            hasCachedHome &&
+            committedSearch.isBlank() &&
+            homePage <= 1 &&
+            homeGridState.firstVisibleItemIndex == 0 &&
+            homeLoadJob?.isActive != true
+        ) {
+            // Silently refresh page 1 ONLY while user is still at the very top of the default feed
+            val bgSeq = ++homeRequestSeq
             scope.launch {
                 onFetchWallpapers("", "", 1).onSuccess { resp ->
+                    if (bgSeq != homeRequestSeq) return@onSuccess
+                    if (committedSearch.isNotBlank() || homePage > 1 || homeGridState.firstVisibleItemIndex > 0) {
+                        return@onSuccess
+                    }
                     apiConfigured = resp.configured
                     rateLimited = resp.rateLimited
                     if (resp.configured && !resp.rateLimited && resp.items.isNotEmpty()) {
                         homePage = resp.currentPage
                         homeLastPage = resp.lastPage
-                        homeItems = filterSafeItems(resp.items, "")
+                        homeReachedEnd = resp.currentPage >= resp.lastPage
+                        homeItems = filterSafeItems(resp.items, "").distinctBy { it.id }
                     }
                 }
             }
@@ -329,75 +501,93 @@ fun ChatWallpaperPickerDialog(
             val safeCats = resp.categories.filter { cat ->
                 !ChatWallpaperSafetyFilter.isBlockedText(cat.name) &&
                     !ChatWallpaperSafetyFilter.isBlockedText(cat.slug)
-            }
+            }.distinctBy { it.id }
             if (safeCats.isNotEmpty() || !hasCachedCats) {
                 remoteCategories = safeCats
             }
-        }.onFailure {
-            if (!hasCachedCats && !hasCachedHome) {
-                apiConfigured = false
-            }
         }
+        // Note: on transient failure, do NOT flip apiConfigured = false — keep Search working!
         isLoadingCategories = false
     }
 
-    // Automatic infinite scroll for Home tab
-    val shouldLoadMoreHome by remember {
-        derivedStateOf {
-            val total = homeGridState.layoutInfo.totalItemsCount
-            val lastVisible = homeGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+    // Smooth, loop-free infinite scroll for Home tab using snapshotFlow
+    LaunchedEffect(
+        currentTab,
+        committedSearch,
+        homePage,
+        homeLastPage,
+        homeReachedEnd,
+        homePaginationError,
+        isOnline,
+        apiConfigured,
+        rateLimited
+    ) {
+        if (currentTab != WallpaperWorldTab.HOME || !isOnline || !apiConfigured || rateLimited || homeReachedEnd || homePaginationError) {
+            return@LaunchedEffect
+        }
+        if (homePage >= homeLastPage) return@LaunchedEffect
+        snapshotFlow {
+            val info = homeGridState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             total > 0 && lastVisible >= total - 4
         }
-    }
-    LaunchedEffect(shouldLoadMoreHome, homePage, homeLastPage, isLoadingHome, isLoadingMoreHome, isOnline, apiConfigured, rateLimited) {
-        if (currentTab == WallpaperWorldTab.HOME &&
-            shouldLoadMoreHome &&
-            isOnline &&
-            apiConfigured &&
-            !rateLimited &&
-            !isLoadingHome &&
-            !isLoadingMoreHome &&
-            homePage < homeLastPage
-        ) {
-            loadHomeFeed(committedSearch, homePage + 1, append = true)
-        }
+            .distinctUntilChanged()
+            .collect { nearBottom ->
+                if (nearBottom && !isLoadingHome && !isLoadingMoreHome && !homeReachedEnd && !homePaginationError && homePage < homeLastPage) {
+                    loadHomeFeed(committedSearch, homePage + 1, append = true)
+                }
+            }
     }
 
-    // Automatic infinite scroll for Category detail view
-    val shouldLoadMoreCat by remember {
-        derivedStateOf {
-            val total = catGridState.layoutInfo.totalItemsCount
-            val lastVisible = catGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+    // Smooth, loop-free infinite scroll for Category detail view using snapshotFlow
+    LaunchedEffect(
+        currentTab,
+        activeCategory,
+        committedSearch,
+        catPage,
+        catLastPage,
+        catReachedEnd,
+        catPaginationError,
+        isOnline,
+        apiConfigured,
+        rateLimited
+    ) {
+        val cat = activeCategory ?: return@LaunchedEffect
+        if (currentTab != WallpaperWorldTab.CATEGORIES || !isOnline || !apiConfigured || rateLimited || catReachedEnd || catPaginationError) {
+            return@LaunchedEffect
+        }
+        if (catPage >= catLastPage) return@LaunchedEffect
+        snapshotFlow {
+            val info = catGridState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             total > 0 && lastVisible >= total - 4
         }
-    }
-    LaunchedEffect(shouldLoadMoreCat, catPage, catLastPage, activeCategory, isLoadingCat, isLoadingMoreCat, isOnline, apiConfigured, rateLimited) {
-        val cat = activeCategory ?: return@LaunchedEffect
-        if (currentTab == WallpaperWorldTab.CATEGORIES &&
-            shouldLoadMoreCat &&
-            isOnline &&
-            apiConfigured &&
-            !rateLimited &&
-            !isLoadingCat &&
-            !isLoadingMoreCat &&
-            catPage < catLastPage
-        ) {
-            loadCategoryFeed(cat.id, committedSearch, catPage + 1, append = true)
-        }
+            .distinctUntilChanged()
+            .collect { nearBottom ->
+                if (nearBottom && !isLoadingCat && !isLoadingMoreCat && !catReachedEnd && !catPaginationError && catPage < catLastPage) {
+                    loadCategoryFeed(cat.id, committedSearch, catPage + 1, append = true)
+                }
+            }
     }
 
     val filteredDownloads = remember(localDownloads, searchDraft) {
         val q = searchDraft.trim()
-        if (q.isEmpty()) localDownloads
+        val list = if (q.isEmpty()) localDownloads
         else localDownloads.filter { it.title.contains(q, ignoreCase = true) }
+        list.distinctBy { it.id }
     }
 
     val filteredCategories = remember(remoteCategories, searchDraft) {
         val q = searchDraft.trim()
+        val mapped = ChatWallpaperSafetyFilter.normalizeSearchQuery(q)
         val safeRemote = if (q.isEmpty()) remoteCategories else remoteCategories.filter {
-            it.name.contains(q, ignoreCase = true)
+            it.name.contains(q, ignoreCase = true) ||
+                it.slug.contains(q, ignoreCase = true) ||
+                (mapped.isNotEmpty() && (it.name.contains(mapped, ignoreCase = true) || it.slug.contains(mapped, ignoreCase = true)))
         }
-        safeRemote
+        safeRemote.distinctBy { it.id }
     }
 
     fun executeSearch(query: String, fromExplicitSubmit: Boolean = true) {
@@ -407,9 +597,13 @@ fun ChatWallpaperPickerDialog(
         val q = query.trim()
         committedSearch = q
         if (q.isNotBlank() && ChatWallpaperSafetyFilter.isBlockedText(q)) {
+            homeLoadJob?.cancel()
+            catLoadJob?.cancel()
             blockedSearch = true
             homeItems = emptyList()
             catItems = emptyList()
+            homeReachedEnd = true
+            catReachedEnd = true
             return
         }
         blockedSearch = false
@@ -427,10 +621,17 @@ fun ChatWallpaperPickerDialog(
             currentTab == WallpaperWorldTab.HOME && isOnline && apiConfigured -> {
                 loadHomeFeed(q, 1, append = false)
             }
+            currentTab == WallpaperWorldTab.DOWNLOADS && fromExplicitSubmit && q.isNotBlank() && filteredDownloads.isEmpty() -> {
+                // If nothing matches in local downloads and user hits Search, seamlessly search online Home feed
+                currentTab = WallpaperWorldTab.HOME
+                if (isOnline && apiConfigured) {
+                    loadHomeFeed(q, 1, append = false)
+                }
+            }
         }
     }
 
-    // Live debounced search on Home & opened Category (saves NexWall free 100 req/day quota)
+    // Fast, responsive debounced search on Home & opened Category
     LaunchedEffect(searchDraft, currentTab, activeCategory, isOnline, apiConfigured) {
         val trimmed = searchDraft.trim()
         if (trimmed == committedSearch) return@LaunchedEffect
@@ -438,7 +639,7 @@ fun ChatWallpaperPickerDialog(
         if (currentTab == WallpaperWorldTab.CATEGORIES && activeCategory == null) return@LaunchedEffect
         if (!isOnline || !apiConfigured) return@LaunchedEffect
         if (trimmed.isNotEmpty() && trimmed.length < 2 && trimmed.all { it.code < 128 }) return@LaunchedEffect
-        delay(650L)
+        delay(400L)
         if (searchDraft.trim() != committedSearch) {
             executeSearch(searchDraft, fromExplicitSubmit = false)
         }
@@ -617,6 +818,18 @@ fun ChatWallpaperPickerDialog(
                     }
                 }
 
+                // Subtle loading bar when searching or refreshing over visible wallpapers
+                if ((currentTab == WallpaperWorldTab.HOME && isLoadingHome && homeItems.isNotEmpty()) ||
+                    (currentTab == WallpaperWorldTab.CATEGORIES && activeCategory != null && isLoadingCat && catItems.isNotEmpty())
+                ) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .padding(horizontal = 14.dp)
+                    )
+                }
+
                 // Main Content Area for Selected Tab
                 Box(
                     modifier = Modifier
@@ -737,6 +950,24 @@ fun ChatWallpaperPickerDialog(
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                                                    }
+                                                }
+                                            } else if (homePaginationError) {
+                                                item(span = { GridItemSpan(2) }, key = "home_pagination_retry") {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(vertical = 12.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        TextButton(
+                                                            onClick = {
+                                                                homePaginationError = false
+                                                                loadHomeFeed(committedSearch, homePage + 1, append = true)
+                                                            }
+                                                        ) {
+                                                            Text(stringResource(R.string.media_retry))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -919,10 +1150,42 @@ fun ChatWallpaperPickerDialog(
                                                 catItems = emptyList()
                                                 catPage = 1
                                                 catLastPage = 1
+                                                catReachedEnd = false
+                                                catPaginationError = false
                                                 loadCategoryFeed(cat.id, committedSearch, 1, append = false)
                                             },
                                             testTag = "wallpaper_cat_card_${cat.id}"
                                         )
+                                    }
+                                    if (filteredCategories.isEmpty() && searchDraft.trim().isNotEmpty()) {
+                                        item(span = { GridItemSpan(2) }, key = "cat_search_all_cta") {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 28.dp, horizontal = 20.dp)
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.wallpaper_empty_notice),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                                Button(
+                                                    onClick = { executeSearch(searchDraft, fromExplicitSubmit = true) },
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Search,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(stringResource(R.string.wallpaper_tab_home))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             } else {
@@ -1024,6 +1287,24 @@ fun ChatWallpaperPickerDialog(
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                                                    }
+                                                }
+                                            } else if (catPaginationError) {
+                                                item(span = { GridItemSpan(2) }, key = "cat_pagination_retry") {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(vertical = 12.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        TextButton(
+                                                            onClick = {
+                                                                catPaginationError = false
+                                                                loadCategoryFeed(openedCategory.id, committedSearch, catPage + 1, append = true)
+                                                            }
+                                                        ) {
+                                                            Text(stringResource(R.string.media_retry))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1146,7 +1427,13 @@ fun ChatWallpaperPickerDialog(
                                 label = stringResource(R.string.wallpaper_tab_home),
                                 selected = currentTab == WallpaperWorldTab.HOME,
                                 testTag = "wallpaper_tab_home",
-                                onClick = { currentTab = WallpaperWorldTab.HOME },
+                                onClick = {
+                                    if (currentTab == WallpaperWorldTab.HOME) {
+                                        scope.launch { runCatching { homeGridState.animateScrollToItem(0) } }
+                                    } else {
+                                        currentTab = WallpaperWorldTab.HOME
+                                    }
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                             WallpaperBottomTabItem(
