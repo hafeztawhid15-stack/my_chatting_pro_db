@@ -575,7 +575,8 @@ object ChatWallpaperOfflineStore {
     suspend fun savePickedLocalImage(
         context: Context,
         uri: android.net.Uri,
-        title: String = ""
+        title: String = "",
+        addToDownloadsList: Boolean = false
     ): Pair<String, java.io.File>? = withContext(Dispatchers.IO) {
         val resolver = context.applicationContext.contentResolver
         val mime = resolver.getType(uri)
@@ -673,7 +674,9 @@ object ChatWallpaperOfflineStore {
                     outTemp.copyTo(target, overwrite = true)
                     outTemp.delete()
                 }
-                recordMeta(context, id, "", title.ifBlank { "My Photo" })
+                if (addToDownloadsList) {
+                    recordMeta(context, id, "", title.ifBlank { "My Photo" })
+                }
                 id to target
             } else {
                 null
@@ -722,12 +725,15 @@ object ChatWallpaperOfflineStore {
         okHttpClient: OkHttpClient,
         wallpaperId: String,
         imageUrl: String,
-        title: String
+        title: String,
+        addToDownloadsList: Boolean = false
     ): java.io.File? = withContext(Dispatchers.IO) {
         if (!wallpaperId.startsWith("nw:") || !imageUrl.startsWith("https://")) return@withContext null
         val target = fileForWallpaper(context, wallpaperId)
         if (target.exists() && target.length() > 1024L) {
-            recordMeta(context, wallpaperId, imageUrl, title)
+            if (addToDownloadsList) {
+                recordMeta(context, wallpaperId, imageUrl, title)
+            }
             return@withContext target
         }
         val temp = java.io.File(target.parentFile, "${target.name}.tmp")
@@ -749,7 +755,9 @@ object ChatWallpaperOfflineStore {
                     temp.copyTo(target, overwrite = true)
                     temp.delete()
                 }
-                recordMeta(context, wallpaperId, imageUrl, title)
+                if (addToDownloadsList) {
+                    recordMeta(context, wallpaperId, imageUrl, title)
+                }
                 target
             } else {
                 temp.delete()
@@ -824,6 +832,11 @@ object ChatWallpaperOfflineStore {
 object NexWallWallpaperClient {
     private const val CATEGORIES_CACHE_MS = 12L * 60L * 60L * 1000L
     private const val FEED_CACHE_MS = 30L * 60L * 1000L
+    private const val PREFS_NAME = "mcp_nexwall_feed_cache"
+    private const val KEY_CATEGORIES_JSON = "categories_json"
+    private const val KEY_CATEGORIES_TS = "categories_ts"
+    private const val KEY_HOME_FEED_JSON = "home_feed_p1_json"
+    private const val KEY_HOME_FEED_TS = "home_feed_p1_ts"
 
     private var cachedCategories: Pair<Long, NexWallCategoriesResponse>? = null
     private val cachedFeeds = object : LinkedHashMap<String, Pair<Long, NexWallWallpapersResponse>>(24, 0.75f, true) {
@@ -831,20 +844,160 @@ object NexWallWallpaperClient {
             size > 24
     }
 
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun parseCategoriesResponse(raw: String): NexWallCategoriesResponse? {
+        return runCatching {
+            val obj = JSONObject(raw)
+            val configured = obj.optBoolean("configured", false)
+            val rateLimited = obj.optBoolean("rateLimited", false)
+            val arr = obj.optJSONArray("categories")
+            val list = mutableListOf<NexWallCategory>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val id = item.optString("id").trim()
+                    val name = item.optString("name").trim()
+                    if (id.isEmpty() || name.isEmpty()) continue
+                    val cover = if (item.isNull("coverImageUrl")) null else item.optString("coverImageUrl").takeIf { it.startsWith("https://") }
+                    list.add(
+                        NexWallCategory(
+                            id = id,
+                            name = name,
+                            slug = item.optString("slug"),
+                            wallpaperCount = item.optInt("wallpaperCount", 0),
+                            coverImageUrl = cover
+                        )
+                    )
+                }
+            }
+            NexWallCategoriesResponse(configured, list, rateLimited)
+        }.getOrNull()
+    }
+
+    private fun parseWallpapersResponse(raw: String, fallbackPage: Int): NexWallWallpapersResponse? {
+        return runCatching {
+            val obj = JSONObject(raw)
+            val configured = obj.optBoolean("configured", false)
+            val rateLimited = obj.optBoolean("rateLimited", false)
+            val blocked = obj.optBoolean("blocked", false)
+            val arr = obj.optJSONArray("items")
+            val list = mutableListOf<NexWallWallpaperItem>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val id = item.optString("id").trim()
+                    val imageUrl = item.optString("imageUrl").trim()
+                    if (id.isEmpty() || !imageUrl.startsWith("https://")) continue
+                    val thumbUrl = item.optString("thumbnailUrl").trim()
+                        .takeIf { it.startsWith("https://") } ?: imageUrl
+                    list.add(
+                        NexWallWallpaperItem(
+                            id = id,
+                            categoryId = item.optString("categoryId"),
+                            title = item.optString("title", "Wallpaper").ifBlank { "Wallpaper" },
+                            imageUrl = imageUrl,
+                            thumbnailUrl = thumbUrl,
+                            resolution = item.optString("resolution")
+                        )
+                    )
+                }
+            }
+            NexWallWallpapersResponse(
+                configured = configured,
+                items = list,
+                currentPage = obj.optInt("currentPage", fallbackPage),
+                lastPage = obj.optInt("lastPage", fallbackPage),
+                total = obj.optInt("total", list.size),
+                rateLimited = rateLimited,
+                blocked = blocked
+            )
+        }.getOrNull()
+    }
+
+    /** Instant memory/disk lookup so Wallpaper World renders immediately on open (0ms). */
+    fun peekCachedCategories(context: Context? = null, allowStale: Boolean = true): NexWallCategoriesResponse? {
+        val now = System.currentTimeMillis()
+        cachedCategories?.let { (ts, data) ->
+            if (allowStale || now - ts < CATEGORIES_CACHE_MS) return data
+        }
+        if (context != null) {
+            val p = prefs(context)
+            val raw = p.getString(KEY_CATEGORIES_JSON, null) ?: return null
+            val ts = p.getLong(KEY_CATEGORIES_TS, 0L)
+            if (allowStale || now - ts < CATEGORIES_CACHE_MS) {
+                parseCategoriesResponse(raw)?.takeIf { it.configured && it.categories.isNotEmpty() }?.let { parsed ->
+                    cachedCategories = ts to parsed
+                    return parsed
+                }
+            }
+        }
+        return null
+    }
+
+    /** Instant memory/disk lookup for feeds (page 1 default Home feed also persisted to disk). */
+    fun peekCachedFeed(
+        context: Context? = null,
+        categoryId: String = "",
+        search: String = "",
+        page: Int = 1,
+        perPage: Int = 20,
+        allowStale: Boolean = true
+    ): NexWallWallpapersResponse? {
+        val cleanCat = categoryId.trim()
+        val cleanSearch = search.trim()
+        val cacheKey = "$cleanCat|${cleanSearch.lowercase()}|$page|$perPage"
+        val now = System.currentTimeMillis()
+        synchronized(cachedFeeds) {
+            cachedFeeds[cacheKey]?.let { (ts, data) ->
+                if (allowStale || now - ts < FEED_CACHE_MS) return data
+            }
+        }
+        if (context != null && cleanCat.isEmpty() && cleanSearch.isEmpty() && page == 1) {
+            val p = prefs(context)
+            val raw = p.getString(KEY_HOME_FEED_JSON, null) ?: return null
+            val ts = p.getLong(KEY_HOME_FEED_TS, 0L)
+            if (allowStale || now - ts < FEED_CACHE_MS) {
+                parseWallpapersResponse(raw, 1)?.takeIf { it.configured && it.items.isNotEmpty() }?.let { parsed ->
+                    synchronized(cachedFeeds) {
+                        cachedFeeds[cacheKey] = ts to parsed
+                    }
+                    return parsed
+                }
+            }
+        }
+        return null
+    }
+
     suspend fun fetchCategories(
         okHttpClient: OkHttpClient,
         baseUrl: String,
         tokenStore: EncryptedTokenStore,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        context: Context? = null
     ): Result<NexWallCategoriesResponse> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             cachedCategories?.let { (ts, data) ->
                 if (now - ts < CATEGORIES_CACHE_MS) return@withContext Result.success(data)
             }
+            if (context != null) {
+                val p = prefs(context)
+                val ts = p.getLong(KEY_CATEGORIES_TS, 0L)
+                val raw = p.getString(KEY_CATEGORIES_JSON, null)
+                if (raw != null && now - ts < CATEGORIES_CACHE_MS) {
+                    parseCategoriesResponse(raw)?.takeIf { it.configured && !it.rateLimited && it.categories.isNotEmpty() }?.let { parsed ->
+                        cachedCategories = ts to parsed
+                        return@withContext Result.success(parsed)
+                    }
+                }
+            }
         }
         runCatching {
-            val token = tokenStore.getSession()?.accessToken ?: error("Missing session token")
+            val token = tokenStore.currentSessionOrNull()?.accessToken
+                ?: tokenStore.getSession()?.accessToken
+                ?: error("Missing session token")
             val url = "${baseUrl.trimEnd('/')}/v1/wallpapers/categories"
             val req = Request.Builder()
                 .url(url)
@@ -854,34 +1007,17 @@ object NexWallWallpaperClient {
             okHttpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val obj = JSONObject(raw)
-                val configured = obj.optBoolean("configured", false)
-                val rateLimited = obj.optBoolean("rateLimited", false)
-                val arr = obj.optJSONArray("categories")
-                val list = mutableListOf<NexWallCategory>()
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val id = item.optString("id").trim()
-                        val name = item.optString("name").trim()
-                        if (id.isEmpty() || name.isEmpty()) continue
-                        val cover = if (item.isNull("coverImageUrl")) null else item.optString("coverImageUrl").takeIf { it.startsWith("https://") }
-                        list.add(
-                            NexWallCategory(
-                                id = id,
-                                name = name,
-                                slug = item.optString("slug"),
-                                wallpaperCount = item.optInt("wallpaperCount", 0),
-                                coverImageUrl = cover
-                            )
-                        )
+                val parsed = parseCategoriesResponse(raw) ?: error("Invalid categories response")
+                if (parsed.configured && !parsed.rateLimited && parsed.categories.isNotEmpty()) {
+                    cachedCategories = now to parsed
+                    if (context != null) {
+                        prefs(context).edit()
+                            .putString(KEY_CATEGORIES_JSON, raw)
+                            .putLong(KEY_CATEGORIES_TS, now)
+                            .apply()
                     }
                 }
-                NexWallCategoriesResponse(configured, list, rateLimited).also { parsed ->
-                    if (parsed.configured && !parsed.rateLimited && parsed.categories.isNotEmpty()) {
-                        cachedCategories = now to parsed
-                    }
-                }
+                parsed
             }
         }
     }
@@ -893,7 +1029,8 @@ object NexWallWallpaperClient {
         categoryId: String = "",
         search: String = "",
         page: Int = 1,
-        perPage: Int = 20
+        perPage: Int = 20,
+        context: Context? = null
     ): Result<NexWallWallpapersResponse> = withContext(Dispatchers.IO) {
         val cleanCat = categoryId.trim()
         val cleanSearch = search.trim()
@@ -904,8 +1041,23 @@ object NexWallWallpaperClient {
                 if (now - ts < FEED_CACHE_MS) return@withContext Result.success(data)
             }
         }
+        if (context != null && cleanCat.isEmpty() && cleanSearch.isEmpty() && page == 1) {
+            val p = prefs(context)
+            val ts = p.getLong(KEY_HOME_FEED_TS, 0L)
+            val raw = p.getString(KEY_HOME_FEED_JSON, null)
+            if (raw != null && now - ts < FEED_CACHE_MS) {
+                parseWallpapersResponse(raw, 1)?.takeIf { it.configured && !it.rateLimited && it.items.isNotEmpty() }?.let { parsed ->
+                    synchronized(cachedFeeds) {
+                        cachedFeeds[cacheKey] = ts to parsed
+                    }
+                    return@withContext Result.success(parsed)
+                }
+            }
+        }
         runCatching {
-            val token = tokenStore.getSession()?.accessToken ?: error("Missing session token")
+            val token = tokenStore.currentSessionOrNull()?.accessToken
+                ?: tokenStore.getSession()?.accessToken
+                ?: error("Missing session token")
             val queryParams = buildList {
                 if (cleanCat.isNotEmpty()) add("categoryId=${java.net.URLEncoder.encode(cleanCat, "UTF-8")}")
                 if (cleanSearch.length >= 2) add("search=${java.net.URLEncoder.encode(cleanSearch, "UTF-8")}")
@@ -922,47 +1074,19 @@ object NexWallWallpaperClient {
             okHttpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val obj = JSONObject(raw)
-                val configured = obj.optBoolean("configured", false)
-                val rateLimited = obj.optBoolean("rateLimited", false)
-                val blocked = obj.optBoolean("blocked", false)
-                val arr = obj.optJSONArray("items")
-                val list = mutableListOf<NexWallWallpaperItem>()
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val id = item.optString("id").trim()
-                        val imageUrl = item.optString("imageUrl").trim()
-                        if (id.isEmpty() || !imageUrl.startsWith("https://")) continue
-                        val thumbUrl = item.optString("thumbnailUrl").trim()
-                            .takeIf { it.startsWith("https://") } ?: imageUrl
-                        list.add(
-                            NexWallWallpaperItem(
-                                id = id,
-                                categoryId = item.optString("categoryId"),
-                                title = item.optString("title", "Wallpaper").ifBlank { "Wallpaper" },
-                                imageUrl = imageUrl,
-                                thumbnailUrl = thumbUrl,
-                                resolution = item.optString("resolution")
-                            )
-                        )
+                val parsed = parseWallpapersResponse(raw, page) ?: error("Invalid wallpapers response")
+                if (parsed.configured && !parsed.rateLimited && parsed.items.isNotEmpty()) {
+                    synchronized(cachedFeeds) {
+                        cachedFeeds[cacheKey] = now to parsed
+                    }
+                    if (context != null && cleanCat.isEmpty() && cleanSearch.isEmpty() && page == 1) {
+                        prefs(context).edit()
+                            .putString(KEY_HOME_FEED_JSON, raw)
+                            .putLong(KEY_HOME_FEED_TS, now)
+                            .apply()
                     }
                 }
-                NexWallWallpapersResponse(
-                    configured = configured,
-                    items = list,
-                    currentPage = obj.optInt("currentPage", page),
-                    lastPage = obj.optInt("lastPage", page),
-                    total = obj.optInt("total", list.size),
-                    rateLimited = rateLimited,
-                    blocked = blocked
-                ).also { parsed ->
-                    if (parsed.configured && !parsed.rateLimited && parsed.items.isNotEmpty()) {
-                        synchronized(cachedFeeds) {
-                            cachedFeeds[cacheKey] = now to parsed
-                        }
-                    }
-                }
+                parsed
             }
         }
     }

@@ -38,6 +38,8 @@ data class AiChatMessage(
     val text: String,
     val thumbnailPath: String? = null,
     val isVideo: Boolean = false,
+    val audioPath: String? = null,
+    val audioDurationMs: Long = 0L,
     val timestampMs: Long = System.currentTimeMillis(),
     val sources: List<AiWebSource> = emptyList(),
     val deliveryStatus: String = "READ",
@@ -74,6 +76,12 @@ data class PreparedAiMedia(
     val thumbnailPath: String?,
     val isVideo: Boolean,
     val aspectRatio: String? = null
+)
+
+data class PreparedAiVoiceNote(
+    val attachment: AiAttachmentDto,
+    val localAudioPath: String,
+    val durationMs: Long
 )
 
 object GtsacmAiMediaHelper {
@@ -153,7 +161,12 @@ object GtsacmAiMediaHelper {
             val preview = lastMsg?.text
                 ?.replace(Regex("\\s+"), " ")
                 ?.trim()
-                ?.ifBlank { lastMsg.projectBundle?.name.orEmpty() }
+                ?.ifBlank {
+                    when {
+                        lastMsg.audioPath != null -> "🎤 Voice note"
+                        else -> lastMsg.projectBundle?.name.orEmpty()
+                    }
+                }
                 .orEmpty()
             store.saveListPreview(
                 userId = userId,
@@ -338,8 +351,10 @@ object GtsacmAiMediaHelper {
         text: String,
         isVideo: Boolean,
         hasMedia: Boolean,
+        isAudio: Boolean = false,
         fallbackPhoto: String = "Photo chat",
         fallbackVideo: String = "Video chat",
+        fallbackVoice: String = "Voice note",
         fallbackDefault: String = "New Chat"
     ): String {
         val cleaned = text.replace(Regex("\\s+"), " ").trim()
@@ -347,9 +362,64 @@ object GtsacmAiMediaHelper {
             return if (cleaned.length > 38) cleaned.take(38).trimEnd() + "…" else cleaned
         }
         return when {
+            isAudio -> fallbackVoice
             isVideo -> fallbackVideo
             hasMedia -> fallbackPhoto
             else -> fallbackDefault
+        }
+    }
+
+    suspend fun prepareVoiceNote(
+        context: Context,
+        sourceFile: File,
+        durationMs: Long,
+        userId: String
+    ): PreparedAiVoiceNote = withContext(Dispatchers.IO) {
+        val userKey = gtsacmUserStorageKey(userId)
+            ?: throw IllegalStateException("Missing user session")
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) {
+            throw IllegalStateException("Recording is empty")
+        }
+        val ext = sourceFile.extension.lowercase()
+        val mimeType = when (ext) {
+            "m4a", "mp4" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "mp3" -> "audio/mpeg"
+            "ogg" -> "audio/ogg"
+            "wav" -> "audio/wav"
+            "webm" -> "audio/webm"
+            else -> throw IllegalArgumentException("unsupported_audio_format")
+        }
+        // Keep raw bytes safely under backend MAX_MEDIA_BASE64_CHARS (14_000_000 chars ~= 10.5 MB)
+        if (sourceFile.length() > 9_500_000L) {
+            throw IllegalArgumentException("audio_too_large")
+        }
+        val dir = thumbsDirFor(context, userKey).apply { mkdirs() }
+        val localFile = File(dir, "voice_${UUID.randomUUID()}.$ext")
+        try {
+            sourceFile.inputStream().use { input ->
+                FileOutputStream(localFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            val bytes = localFile.readBytes()
+            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            // Remove temp recorder file now that we have a scoped copy inside user's AI directory
+            if (sourceFile.absolutePath != localFile.absolutePath) {
+                runCatching { sourceFile.delete() }
+            }
+            PreparedAiVoiceNote(
+                attachment = AiAttachmentDto(
+                    mimeType = mimeType,
+                    dataBase64 = base64,
+                    kind = "audio"
+                ),
+                localAudioPath = localFile.absolutePath,
+                durationMs = durationMs.coerceAtLeast(500L)
+            )
+        } catch (t: Throwable) {
+            runCatching { localFile.delete() }
+            throw t
         }
     }
 

@@ -322,6 +322,7 @@ class AppContainer(context: Context) {
                         if (conv?.isBlockedByMe == true || conv?.hasBlockedMe == true) {
                             return@collect
                         }
+                        networkModule.realtimeSocketManager.setCallUrgent(true)
                         acquireCallWakeLock()
                         val prompt = IncomingCallPrompt(
                             callId = event.callId,
@@ -350,6 +351,7 @@ class AppContainer(context: Context) {
                     }
                     is RealtimeEvent.CallMissed -> {
                         markCallTerminated(event.callId)
+                        networkModule.realtimeSocketManager.setCallUrgent(false)
                         stopIncomingCallAlert(event.callId)
                         if (_incomingCall.value?.callId == event.callId) {
                             _incomingCall.value = null
@@ -359,6 +361,9 @@ class AppContainer(context: Context) {
                     is RealtimeEvent.CallSignal -> {
                         if (event.type == "call.end" || event.type == "call.reject" || event.type == "call.accept") {
                             markCallTerminated(event.callId)
+                            if (event.type == "call.end" || event.type == "call.reject") {
+                                networkModule.realtimeSocketManager.setCallUrgent(false)
+                            }
                             stopIncomingCallAlert(event.callId)
                             if (_incomingCall.value?.callId == event.callId) {
                                 _incomingCall.value = null
@@ -650,6 +655,7 @@ class AppContainer(context: Context) {
                         callerId = parsed.callerId,
                         callerAvatarMediaId = parsed.callerAvatarMediaId
                     )
+                    networkModule.realtimeSocketManager.setCallUrgent(true)
                     networkModule.realtimeSocketManager.start()
                     BackgroundSyncJobService.scheduleImmediateCheck(appContext)
                 }

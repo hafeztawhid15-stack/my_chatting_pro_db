@@ -764,6 +764,12 @@
     <string name="gtsacm_ai_history_cleared">সব এআই চ্যাট হিস্ট্রি মুছে ফেলা হয়েছে</string>
     <string name="gtsacm_ai_untitled_photo">ছবি বিশ্লেষণ</string>
     <string name="gtsacm_ai_untitled_video">ভিডিও বিশ্লেষণ</string>
+    <string name="gtsacm_ai_untitled_voice">ভয়েস নোট</string>
+    <string name="gtsacm_ai_voice_note_too_large">ভয়েস নোট অনেক বড় হয়ে গেছে। একটু ছোট করে রেকর্ড করুন।</string>
+    <string name="gtsacm_ai_voice_note_unsupported">এই অডিও ফরম্যাটটি এআই ভয়েস নোটে সাপোর্ট করে না।</string>
+    <string name="gtsacm_ai_voice_play_cd">ভয়েস নোট চালান</string>
+    <string name="gtsacm_ai_voice_pause_cd">ভয়েস নোট থামান</string>
+    <string name="gtsacm_ai_voice_recording_short">রেকর্ডিং খুব ছোট হয়েছে। অন্তত ১ সেকেন্ড কথা বলে পাঠান।</string>
     <string name="gtsacm_ai_call_greeting">আসসালামু আলাইকুম, আমি GTSACM AI। বলুন, কীভাবে সাহায্য করতে পারি?</string>
     <string name="gtsacm_ai_call_pick_photo_btn">ছবি দেখান</string>
     <string name="gtsacm_ai_call_pick_photo_cd">কলে ছবি শেয়ার করুন</string>

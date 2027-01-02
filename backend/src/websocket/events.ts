@@ -17,6 +17,7 @@ export type RealtimeEventType =
   | 'call.offer'
   | 'call.answer'
   | 'call.ice'
+  | 'call.ice_restart'
   | 'call.end'
   | 'call.missed'
   | 'call.state'

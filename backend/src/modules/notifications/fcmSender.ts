@@ -119,6 +119,7 @@ async function getGoogleAccessToken(creds: FcmCredentials): Promise<string | nul
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${encodeURIComponent(assertion)}`,
+    signal: AbortSignal.timeout(4500),
   });
 
   if (!res.ok) return null;
@@ -195,6 +196,7 @@ export async function sendFcmDataMessages(
             android: androidBlock,
           },
         }),
+        signal: AbortSignal.timeout(4500),
       });
 
       if ((res.status === 404 || res.status === 400) && options.onUnregistered) {

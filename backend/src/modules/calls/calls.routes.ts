@@ -7,7 +7,10 @@ export const callsRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>(
 
 callsRoutes.get('/ice-servers', authMiddleware, async (c) => {
   const service = new CallsService(c.env, c.get('db'));
-  const result = await service.getIceServers();
+  const result = await service.getIceServers({
+    clientIp: c.req.header('CF-Connecting-IP') ?? undefined,
+    clientCountry: c.req.header('CF-IPCountry') ?? undefined,
+  });
   return c.json(result);
 });
 
@@ -56,11 +59,22 @@ callsRoutes.post('/', authMiddleware, async (c) => {
     callType?: 'audio' | 'video';
   }>();
   const service = new CallsService(c.env, c.get('db'));
-  const call = await service.initiateCall(auth.userId, {
-    conversationId: body.conversationId ?? '',
-    calleeId: body.calleeId ?? '',
-    callType: body.callType === 'video' ? 'video' : 'audio',
-  });
+  const scheduleBg = (promise: Promise<unknown>) => {
+    try {
+      c.executionCtx.waitUntil(promise);
+    } catch {
+      void promise;
+    }
+  };
+  const call = await service.initiateCall(
+    auth.userId,
+    {
+      conversationId: body.conversationId ?? '',
+      calleeId: body.calleeId ?? '',
+      callType: body.callType === 'video' ? 'video' : 'audio',
+    },
+    scheduleBg
+  );
   return c.json({ call }, 201);
 });
 
@@ -78,7 +92,14 @@ callsRoutes.post('/:callId/state', authMiddleware, async (c) => {
   const body = await c.req.json<{ action?: 'accept' | 'reject' | 'end' | 'missed' }>();
   const action = body.action ?? 'end';
   const service = new CallsService(c.env, c.get('db'));
-  const result = await service.updateCallState(auth.userId, callId, action);
+  const scheduleBg = (promise: Promise<unknown>) => {
+    try {
+      c.executionCtx.waitUntil(promise);
+    } catch {
+      void promise;
+    }
+  };
+  const result = await service.updateCallState(auth.userId, callId, action, scheduleBg);
   return c.json(result);
 });
 

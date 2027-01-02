@@ -97,6 +97,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.mychattingpro.core.common.findActivity
 import com.mychattingpro.core.network.NetworkModule
@@ -145,16 +146,39 @@ fun ChatWallpaperPickerDialog(
     var searchDraft by remember { mutableStateOf("") }
     var committedSearch by remember { mutableStateOf("") }
 
-    var remoteCategories by remember { mutableStateOf<List<NexWallCategory>>(emptyList()) }
-    var apiConfigured by remember { mutableStateOf(true) }
+    val cachedCatsInit = remember(context) {
+        NexWallWallpaperClient.peekCachedCategories(context)
+    }
+    val cachedHomeInit = remember(context) {
+        NexWallWallpaperClient.peekCachedFeed(context)
+    }
+    val initialSafeCats = remember(cachedCatsInit) {
+        cachedCatsInit?.categories.orEmpty().filter { cat ->
+            !ChatWallpaperSafetyFilter.isBlockedText(cat.name) &&
+                !ChatWallpaperSafetyFilter.isBlockedText(cat.slug)
+        }
+    }
+    val initialSafeHome = remember(cachedHomeInit, initialSafeCats) {
+        val catNames = initialSafeCats.associate { it.id to it.name }
+        cachedHomeInit?.items.orEmpty().filter { item ->
+            val catName = catNames[item.categoryId].orEmpty()
+            val urlPath = runCatching { Uri.parse(item.imageUrl).path.orEmpty() }.getOrDefault("")
+            !ChatWallpaperSafetyFilter.isBlockedText(item.title) &&
+                !ChatWallpaperSafetyFilter.isBlockedText(catName) &&
+                !ChatWallpaperSafetyFilter.isBlockedText(urlPath)
+        }
+    }
+
+    var remoteCategories by remember { mutableStateOf(initialSafeCats) }
+    var apiConfigured by remember { mutableStateOf(cachedCatsInit?.configured ?: cachedHomeInit?.configured ?: true) }
     var rateLimited by remember { mutableStateOf(false) }
     var blockedSearch by remember { mutableStateOf(false) }
-    var isLoadingCategories by remember { mutableStateOf(isOnline) }
+    var isLoadingCategories by remember { mutableStateOf(isOnline && initialSafeCats.isEmpty()) }
 
     // Separate paginated feeds for Home vs selected Category
-    var homeItems by remember { mutableStateOf<List<NexWallWallpaperItem>>(emptyList()) }
-    var homePage by remember { mutableIntStateOf(1) }
-    var homeLastPage by remember { mutableIntStateOf(1) }
+    var homeItems by remember { mutableStateOf(initialSafeHome) }
+    var homePage by remember { mutableIntStateOf(cachedHomeInit?.currentPage ?: 1) }
+    var homeLastPage by remember { mutableIntStateOf(cachedHomeInit?.lastPage ?: 1) }
     var isLoadingHome by remember { mutableStateOf(false) }
     var isLoadingMoreHome by remember { mutableStateOf(false) }
     var homeLoadFailed by remember { mutableStateOf(false) }
@@ -167,6 +191,16 @@ fun ChatWallpaperPickerDialog(
     var catLoadFailed by remember { mutableStateOf(false) }
 
     var localDownloads by remember(savedOfflineWallpapers) { mutableStateOf(savedOfflineWallpapers) }
+    val savedLocalFileMap = remember(localDownloads) {
+        buildMap<String, File> {
+            localDownloads.forEach { item ->
+                val f = File(item.thumbnailUrl)
+                if (f.exists() && f.length() > 1024L) {
+                    put(item.id, f)
+                }
+            }
+        }
+    }
     var previewSelection by remember { mutableStateOf<WallpaperPreviewSelection?>(null) }
 
     val homeGridState = rememberLazyGridState()
@@ -269,7 +303,26 @@ fun ChatWallpaperPickerDialog(
             isLoadingCategories = false
             return@LaunchedEffect
         }
-        isLoadingCategories = true
+        // Launch categories and home feed IN PARALLEL to cut cold-load time in half
+        val hasCachedCats = remoteCategories.isNotEmpty()
+        val hasCachedHome = homeItems.isNotEmpty()
+        if (!hasCachedCats) isLoadingCategories = true
+        if (!hasCachedHome && committedSearch.isBlank()) {
+            loadHomeFeed(committedSearch, 1, append = false)
+        } else if (hasCachedHome && committedSearch.isBlank()) {
+            // Silently refresh in background without wiping visible cards
+            scope.launch {
+                onFetchWallpapers("", "", 1).onSuccess { resp ->
+                    apiConfigured = resp.configured
+                    rateLimited = resp.rateLimited
+                    if (resp.configured && !resp.rateLimited && resp.items.isNotEmpty()) {
+                        homePage = resp.currentPage
+                        homeLastPage = resp.lastPage
+                        homeItems = filterSafeItems(resp.items, "")
+                    }
+                }
+            }
+        }
         onFetchCategories().onSuccess { resp ->
             apiConfigured = resp.configured
             rateLimited = resp.rateLimited
@@ -277,12 +330,13 @@ fun ChatWallpaperPickerDialog(
                 !ChatWallpaperSafetyFilter.isBlockedText(cat.name) &&
                     !ChatWallpaperSafetyFilter.isBlockedText(cat.slug)
             }
-            remoteCategories = safeCats
-            if (resp.configured && !resp.rateLimited && safeCats.isNotEmpty() && homeItems.isEmpty()) {
-                loadHomeFeed(committedSearch, 1, append = false)
+            if (safeCats.isNotEmpty() || !hasCachedCats) {
+                remoteCategories = safeCats
             }
         }.onFailure {
-            apiConfigured = false
+            if (!hasCachedCats && !hasCachedHome) {
+                apiConfigured = false
+            }
         }
         isLoadingCategories = false
     }
@@ -586,7 +640,7 @@ fun ChatWallpaperPickerDialog(
                                     blockedSearch ||
                                     homeLoadFailed
                                 )
-                            if (isLoadingCategories || (showRemoteHome && isLoadingHome && homeItems.isEmpty())) {
+                            if (showRemoteHome && homeItems.isEmpty() && (isLoadingHome || isLoadingCategories)) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(strokeWidth = 3.dp)
                                 }
@@ -640,9 +694,8 @@ fun ChatWallpaperPickerDialog(
                                             }
                                         } else {
                                             items(homeItems, key = { it.id }) { wp ->
-                                                val localFile = remember(wp.id) {
-                                                    ChatWallpaperOfflineStore.findLocalFile(context, wp.id)
-                                                }
+                                                val localFile = savedLocalFileMap[wp.id]
+                                                val thumbKey = "wp_thumb:${wp.id}"
                                                 PortraitWallpaperCard(
                                                     isSelected = selectedWallpaperId == wp.id,
                                                     onClick = {
@@ -652,7 +705,9 @@ fun ChatWallpaperPickerDialog(
                                                             title = wp.title,
                                                             categoryLabel = categoryNameById[wp.categoryId].orEmpty(),
                                                             resolution = wp.resolution,
-                                                            localFilePath = localFile?.absolutePath
+                                                            localFilePath = localFile?.absolutePath,
+                                                            thumbnailUrl = wp.thumbnailUrl,
+                                                            thumbCacheKey = thumbKey
                                                         )
                                                     },
                                                     testTag = "wallpaper_tile_${wp.id}"
@@ -660,7 +715,11 @@ fun ChatWallpaperPickerDialog(
                                                     AsyncImage(
                                                         model = ImageRequest.Builder(context)
                                                             .data(localFile ?: wp.thumbnailUrl)
-                                                            .crossfade(true)
+                                                            .size(420, 700)
+                                                            .precision(Precision.INEXACT)
+                                                            .allowRgb565(true)
+                                                            .memoryCacheKey(thumbKey)
+                                                            .crossfade(120)
                                                             .build(),
                                                         imageLoader = networkModule.imageLoader,
                                                         contentDescription = wp.title,
@@ -720,8 +779,9 @@ fun ChatWallpaperPickerDialog(
                                             }
                                         } else {
                                             items(filteredDownloads, key = { it.id }) { wp ->
-                                                val localModel: Any = File(wp.thumbnailUrl).takeIf { it.exists() }
-                                                    ?: wp.imageUrl
+                                                val localFile = savedLocalFileMap[wp.id]
+                                                val localModel: Any = localFile ?: wp.imageUrl
+                                                val thumbKey = "wp_thumb:${wp.id}"
                                                 PortraitWallpaperCard(
                                                     isSelected = selectedWallpaperId == wp.id,
                                                     onClick = {
@@ -731,7 +791,9 @@ fun ChatWallpaperPickerDialog(
                                                             title = wp.title,
                                                             categoryLabel = context.getString(R.string.wallpaper_tab_downloads),
                                                             resolution = wp.resolution,
-                                                            localFilePath = File(wp.thumbnailUrl).takeIf { it.exists() }?.absolutePath
+                                                            localFilePath = localFile?.absolutePath,
+                                                            thumbnailUrl = wp.thumbnailUrl,
+                                                            thumbCacheKey = thumbKey
                                                         )
                                                     },
                                                     testTag = "wallpaper_tile_${wp.id}"
@@ -739,7 +801,11 @@ fun ChatWallpaperPickerDialog(
                                                     AsyncImage(
                                                         model = ImageRequest.Builder(context)
                                                             .data(localModel)
-                                                            .crossfade(true)
+                                                            .size(420, 700)
+                                                            .precision(Precision.INEXACT)
+                                                            .allowRgb565(true)
+                                                            .memoryCacheKey(thumbKey)
+                                                            .crossfade(120)
                                                             .build(),
                                                         imageLoader = networkModule.imageLoader,
                                                         contentDescription = wp.title,
@@ -915,9 +981,8 @@ fun ChatWallpaperPickerDialog(
                                             }
                                         } else {
                                             items(catItems, key = { it.id }) { wp ->
-                                                val localFile = remember(wp.id) {
-                                                    ChatWallpaperOfflineStore.findLocalFile(context, wp.id)
-                                                }
+                                                val localFile = savedLocalFileMap[wp.id]
+                                                val thumbKey = "wp_thumb:${wp.id}"
                                                 PortraitWallpaperCard(
                                                     isSelected = selectedWallpaperId == wp.id,
                                                     onClick = {
@@ -927,7 +992,9 @@ fun ChatWallpaperPickerDialog(
                                                             title = wp.title,
                                                             categoryLabel = openedCategory.name,
                                                             resolution = wp.resolution,
-                                                            localFilePath = localFile?.absolutePath
+                                                            localFilePath = localFile?.absolutePath,
+                                                            thumbnailUrl = wp.thumbnailUrl,
+                                                            thumbCacheKey = thumbKey
                                                         )
                                                     },
                                                     testTag = "wallpaper_tile_${wp.id}"
@@ -935,7 +1002,11 @@ fun ChatWallpaperPickerDialog(
                                                     AsyncImage(
                                                         model = ImageRequest.Builder(context)
                                                             .data(localFile ?: wp.thumbnailUrl)
-                                                            .crossfade(true)
+                                                            .size(420, 700)
+                                                            .precision(Precision.INEXACT)
+                                                            .allowRgb565(true)
+                                                            .memoryCacheKey(thumbKey)
+                                                            .crossfade(120)
                                                             .build(),
                                                         imageLoader = networkModule.imageLoader,
                                                         contentDescription = wp.title,
@@ -1006,8 +1077,9 @@ fun ChatWallpaperPickerDialog(
                                         .testTag("wallpaper_downloads_grid")
                                 ) {
                                     items(filteredDownloads, key = { it.id }) { wp ->
-                                        val localModel: Any = File(wp.thumbnailUrl).takeIf { it.exists() }
-                                            ?: wp.imageUrl
+                                        val localFile = savedLocalFileMap[wp.id]
+                                        val localModel: Any = localFile ?: wp.imageUrl
+                                        val thumbKey = "wp_thumb:${wp.id}"
                                         PortraitWallpaperCard(
                                             isSelected = selectedWallpaperId == wp.id,
                                             onClick = {
@@ -1017,7 +1089,9 @@ fun ChatWallpaperPickerDialog(
                                                     title = wp.title,
                                                     categoryLabel = context.getString(R.string.wallpaper_tab_downloads),
                                                     resolution = wp.resolution,
-                                                    localFilePath = File(wp.thumbnailUrl).takeIf { it.exists() }?.absolutePath
+                                                    localFilePath = localFile?.absolutePath,
+                                                    thumbnailUrl = wp.thumbnailUrl,
+                                                    thumbCacheKey = thumbKey
                                                 )
                                             },
                                             testTag = "wallpaper_tile_${wp.id}"
@@ -1025,7 +1099,11 @@ fun ChatWallpaperPickerDialog(
                                             AsyncImage(
                                                 model = ImageRequest.Builder(context)
                                                     .data(localModel)
-                                                    .crossfade(true)
+                                                    .size(420, 700)
+                                                    .precision(Precision.INEXACT)
+                                                    .allowRgb565(true)
+                                                    .memoryCacheKey(thumbKey)
+                                                    .crossfade(120)
                                                     .build(),
                                                 imageLoader = networkModule.imageLoader,
                                                 contentDescription = wp.title,
@@ -1049,7 +1127,7 @@ fun ChatWallpaperPickerDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = safeBottomInset)
+                            .padding(bottom = maxOf(safeBottomInset, 28.dp) + 14.dp)
                     ) {
                         HorizontalDivider(
                             thickness = 0.5.dp,
@@ -1140,6 +1218,7 @@ private fun PortraitWallpaperCard(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = if (isSelected) {
             BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
         } else {
@@ -1227,7 +1306,10 @@ private fun CategoryPosterCard(
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(coverUrl)
-                            .crossfade(true)
+                            .size(480, 420)
+                            .precision(Precision.INEXACT)
+                            .allowRgb565(true)
+                            .crossfade(120)
                             .build(),
                         imageLoader = networkModule.imageLoader,
                         contentDescription = title,

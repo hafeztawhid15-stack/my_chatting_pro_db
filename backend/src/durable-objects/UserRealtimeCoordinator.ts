@@ -39,6 +39,7 @@ export class UserRealtimeCoordinator extends DurableObject<Env> {
         envelope.type === 'call.offer' ||
         envelope.type === 'call.answer' ||
         envelope.type === 'call.ice' ||
+        envelope.type === 'call.ice_restart' ||
         envelope.type === 'call.end' ||
         envelope.type === 'call.state' ||
         envelope.type === 'call.missed';
@@ -51,6 +52,7 @@ export class UserRealtimeCoordinator extends DurableObject<Env> {
         envelope.type !== 'typing.start' &&
         envelope.type !== 'typing.stop' &&
         envelope.type !== 'call.ice' &&
+        envelope.type !== 'call.ice_restart' &&
         envelope.type !== 'call.offer' &&
         envelope.type !== 'call.answer' &&
         envelope.type !== 'call.ringing' &&
@@ -131,9 +133,12 @@ export class UserRealtimeCoordinator extends DurableObject<Env> {
       await this.ctx.storage.put('last_active_ms', now);
       await this.ctx.storage.setAlarm(now + this.presenceTimeoutMs);
 
-      // Update online presence in Supabase PostgreSQL & notify conversation peers
+      // Update online presence in Supabase PostgreSQL & notify peers asynchronously
+      // so the WebSocket ack & missed call signal replay happen immediately.
       const db = createSupabaseDb(this.env);
-      await db.updateUserPresence(userId, true, now);
+      this.ctx.waitUntil(
+        db.updateUserPresence(userId, true, now).catch(() => undefined)
+      );
       this.ctx.waitUntil(this.broadcastPresenceToPeers(userId, true, now));
 
       // Send initial connection ack
@@ -278,6 +283,7 @@ export class UserRealtimeCoordinator extends DurableObject<Env> {
         parsed.type === 'call.offer' ||
         parsed.type === 'call.answer' ||
         parsed.type === 'call.ice' ||
+        parsed.type === 'call.ice_restart' ||
         parsed.type === 'call.end')
     ) {
       try {

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.webrtc.VideoSink
 
@@ -95,6 +96,8 @@ class CallViewModel(
     init {
         webRtcManager.setSignalEmitter(::emitCallSignal)
         webRtcManager.applyNetworkQualityProfile(networkMonitor.isMeteredOrConstrained.value)
+        socketManager.setCallUrgent(true)
+        webRtcManager.preWarmFactory()
         listenToSignaling()
         observeNetworkForReconnecting()
         observePeerPresence()
@@ -213,11 +216,14 @@ class CallViewModel(
         socketManager.sendSignaling(type, payload)
         val cid = payload.optString("callId").ifBlank { activeCallId }
         if (cid.isBlank()) return
+        val isRelayCandidate = type == "call.ice" &&
+            payload.optString("candidate").contains(" typ relay", ignoreCase = true)
         val shouldRelayHttp = type != "call.ice" ||
+            isRelayCandidate ||
             !socketManager.isConnected() ||
-            iceFallbackRelayCount < 8
+            iceFallbackRelayCount < 24
         if (!shouldRelayHttp) return
-        if (type == "call.ice") {
+        if (type == "call.ice" && !isRelayCandidate) {
             iceFallbackRelayCount++
         }
         viewModelScope.launch {
@@ -236,7 +242,7 @@ class CallViewModel(
     private fun startSignalPolling(callId: String) {
         if (callId.isBlank() || signalPollJob?.isActive == true) return
         signalPollJob = viewModelScope.launch {
-            for (attempt in 0 until 35) {
+            for (attempt in 0 until 60) {
                 val st = _uiState.value.stage
                 if (st != WebRtcConnectionStage.CALLING &&
                     st != WebRtcConnectionStage.RINGING &&
@@ -255,7 +261,7 @@ class CallViewModel(
                     }
                     socketManager.ingestRealtimeEnvelope(sig)
                 }
-                delay(1_500L)
+                delay(if (attempt < 20) 650L else 1_200L)
             }
         }
     }
@@ -269,27 +275,33 @@ class CallViewModel(
         startedSession = true
 
         viewModelScope.launch {
+            socketManager.setCallUrgent(true)
             socketManager.start()
+            webRtcManager.preWarmFactory()
             webRtcManager.applyNetworkQualityProfile(networkMonitor.isMeteredOrConstrained.value)
+
+            val freshCached = getCachedIceServersIfValid()
+            if (freshCached != null) {
+                cachedIceServers = freshCached.first
+                _uiState.value = _uiState.value.copy(turnConfigured = freshCached.second)
+            }
 
             if (!isIncoming) {
                 val iceDeferred = async {
-                    callRepository.fetchIceServers().getOrElse {
-                        defaultStunServers() to false
-                    }
+                    freshCached ?: fetchIceServersBounded()
                 }
                 val createDeferred = async {
                     callRepository.initiateCall(conversationId, peerUserId, isVideo)
                 }
+                val created = createDeferred.await()
                 val (iceServers, turnConfigured) = iceDeferred.await()
                 cachedIceServers = iceServers
                 _uiState.value = _uiState.value.copy(turnConfigured = turnConfigured)
 
-                val created = createDeferred.await()
                 created.onSuccess { cid ->
                     activeCallId = cid
                     _uiState.value = _uiState.value.copy(callId = cid)
-                    val ok = webRtcManager.startSession(
+                    val ok = webRtcManager.startSessionAsync(
                         callId = cid,
                         conversationId = conversationId,
                         peerUserId = peerUserId,
@@ -320,12 +332,7 @@ class CallViewModel(
                     )
                 }
             } else {
-                val iceRes = callRepository.fetchIceServers()
-                val (iceServers, turnConfigured) = iceRes.getOrElse {
-                    defaultStunServers() to false
-                }
-                cachedIceServers = iceServers
-                _uiState.value = _uiState.value.copy(turnConfigured = turnConfigured)
+                // Notify caller immediately that this device is ringing
                 emitCallSignal(
                     "call.ringing",
                     JSONObject().apply {
@@ -336,16 +343,36 @@ class CallViewModel(
                 )
                 if (autoAccept && !incomingHandled) {
                     acceptIncomingCall()
+                    return@launch
+                }
+                if (freshCached == null) {
+                    val (iceServers, turnConfigured) = fetchIceServersBounded()
+                    cachedIceServers = iceServers
+                    _uiState.value = _uiState.value.copy(turnConfigured = turnConfigured)
                 }
             }
+        }
+    }
+
+    private suspend fun fetchIceServersBounded(): Pair<List<IceServerConfig>, Boolean> {
+        val fetched = withTimeoutOrNull(3_000L) {
+            callRepository.fetchIceServers().getOrNull()
+        }
+        return if (fetched != null) {
+            putCachedIceServers(fetched.first, fetched.second)
+            fetched
+        } else {
+            defaultStunServers() to false
         }
     }
 
     private fun startOutgoingPollingAndTimeout(callId: String) {
         statusPollJob?.cancel()
         statusPollJob = viewModelScope.launch {
+            var attempt = 0
             while (isActive) {
-                delay(2_000L)
+                delay(if (attempt < 10) 900L else 1_500L)
+                attempt++
                 val currentStage = _uiState.value.stage
                 if (currentStage != WebRtcConnectionStage.CALLING &&
                     currentStage != WebRtcConnectionStage.RINGING
@@ -411,22 +438,28 @@ class CallViewModel(
         startConnectingWatchdog()
 
         viewModelScope.launch {
+            socketManager.setCallUrgent(true)
             socketManager.start()
+            webRtcManager.preWarmFactory()
             webRtcManager.applyNetworkQualityProfile(networkMonitor.isMeteredOrConstrained.value)
-            val iceDeferred = async {
-                if (cachedIceServers != null) null else callRepository.fetchIceServers().getOrNull()
-            }
-            val acceptStateJob = launch {
+
+            // Fire DB state update & immediate WS accept signal in parallel — never stall answer on DB round-trip.
+            launch {
                 runCatching { callRepository.updateCallState(activeCallId, "accept") }
             }
-            val fetched = iceDeferred.await()
-            if (fetched != null) {
-                cachedIceServers = fetched.first
-                _uiState.value = _uiState.value.copy(turnConfigured = fetched.second)
-            }
-            val iceServers = cachedIceServers ?: defaultStunServers().also { cachedIceServers = it }
+            sendAcceptSignal()
 
-            val ok = webRtcManager.startSession(
+            val cached = cachedIceServers?.let { it to _uiState.value.turnConfigured }
+                ?: getCachedIceServersIfValid()
+            val (iceServers, turnConfigured) = if (cached != null) {
+                cached
+            } else {
+                fetchIceServersBounded()
+            }
+            cachedIceServers = iceServers
+            _uiState.value = _uiState.value.copy(turnConfigured = turnConfigured)
+
+            val ok = webRtcManager.startSessionAsync(
                 callId = activeCallId,
                 conversationId = conversationId,
                 peerUserId = peerUserId,
@@ -450,9 +483,11 @@ class CallViewModel(
                 hasRemoteOffer = true
                 webRtcManager.handleRemoteOfferAndSendAnswer(offer)
             }
-            acceptStateJob.join()
-            sendAcceptSignal()
-            startAcceptRetryIfNoOffer()
+            // Send accept once more after PeerConnection is ready if offer hasn't arrived yet
+            if (!hasRemoteOffer) {
+                sendAcceptSignal()
+                startAcceptRetryIfNoOffer()
+            }
         }
     }
 
@@ -470,7 +505,7 @@ class CallViewModel(
     private fun startAcceptRetryIfNoOffer() {
         acceptRetryJob?.cancel()
         acceptRetryJob = viewModelScope.launch {
-            for (waitMs in listOf(2_000L, 3_000L, 4_000L)) {
+            for (waitMs in listOf(1_200L, 2_000L, 3_000L, 4_000L)) {
                 delay(waitMs)
                 if (hasRemoteOffer || _uiState.value.stage != WebRtcConnectionStage.CONNECTING) {
                     break
@@ -670,6 +705,7 @@ class CallViewModel(
 
         val isTerminal = stage == WebRtcConnectionStage.ENDED || stage == WebRtcConnectionStage.FAILED
         if (isTerminal) {
+            socketManager.setCallUrgent(false)
             webRtcManager.setLowLightBoost(false)
         }
         _uiState.value = _uiState.value.copy(
@@ -898,7 +934,7 @@ class CallViewModel(
     private fun startOfferRetryIfNoAnswer() {
         offerRetryJob?.cancel()
         offerRetryJob = viewModelScope.launch {
-            for (waitMs in listOf(2_500L, 3_500L, 4_500L)) {
+            for (waitMs in listOf(1_200L, 2_200L, 3_200L, 4_500L)) {
                 delay(waitMs)
                 if (hasRemoteAnswer || _uiState.value.stage != WebRtcConnectionStage.CONNECTING) {
                     break
@@ -935,6 +971,7 @@ class CallViewModel(
     override fun onCleared() {
         super.onCleared()
         cancelAllTimers()
+        socketManager.setCallUrgent(false)
         onStopIncomingAlert(activeCallId)
         webRtcManager.release()
     }
@@ -942,5 +979,23 @@ class CallViewModel(
     private companion object {
         const val MAX_ICE_RESTARTS = 5
         const val ICE_RESTART_COOLDOWN_MS = 2_500L
+        const val ICE_CACHE_TURN_TTL_MS = 20 * 60 * 1000L
+        const val ICE_CACHE_STUN_TTL_MS = 30 * 1000L
+
+        @Volatile
+        private var sharedIceCache: Pair<List<IceServerConfig>, Boolean>? = null
+        @Volatile
+        private var sharedIceCacheExpiresAtMs: Long = 0L
+
+        fun getCachedIceServersIfValid(): Pair<List<IceServerConfig>, Boolean>? {
+            val cached = sharedIceCache ?: return null
+            return if (System.currentTimeMillis() < sharedIceCacheExpiresAtMs) cached else null
+        }
+
+        fun putCachedIceServers(servers: List<IceServerConfig>, turnConfigured: Boolean) {
+            sharedIceCache = servers to turnConfigured
+            sharedIceCacheExpiresAtMs = System.currentTimeMillis() +
+                if (turnConfigured) ICE_CACHE_TURN_TTL_MS else ICE_CACHE_STUN_TTL_MS
+        }
     }
 }

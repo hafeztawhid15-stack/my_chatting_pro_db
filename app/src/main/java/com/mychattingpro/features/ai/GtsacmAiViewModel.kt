@@ -290,7 +290,7 @@ class GtsacmAiViewModel(
     fun deleteSession(sessionId: String) {
         val target = _sessions.value.firstOrNull { it.id == sessionId } ?: return
         val thumbsToDelete = target.messages.flatMap { msg ->
-            listOfNotNull(msg.thumbnailPath) + msg.generatedImagePaths + msg.generatedVideoPaths
+            listOfNotNull(msg.thumbnailPath, msg.audioPath) + msg.generatedImagePaths + msg.generatedVideoPaths
         }
         val remaining = _sessions.value.filterNot { it.id == sessionId }
         _sessions.value = remaining
@@ -379,7 +379,11 @@ class GtsacmAiViewModel(
                         AiChatHistoryItemDto(
                             role = if (msg.isUser) "user" else "model",
                             text = msg.text.ifBlank {
-                                if (msg.isVideo) "[Shared a video]" else "[Shared an image]"
+                                when {
+                                    msg.audioPath != null -> "[Sent a voice note]"
+                                    msg.isVideo -> "[Shared a video]"
+                                    else -> "[Shared an image]"
+                                }
                             }.take(1200)
                         )
                     }
@@ -690,6 +694,269 @@ class GtsacmAiViewModel(
         }
     }
 
+    fun sendVoiceNote(audioFile: java.io.File, durationMs: Long) {
+        if (_isSending.value) {
+            runCatching { audioFile.delete() }
+            return
+        }
+        val editTargetProject = _activeEditProject.value
+        _isSending.value = true
+        _thinkingStatus.value = if (editTargetProject != null) {
+            AiThinkingStatus.BUILDING_PROJECT
+        } else {
+            AiThinkingStatus.PREPARING
+        }
+        _videoProgressSeconds.value = 0
+        _isSearchingWeb.value = false
+        _errorMessage.value = null
+
+        val requestEpoch = historyClearEpoch
+        viewModelScope.launch {
+            var activeSessionIdForStatus: String? = null
+            var userMsgIdForStatus: String? = null
+            try {
+                val prepared = GtsacmAiMediaHelper.prepareVoiceNote(
+                    context = appContext,
+                    sourceFile = audioFile,
+                    durationMs = durationMs,
+                    userId = userId
+                )
+                if (requestEpoch != historyClearEpoch) {
+                    GtsacmAiMediaHelper.deleteThumbnails(listOf(prepared.localAudioPath))
+                    return@launch
+                }
+
+                val userMsg = AiChatMessage(
+                    isUser = true,
+                    text = "",
+                    audioPath = prepared.localAudioPath,
+                    audioDurationMs = prepared.durationMs,
+                    deliveryStatus = "SENDING"
+                )
+                userMsgIdForStatus = userMsg.id
+
+                val currentMessages = _messages.value
+                val historySnapshot = currentMessages
+                    .filterNot { it.isUser && (it.deliveryStatus == "FAILED" || it.deliveryStatus == "SENDING") }
+                    .takeLast(8)
+                    .map { msg ->
+                        AiChatHistoryItemDto(
+                            role = if (msg.isUser) "user" else "model",
+                            text = msg.text.ifBlank {
+                                when {
+                                    msg.audioPath != null -> "[Sent a voice note]"
+                                    msg.isVideo -> "[Shared a video]"
+                                    else -> "[Shared an image]"
+                                }
+                            }.take(1200)
+                        )
+                    }
+
+                val nowMs = System.currentTimeMillis()
+                val existingId = _activeSessionId.value
+                val existingSession = existingId?.let { id ->
+                    _sessions.value.firstOrNull { it.id == id }
+                }
+
+                val updatedWithUser = currentMessages + userMsg
+                val sessionId: String
+                val sessionTitle: String
+                val updatedSessionsWithUser: List<AiChatSession>
+
+                if (existingSession != null) {
+                    sessionId = existingSession.id
+                    sessionTitle = existingSession.title.ifBlank {
+                        GtsacmAiMediaHelper.buildSessionTitle(
+                            text = "",
+                            isVideo = false,
+                            hasMedia = true,
+                            isAudio = true,
+                            fallbackVoice = lStr(R.string.gtsacm_ai_untitled_voice),
+                            fallbackDefault = lStr(R.string.gtsacm_ai_new_chat)
+                        )
+                    }
+                    val updatedSession = existingSession.copy(
+                        title = sessionTitle,
+                        messages = updatedWithUser,
+                        updatedAtMs = nowMs
+                    )
+                    updatedSessionsWithUser = listOf(updatedSession) +
+                        _sessions.value.filterNot { it.id == sessionId }
+                } else {
+                    sessionTitle = GtsacmAiMediaHelper.buildSessionTitle(
+                        text = "",
+                        isVideo = false,
+                        hasMedia = true,
+                        isAudio = true,
+                        fallbackVoice = lStr(R.string.gtsacm_ai_untitled_voice),
+                        fallbackDefault = lStr(R.string.gtsacm_ai_new_chat)
+                    )
+                    val newSession = AiChatSession(
+                        title = sessionTitle,
+                        messages = updatedWithUser,
+                        createdAtMs = nowMs,
+                        updatedAtMs = nowMs
+                    )
+                    sessionId = newSession.id
+                    updatedSessionsWithUser = listOf(newSession) + _sessions.value
+                }
+
+                activeSessionIdForStatus = sessionId
+                _activeSessionId.value = sessionId
+                _activeSessionTitle.value = sessionTitle
+                _messages.value = updatedWithUser
+                _sessions.value = updatedSessionsWithUser
+                GtsacmAiMediaHelper.saveSessionsState(
+                    appContext,
+                    userId,
+                    AiSessionsState(activeSessionId = sessionId, sessions = updatedSessionsWithUser)
+                )
+
+                val localeCode = currentLanguage().code
+                val aiLang = _selectedAiLanguage.value
+                val clock = buildClientClock()
+                val isEditingProject = editTargetProject != null
+                val currentProjectDto = if (isEditingProject && editTargetProject != null) {
+                    val normalizedBundle = GtsacmAiProjectHelper.ensureMultiFileBundle(editTargetProject)
+                    AiProjectBundleDto(
+                        name = normalizedBundle.name,
+                        type = normalizedBundle.type,
+                        files = normalizedBundle.files.take(12).map { f ->
+                            AiProjectFileDto(
+                                path = f.path,
+                                content = f.content,
+                                language = f.language,
+                                description = f.description
+                            )
+                        }
+                    )
+                } else {
+                    null
+                }
+                val wirePrompt = if (isEditingProject) {
+                    "Listen carefully to the user's voice note and apply the requested changes to the existing project ZIP files, returning the full updated multi-file gtsacm_project JSON."
+                } else {
+                    "Listen carefully to the user's voice note and reply naturally in the same language they spoke."
+                }
+
+                val response = apiService.chatWithGtsacmAi(
+                    AiChatRequestDto(
+                        message = wirePrompt,
+                        history = historySnapshot,
+                        attachments = listOf(prepared.attachment),
+                        mode = "chat",
+                        locale = localeCode,
+                        clientTimeZone = clock.first,
+                        clientLocalDateTime = clock.second,
+                        clientDayOfWeek = clock.third,
+                        languageMode = if (aiLang.isAuto) "auto" else "fixed",
+                        targetLanguageName = if (aiLang.isAuto) null else aiLang.englishName,
+                        model = _selectedModel.value.id,
+                        currentProject = currentProjectDto,
+                        isProjectEdit = isEditingProject
+                    )
+                )
+
+                val mappedSources = response.sources
+                    .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
+                    .map { AiWebSource(title = it.title.ifBlank { it.url }, url = it.url) }
+
+                val savedImagePaths = response.generatedImages.mapNotNull { img ->
+                    if (img.dataBase64.isBlank()) null
+                    else GtsacmAiMediaHelper.saveGeneratedImageLocal(
+                        context = appContext,
+                        userId = userId,
+                        mimeType = img.mimeType,
+                        dataBase64 = img.dataBase64
+                    )
+                }
+
+                val (rawCleanReplyText, rawParsedProject) = GtsacmAiProjectHelper.extractProjectFromReply(
+                    response.reply.trim()
+                )
+                val parsedProject = rawParsedProject?.let {
+                    GtsacmAiProjectHelper.ensureMultiFileBundle(it)
+                }
+                val cleanReplyText = if (parsedProject != null) {
+                    GtsacmAiProjectHelper.stripResidualCodeForProjectChat(rawCleanReplyText)
+                } else {
+                    rawCleanReplyText
+                }
+                if (cleanReplyText.isBlank() && savedImagePaths.isEmpty() && parsedProject == null) {
+                    throw IllegalStateException(lStr(R.string.gtsacm_ai_err_generic))
+                }
+                if (parsedProject != null && requestEpoch == historyClearEpoch) {
+                    _activeEditProject.value = parsedProject
+                }
+                if (_quotaStatus.value != null) {
+                    dismissQuotaStatus()
+                }
+                val aiMsg = AiChatMessage(
+                    isUser = false,
+                    text = cleanReplyText,
+                    sources = if (parsedProject != null) emptyList() else mappedSources,
+                    generatedImagePaths = savedImagePaths,
+                    projectBundle = parsedProject
+                )
+                if (requestEpoch != historyClearEpoch) {
+                    GtsacmAiMediaHelper.deleteThumbnails(savedImagePaths)
+                    return@launch
+                }
+                val targetSession = _sessions.value.firstOrNull { it.id == sessionId } ?: return@launch
+                val baseMessages = targetSession.messages.map { m ->
+                    if (m.id == userMsg.id) m.copy(deliveryStatus = "READ") else m
+                }
+                val finalMessages = baseMessages + aiMsg
+                val updatedFinalSession = targetSession.copy(
+                    messages = finalMessages,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+                val finalSessions = listOf(updatedFinalSession) +
+                    _sessions.value.filterNot { it.id == sessionId }
+
+                _sessions.value = finalSessions
+                if (_activeSessionId.value == sessionId) {
+                    _messages.value = finalMessages
+                }
+                GtsacmAiMediaHelper.saveSessionsState(
+                    appContext,
+                    userId,
+                    AiSessionsState(activeSessionId = _activeSessionId.value, sessions = finalSessions)
+                )
+            } catch (t: Throwable) {
+                if (requestEpoch != historyClearEpoch) return@launch
+                runCatching { audioFile.delete() }
+                val isOfflineError = t is IOException || networkMonitor?.isOnline?.value == false
+                val targetSessionId = activeSessionIdForStatus
+                val targetMsgId = userMsgIdForStatus
+                if (targetSessionId != null && targetMsgId != null) {
+                    updateUserMessageStatus(
+                        sessionId = targetSessionId,
+                        messageId = targetMsgId,
+                        newStatus = if (isOfflineError) "SENDING" else "FAILED"
+                    )
+                }
+                val quotaBefore = _quotaStatus.value
+                val mappedErr = when {
+                    t is IllegalArgumentException && t.message == "audio_too_large" ->
+                        lStr(R.string.gtsacm_ai_voice_note_too_large)
+                    t is IllegalArgumentException && t.message == "unsupported_audio_format" ->
+                        lStr(R.string.gtsacm_ai_voice_note_unsupported)
+                    else -> mapErrorMessage(t)
+                }
+                val quotaAfter = _quotaStatus.value
+                val handledByQuotaBox = quotaAfter != null &&
+                    (t is HttpException && t.code() == 429 || quotaAfter !== quotaBefore)
+                _errorMessage.value = if (handledByQuotaBox) null else mappedErr
+            } finally {
+                _isSending.value = false
+                _isSearchingWeb.value = false
+                _videoProgressSeconds.value = 0
+                _thinkingStatus.value = AiThinkingStatus.PREPARING
+            }
+        }
+    }
+
     private suspend fun updateUserMessageStatus(
         sessionId: String,
         messageId: String,
@@ -722,7 +989,8 @@ class GtsacmAiViewModel(
             it.isUser &&
                 (it.deliveryStatus == "SENDING" || it.deliveryStatus == "FAILED") &&
                 it.text.isNotBlank() &&
-                it.thumbnailPath == null
+                it.thumbnailPath == null &&
+                it.audioPath == null
         } ?: return
 
         val retryStatus = classifyThinkingStatus(pendingMsg.text)
@@ -741,7 +1009,11 @@ class GtsacmAiViewModel(
                     AiChatHistoryItemDto(
                         role = if (msg.isUser) "user" else "model",
                         text = msg.text.ifBlank {
-                            if (msg.isVideo) "[Shared a video]" else "[Shared an image]"
+                            when {
+                                msg.audioPath != null -> "[Sent a voice note]"
+                                msg.isVideo -> "[Shared a video]"
+                                else -> "[Shared an image]"
+                            }
                         }
                     )
                 }

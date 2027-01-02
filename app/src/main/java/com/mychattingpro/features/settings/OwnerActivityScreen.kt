@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -75,6 +76,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -117,6 +119,8 @@ fun OwnerActivityScreen(
     var previewWarningBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 
     var hasInitialized by rememberSaveable { mutableStateOf(false) }
+    var wasLockedForDoor by rememberSaveable { mutableStateOf(false) }
+    var showDoorOverlay by remember { mutableStateOf(false) }
 
     val handleBack: () -> Unit = {
         if (uiState.ownerActiveTab != 0) {
@@ -135,6 +139,16 @@ fun OwnerActivityScreen(
         }
     }
 
+    LaunchedEffect(uiState.ownerActivity, uiState.hasSavedOwnerKey) {
+        if (uiState.ownerActivity == null && !uiState.hasSavedOwnerKey) {
+            wasLockedForDoor = true
+            showDoorOverlay = false
+        } else if (uiState.ownerActivity != null && wasLockedForDoor) {
+            wasLockedForDoor = false
+            showDoorOverlay = true
+        }
+    }
+
     val knownUsersById = remember(uiState.ownerActivity?.users) {
         uiState.ownerActivity?.users.orEmpty().associateBy { it.userId }
     }
@@ -147,7 +161,26 @@ fun OwnerActivityScreen(
         }
     }
 
+    val dashboardScale = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(showDoorOverlay) {
+        if (showDoorOverlay) {
+            dashboardScale.snapTo(0.86f)
+            kotlinx.coroutines.delay(1350L)
+            dashboardScale.animateTo(
+                1f,
+                tween(durationMillis = 2250, easing = androidx.compose.animation.core.CubicBezierEasing(0.28f, 0.0f, 0.18f, 1.0f))
+            )
+        } else {
+            dashboardScale.snapTo(1f)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
+        modifier = Modifier.graphicsLayer {
+            scaleX = dashboardScale.value
+            scaleY = dashboardScale.value
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -288,101 +321,22 @@ fun OwnerActivityScreen(
         ) {
             val snapshot = uiState.ownerActivity
             if (snapshot == null && !uiState.hasSavedOwnerKey) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(72.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = stringResource(R.string.settings_owner_name),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_owner_monitor_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = ownerKeyInput,
-                        onValueChange = {
-                            ownerKeyInput = it
-                            viewModel.clearError()
-                        },
-                        label = { Text(stringResource(R.string.owner_key_label)) },
-                        placeholder = { Text(stringResource(R.string.owner_key_hint)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        visualTransformation = if (showOwnerKey) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { showOwnerKey = !showOwnerKey },
-                                modifier = Modifier.testTag("owner_key_visibility_toggle")
-                            ) {
-                                Icon(
-                                    imageVector = if (showOwnerKey) {
-                                        Icons.Rounded.VisibilityOff
-                                    } else {
-                                        Icons.Rounded.Visibility
-                                    },
-                                    contentDescription = stringResource(R.string.owner_key_label)
-                                )
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = { viewModel.unlockAndLoadOwnerActivity(ownerKeyInput) }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("owner_key_input")
-                    )
-                    uiState.ownerError?.let { err ->
-                        Text(
-                            text = err.toLocalizedMessage(context),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    Button(
-                        onClick = { viewModel.unlockAndLoadOwnerActivity(ownerKeyInput) },
-                        enabled = !uiState.isLoadingOwnerActivity,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("owner_unlock_button")
-                    ) {
-                        if (uiState.isLoadingOwnerActivity) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        } else {
-                            Text(stringResource(R.string.owner_unlock_btn))
-                        }
-                    }
-                }
+                OwnerVaultGateContent(
+                    ownerKeyInput = ownerKeyInput,
+                    showOwnerKey = showOwnerKey,
+                    isVerifying = uiState.isLoadingOwnerActivity,
+                    errorText = uiState.ownerError?.toLocalizedMessage(context),
+                    onKeyChange = {
+                        ownerKeyInput = it
+                        viewModel.clearError()
+                    },
+                    onToggleShowKey = { showOwnerKey = !showOwnerKey },
+                    onSubmit = {
+                        wasLockedForDoor = true
+                        viewModel.unlockAndLoadOwnerActivity(ownerKeyInput)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
             } else if (uiState.isLoadingOwnerActivity && snapshot == null) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             } else if (snapshot != null) {
@@ -995,6 +949,12 @@ fun OwnerActivityScreen(
                 }
             }
         }
+    }
+    if (showDoorOverlay) {
+        OwnerVaultDoorOverlay(
+            onFinished = { showDoorOverlay = false }
+        )
+    }
     }
 
     OwnerModerationDialogs(

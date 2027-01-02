@@ -1320,7 +1320,8 @@ class ChatDetailViewModel(
         return NexWallWallpaperClient.fetchCategories(
             okHttpClient = okHttpClient,
             baseUrl = baseUrl,
-            tokenStore = tokenStore
+            tokenStore = tokenStore,
+            context = context
         )
     }
 
@@ -1336,7 +1337,8 @@ class ChatDetailViewModel(
             categoryId = categoryId,
             search = search,
             page = page,
-            perPage = 20
+            perPage = 20,
+            context = context
         )
     }
 

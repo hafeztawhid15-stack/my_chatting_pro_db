@@ -43,6 +43,11 @@ interface FeedCacheEntry {
 
 // Per-isolate fast in-memory cache layered behind Cloudflare Cache API
 let memoryCategoriesCache: CategoriesCacheEntry | null = null;
+let inFlightCategoriesPromise: Promise<{
+  ok: boolean;
+  status: number;
+  categories: SafeWallpaperCategory[];
+}> | null = null;
 const memoryFeedCache = new Map<string, FeedCacheEntry>();
 const MAX_FEED_CACHE_ENTRIES = 60;
 
@@ -99,72 +104,86 @@ async function loadSafeCategories(apiKey: string): Promise<{
   if (memoryCategoriesCache && memoryCategoriesCache.expiresAtMs > now) {
     return { ok: true, status: 200, categories: memoryCategoriesCache.categories };
   }
-
-  const res = await fetchEdgeCachedJson(
-    'https://cache.internal/nexwall/v1/categories/safe-v3',
-    CATEGORIES_TTL_SECONDS,
-    async () => {
-      const upstream = await fetch(`${NEXWALL_BASE}/categories`, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          Accept: 'application/json',
-        },
-      });
-      if (!upstream.ok) {
-        return { ok: false, status: upstream.status, data: null };
-      }
-      const raw = (await upstream.json()) as {
-        data?: Array<{
-          id?: string | number;
-          name?: string;
-          slug?: string;
-          wallpaper_count?: number;
-          cover_image_url?: string;
-        }>;
-      };
-      const items = Array.isArray(raw?.data) ? raw.data : [];
-      const filtered: SafeWallpaperCategory[] = [];
-      for (const cat of items) {
-        const id = cat?.id != null ? String(cat.id).trim() : '';
-        const name = typeof cat?.name === 'string' ? cat.name.trim() : '';
-        const slug = typeof cat?.slug === 'string' ? cat.slug.trim() : '';
-        if (!id || !name) continue;
-        if (!isSafeCategory(name, slug)) continue;
-        const rawCover =
-          typeof cat.cover_image_url === 'string' && isSafeExternalImageUrl(cat.cover_image_url)
-            ? cat.cover_image_url
-            : null;
-        let cover: string | null = rawCover;
-        if (cover) {
-          try {
-            if (isBlockedText(new URL(cover).pathname)) cover = null;
-          } catch {
-            cover = null;
-          }
-        }
-        filtered.push({
-          id,
-          name,
-          slug,
-          wallpaperCount: typeof cat.wallpaper_count === 'number' ? cat.wallpaper_count : 0,
-          coverImageUrl: cover,
-        });
-      }
-      return { ok: true, status: 200, data: filtered };
-    }
-  );
-
-  if (!res.ok || !Array.isArray(res.data)) {
-    return { ok: false, status: res.status || 502, categories: [] };
+  if (inFlightCategoriesPromise) {
+    return inFlightCategoriesPromise;
   }
 
-  const categories = res.data as SafeWallpaperCategory[];
-  memoryCategoriesCache = {
-    expiresAtMs: now + CATEGORIES_TTL_SECONDS * 1000,
-    categories,
-  };
-  return { ok: true, status: 200, categories };
+  const promise = (async () => {
+    const res = await fetchEdgeCachedJson(
+      'https://cache.internal/nexwall/v1/categories/safe-v3',
+      CATEGORIES_TTL_SECONDS,
+      async () => {
+        const upstream = await fetch(`${NEXWALL_BASE}/categories`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            Accept: 'application/json',
+          },
+        });
+        if (!upstream.ok) {
+          return { ok: false, status: upstream.status, data: null };
+        }
+        const raw = (await upstream.json()) as {
+          data?: Array<{
+            id?: string | number;
+            name?: string;
+            slug?: string;
+            wallpaper_count?: number;
+            cover_image_url?: string;
+          }>;
+        };
+        const items = Array.isArray(raw?.data) ? raw.data : [];
+        const filtered: SafeWallpaperCategory[] = [];
+        for (const cat of items) {
+          const id = cat?.id != null ? String(cat.id).trim() : '';
+          const name = typeof cat?.name === 'string' ? cat.name.trim() : '';
+          const slug = typeof cat?.slug === 'string' ? cat.slug.trim() : '';
+          if (!id || !name) continue;
+          if (!isSafeCategory(name, slug)) continue;
+          const rawCover =
+            typeof cat.cover_image_url === 'string' && isSafeExternalImageUrl(cat.cover_image_url)
+              ? cat.cover_image_url
+              : null;
+          let cover: string | null = rawCover;
+          if (cover) {
+            try {
+              if (isBlockedText(new URL(cover).pathname)) cover = null;
+            } catch {
+              cover = null;
+            }
+          }
+          filtered.push({
+            id,
+            name,
+            slug,
+            wallpaperCount: typeof cat.wallpaper_count === 'number' ? cat.wallpaper_count : 0,
+            coverImageUrl: cover,
+          });
+        }
+        return { ok: true, status: 200, data: filtered };
+      }
+    );
+
+    if (!res.ok || !Array.isArray(res.data)) {
+      return { ok: false, status: res.status || 502, categories: [] };
+    }
+
+    const categories = res.data as SafeWallpaperCategory[];
+    memoryCategoriesCache = {
+      expiresAtMs: Date.now() + CATEGORIES_TTL_SECONDS * 1000,
+      categories,
+    };
+    return { ok: true, status: 200, categories };
+  })();
+
+  inFlightCategoriesPromise = promise;
+  try {
+    return await promise;
+  } finally {
+    if (inFlightCategoriesPromise === promise) {
+      inFlightCategoriesPromise = null;
+    }
+  }
 }
 
 export const wallpapersRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();

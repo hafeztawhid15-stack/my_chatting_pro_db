@@ -18,8 +18,18 @@ const ALLOWED_SIGNAL_TYPES = new Set([
   'call.offer',
   'call.answer',
   'call.ice',
+  'call.ice_restart',
   'call.end',
 ]);
+
+interface CachedIceResult {
+  value: { iceServers: IceServerDto[]; turnConfigured: boolean };
+  expiresAtMs: number;
+}
+
+const TURN_CACHE_TTL_MS = 15 * 60 * 1000;
+const iceCacheByKey = new Map<string, CachedIceResult>();
+const inFlightIceByKey = new Map<string, Promise<{ iceServers: IceServerDto[]; turnConfigured: boolean }>>();
 
 export function normalizeIceUrls(rawUrls: string | string[] | undefined | null): string[] {
   const rawList = Array.isArray(rawUrls)
@@ -60,8 +70,68 @@ export class CallsService {
     private readonly db: DatabaseClient
   ) {}
 
-  async getIceServers(): Promise<{ iceServers: IceServerDto[]; turnConfigured: boolean }> {
+  async getIceServers(
+    geo: { clientIp?: string; clientCountry?: string } = {}
+  ): Promise<{ iceServers: IceServerDto[]; turnConfigured: boolean }> {
+    const cfTokenId = this.env.CLOUDFLARE_TURN_TOKEN_ID?.trim() ?? '';
+    const cfApiToken = this.env.CLOUDFLARE_TURN_API_TOKEN?.trim() ?? '';
+    const turnixToken = this.env.TURNIX_API_TOKEN?.trim() ?? '';
+    const staticUrls = this.env.STATIC_TURN_URLS?.trim() ?? '';
+    const staticUser = this.env.STATIC_TURN_USERNAME?.trim() ?? '';
+    const staticCred = this.env.STATIC_TURN_CREDENTIAL?.trim() ?? '';
     const primaryStun = normalizeIceUrls(this.env.ALLOWED_STUN_URL)[0] || 'stun:stun.cloudflare.com:3478';
+    const countryBucket = turnixToken ? (geo.clientCountry?.trim().toUpperCase() || 'GLOBAL') : 'GLOBAL';
+    const tokenHint = turnixToken ? turnixToken.slice(-6) : '';
+    const cacheKey = `${primaryStun}|${cfTokenId}|${tokenHint}|${countryBucket}|${staticUrls}|${staticUser}`;
+    const now = Date.now();
+
+    const cached = iceCacheByKey.get(cacheKey);
+    if (cached && cached.expiresAtMs > now) {
+      return cached.value;
+    }
+
+    const existingInFlight = inFlightIceByKey.get(cacheKey);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+
+    const fetchPromise = this.resolveIceServersInternal(
+      primaryStun,
+      cfTokenId,
+      cfApiToken,
+      turnixToken,
+      geo.clientIp?.trim(),
+      staticUrls,
+      staticUser,
+      staticCred
+    ).then((result) => {
+      const ttlMs = result.turnConfigured ? TURN_CACHE_TTL_MS : 30_000;
+      if (iceCacheByKey.size > 64) {
+        iceCacheByKey.clear();
+      }
+      iceCacheByKey.set(cacheKey, {
+        value: result,
+        expiresAtMs: Date.now() + ttlMs,
+      });
+      return result;
+    }).finally(() => {
+      inFlightIceByKey.delete(cacheKey);
+    });
+
+    inFlightIceByKey.set(cacheKey, fetchPromise);
+    return fetchPromise;
+  }
+
+  private async resolveIceServersInternal(
+    primaryStun: string,
+    cfTokenId: string,
+    cfApiToken: string,
+    turnixToken: string,
+    clientIp: string | undefined,
+    staticUrls: string,
+    staticUser: string,
+    staticCred: string
+  ): Promise<{ iceServers: IceServerDto[]; turnConfigured: boolean }> {
     const stunUrls = Array.from(
       new Set([
         primaryStun,
@@ -75,17 +145,18 @@ export class CallsService {
     const iceServers: IceServerDto[] = [{ urls: stunUrls }];
     let turnConfigured = false;
 
-    if (this.env.CLOUDFLARE_TURN_TOKEN_ID && this.env.CLOUDFLARE_TURN_API_TOKEN) {
+    if (cfTokenId && cfApiToken) {
       try {
         const res = await fetch(
-          `https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.CLOUDFLARE_TURN_TOKEN_ID}/credentials/generate`,
+          `https://rtc.live.cloudflare.com/v1/turn/keys/${cfTokenId}/credentials/generate`,
           {
             method: 'POST',
             headers: {
-              Authorization: `Bearer ${this.env.CLOUDFLARE_TURN_API_TOKEN}`,
+              Authorization: `Bearer ${cfApiToken}`,
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({ ttl: 3600 }),
+            signal: AbortSignal.timeout(3500),
           }
         );
         if (res.ok) {
@@ -112,17 +183,62 @@ export class CallsService {
           }
         }
       } catch {
-        // Fall through to static TURN or STUN-only if TURN API temporarily unreachable
+        // Fall through to Turnix.io / static TURN / STUN-only if unreachable
       }
     }
 
-    if (!turnConfigured && this.env.STATIC_TURN_URLS && this.env.STATIC_TURN_USERNAME && this.env.STATIC_TURN_CREDENTIAL) {
-      const urls = normalizeIceUrls(this.env.STATIC_TURN_URLS);
+    if (!turnConfigured && turnixToken) {
+      try {
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${turnixToken}`,
+          'Content-Type': 'application/json',
+        };
+        if (clientIp) {
+          headers['X-TURN-CLIENT-IP'] = clientIp;
+        }
+        const res = await fetch('https://turnix.io/api/v1/credentials/ice', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ ttl: 3600 }),
+          signal: AbortSignal.timeout(3500),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            iceServers?: Array<{ urls?: string | string[]; username?: string; credential?: string }>;
+          };
+          const entries = Array.isArray(data.iceServers) ? data.iceServers : [];
+          for (const entry of entries) {
+            const urls = normalizeIceUrls(entry.urls);
+            if (urls.length > 0 && (entry.username || entry.credential || urls.some((u) => /^turns?:/i.test(u)))) {
+              iceServers.push({
+                urls,
+                username: entry.username,
+                credential: entry.credential,
+              });
+              if (urls.some((u) => /^turns?:/i.test(u)) && entry.username && entry.credential) {
+                turnConfigured = true;
+              }
+            } else if (urls.length > 0) {
+              for (const u of urls) {
+                if (!stunUrls.includes(u)) {
+                  iceServers[0]!.urls.push(u);
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // Fall through to static TURN or STUN-only if Turnix API temporarily unreachable
+      }
+    }
+
+    if (!turnConfigured && staticUrls && staticUser && staticCred) {
+      const urls = normalizeIceUrls(staticUrls);
       if (urls.length > 0) {
         iceServers.push({
           urls,
-          username: this.env.STATIC_TURN_USERNAME.trim(),
-          credential: this.env.STATIC_TURN_CREDENTIAL.trim(),
+          username: staticUser,
+          credential: staticCred,
         });
         turnConfigured = true;
       }
@@ -133,7 +249,8 @@ export class CallsService {
 
   async initiateCall(
     callerId: string,
-    input: { conversationId: string; calleeId: string; callType: 'audio' | 'video' }
+    input: { conversationId: string; calleeId: string; callType: 'audio' | 'video' },
+    scheduleBackground?: (promise: Promise<unknown>) => void
   ) {
     const convService = new ConversationsService(this.db);
     const members = await convService.assertMember(input.conversationId, callerId, false);
@@ -173,19 +290,26 @@ export class CallsService {
       },
     };
 
-    await dispatchUserEventAndPush(this.env, this.db, input.calleeId, inviteEnvelope, {
-      category: 'call',
-      eventType: 'call.invite',
-      title: input.callType === 'video' ? 'Incoming Video Call' : 'Incoming Audio Call',
-      body: `${callerProfile?.display_name ?? 'Someone'} is calling you`,
-      eventId: inviteEnvelope.eventId,
-      conversationId: input.conversationId,
-      callId,
-      callerId,
-      callerName: callerProfile?.display_name ?? 'MY CHATTING PRO User',
-      callerAvatarMediaId: callerProfile?.avatar_media_id ?? null,
-      callType: input.callType,
-    });
+    await dispatchUserEventAndPush(
+      this.env,
+      this.db,
+      input.calleeId,
+      inviteEnvelope,
+      {
+        category: 'call',
+        eventType: 'call.invite',
+        title: input.callType === 'video' ? 'Incoming Video Call' : 'Incoming Audio Call',
+        body: `${callerProfile?.display_name ?? 'Someone'} is calling you`,
+        eventId: inviteEnvelope.eventId,
+        conversationId: input.conversationId,
+        callId,
+        callerId,
+        callerName: callerProfile?.display_name ?? 'MY CHATTING PRO User',
+        callerAvatarMediaId: callerProfile?.avatar_media_id ?? null,
+        callType: input.callType,
+      },
+      scheduleBackground
+    );
 
     return {
       callId,
@@ -199,7 +323,8 @@ export class CallsService {
   async updateCallState(
     userId: string,
     callId: string,
-    action: 'accept' | 'reject' | 'end' | 'missed'
+    action: 'accept' | 'reject' | 'end' | 'missed',
+    scheduleBackground?: (promise: Promise<unknown>) => void
   ) {
     const isParticipant = await this.db.isCallParticipant(callId, userId);
     if (!isParticipant) {
@@ -226,15 +351,22 @@ export class CallsService {
       };
       await Promise.allSettled(
         otherParticipants.map((pid) =>
-          dispatchUserEventAndPush(this.env, this.db, pid, envelope, {
-            category: 'call',
-            eventType: 'call.state',
-            title: 'Call Accepted',
-            body: 'Call answered',
-            eventId: envelope.eventId,
-            callId,
-            callStatus: 'accepted',
-          })
+          dispatchUserEventAndPush(
+            this.env,
+            this.db,
+            pid,
+            envelope,
+            {
+              category: 'call',
+              eventType: 'call.state',
+              title: 'Call Accepted',
+              body: 'Call answered',
+              eventId: envelope.eventId,
+              callId,
+              callStatus: 'accepted',
+            },
+            scheduleBackground
+          )
         )
       );
       return { callId, status: 'accepted', answeredAtMs: call.answered_at_ms ?? now };
@@ -288,7 +420,8 @@ export class CallsService {
                 eventId: envelope.eventId,
                 callId,
                 callStatus: nextStatus,
-              }
+              },
+          scheduleBackground
         )
       )
     );

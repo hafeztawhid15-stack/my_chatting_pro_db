@@ -73,7 +73,9 @@ data class WallpaperPreviewSelection(
     val categoryLabel: String = "",
     val resolution: String = "",
     val localFilePath: String? = null,
-    val builtInOption: ChatWallpaperOption? = null
+    val builtInOption: ChatWallpaperOption? = null,
+    val thumbnailUrl: String = "",
+    val thumbCacheKey: String? = null
 )
 
 private enum class PreviewPopupState {
@@ -157,10 +159,12 @@ fun WallpaperPreviewActionDialog(
                     )
                 }
                 localFile != null || selection.imageUrl.startsWith("https://") -> {
+                    val resolvedKey = selection.thumbCacheKey ?: "wp_thumb:${selection.wallpaperId}"
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(localFile ?: selection.imageUrl)
-                            .crossfade(true)
+                            .placeholderMemoryCacheKey(resolvedKey)
+                            .crossfade(160)
                             .build(),
                         imageLoader = networkModule.imageLoader,
                         contentDescription = selection.title,
@@ -239,7 +243,7 @@ fun WallpaperPreviewActionDialog(
                             colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
                         )
                     )
-                    .padding(bottom = safeBottomInset)
+                    .padding(bottom = maxOf(safeBottomInset, 28.dp) + 14.dp)
                     .padding(horizontal = 16.dp, vertical = 20.dp)
             ) {
                 Surface(

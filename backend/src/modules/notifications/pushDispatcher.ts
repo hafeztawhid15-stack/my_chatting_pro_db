@@ -32,7 +32,8 @@ export async function dispatchUserEventAndPush(
   db: DatabaseClient,
   userId: string,
   envelope: RealtimeEnvelope,
-  pushHint?: UnifiedPushHint
+  pushHint?: UnifiedPushHint,
+  scheduleBackground?: (promise: Promise<unknown>) => void
 ): Promise<void> {
   const stub = env.USER_COORDINATOR.get(env.USER_COORDINATOR.idFromName(userId));
   await stub.fetch('https://do.internal/internal/push', {
@@ -43,7 +44,12 @@ export async function dispatchUserEventAndPush(
 
   if (!pushHint) return;
 
-  await dispatchExternalPushOnly(env, db, userId, pushHint);
+  const pushPromise = dispatchExternalPushOnly(env, db, userId, pushHint);
+  if (scheduleBackground) {
+    scheduleBackground(pushPromise);
+  } else {
+    await pushPromise;
+  }
 }
 
 export async function dispatchExternalPushOnly(

@@ -137,6 +137,12 @@ class RealtimeSocketManager(
     private var shouldStayConnected = false
     @Volatile
     private var isAppInForeground = true
+    @Volatile
+    private var isCallUrgent = false
+    @Volatile
+    private var serverClockOffsetMs = 0L
+    @Volatile
+    private var hasServerClockSample = false
     private var backoffAttempt = 0
     private val pendingOutboundSignals = Collections.synchronizedList(mutableListOf<String>())
 
@@ -182,6 +188,18 @@ class RealtimeSocketManager(
         isAppInForeground = inForeground
         if (changed && inForeground && shouldStayConnected) {
             sendPresencePing()
+        }
+    }
+
+    fun setCallUrgent(urgent: Boolean) {
+        isCallUrgent = urgent
+        if (urgent) {
+            shouldStayConnected = true
+            backoffAttempt = 0
+            if (!isConnected()) {
+                reconnectJob?.cancel()
+                connectIfNeeded()
+            }
         }
     }
 
@@ -404,7 +422,11 @@ class RealtimeSocketManager(
     private fun scheduleReconnect() {
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
-            val delayMs = (1500L * (1 shl backoffAttempt.coerceAtMost(5))).coerceAtMost(30_000L)
+            val delayMs = if (isCallUrgent) {
+                (350L * (1 shl backoffAttempt.coerceAtMost(3))).coerceAtMost(3_000L)
+            } else {
+                (1500L * (1 shl backoffAttempt.coerceAtMost(5))).coerceAtMost(30_000L)
+            }
             backoffAttempt++
             delay(delayMs)
             connectIfNeeded()
@@ -430,6 +452,12 @@ class RealtimeSocketManager(
             val ts = root.optLong("timestampMs", 0L)
             val payload = root.optJSONObject("payload") ?: JSONObject()
 
+            if (ts > 0L && (type == "connected" || type == "pong")) {
+                serverClockOffsetMs = ts - System.currentTimeMillis()
+                hasServerClockSample = true
+                return
+            }
+
             if (eventId.isNotBlank()) {
                 synchronized(seenEventIds) {
                     if (!seenEventIds.add(eventId)) return
@@ -439,15 +467,14 @@ class RealtimeSocketManager(
                 }
             }
 
-            val isTransientCallSignal = type == "call.invite" ||
-                type == "call.ringing" ||
-                type == "call.accept" ||
-                type == "call.offer" ||
-                type == "call.answer" ||
-                type == "call.ice" ||
-                type == "call.ice_restart"
-            if (isTransientCallSignal && ts > 0L && (System.currentTimeMillis() - ts) > 90_000L) {
-                return
+            // Use calibrated server time so devices with skewed clocks worldwide
+            // never silently drop live call invites or WebRTC signaling frames.
+            val isExpirableInvite = type == "call.invite" || type == "call.ringing"
+            if (isExpirableInvite && ts > 0L && hasServerClockSample) {
+                val estimatedServerNowMs = System.currentTimeMillis() + serverClockOffsetMs
+                if ((estimatedServerNowMs - ts) > 75_000L) {
+                    return
+                }
             }
 
             if (ts > 0L) {

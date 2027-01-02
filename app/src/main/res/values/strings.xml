@@ -764,6 +764,12 @@
     <string name="gtsacm_ai_history_cleared">All AI chat history cleared</string>
     <string name="gtsacm_ai_untitled_photo">Photo analysis</string>
     <string name="gtsacm_ai_untitled_video">Video analysis</string>
+    <string name="gtsacm_ai_untitled_voice">Voice note</string>
+    <string name="gtsacm_ai_voice_note_too_large">Voice note is too large. Please record a shorter clip.</string>
+    <string name="gtsacm_ai_voice_note_unsupported">This audio format is not supported for AI voice notes.</string>
+    <string name="gtsacm_ai_voice_play_cd">Play voice note</string>
+    <string name="gtsacm_ai_voice_pause_cd">Pause voice note</string>
+    <string name="gtsacm_ai_voice_recording_short">Recording too short. Hold and speak for at least 1 second.</string>
     <string name="gtsacm_ai_call_greeting">Assalamu Alaikum! I am GTSACM AI. Tell me, how can I help you?</string>
     <string name="gtsacm_ai_call_pick_photo_btn">Show photo</string>
     <string name="gtsacm_ai_call_pick_photo_cd">Share a photo during this call</string>

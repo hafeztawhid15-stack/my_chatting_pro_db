@@ -38,8 +38,10 @@ import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 
 enum class WebRtcConnectionStage {
     IDLE, CALLING, RINGING, CONNECTING, CONNECTED, RECONNECTING, ENDED, FAILED
@@ -219,6 +221,58 @@ open class WebRtcCallManager(
         }
     }
 
+    open fun preWarmFactory() {
+        if (factory != null) return
+        rtcExecutor.execute {
+            runCatching { ensureFactoryInitialized() }
+        }
+    }
+
+    open suspend fun startSessionAsync(
+        callId: String,
+        conversationId: String,
+        peerUserId: String,
+        isVideo: Boolean,
+        iceServers: List<IceServerConfig>,
+        onStageChanged: (WebRtcConnectionStage) -> Unit
+    ): Boolean = suspendCancellableCoroutine { cont ->
+        val gen = beginSessionSetup(callId, conversationId, peerUserId, isVideo)
+        try {
+            acquireCallLocks()
+            requestCallAudioFocus()
+            configureAudioRouting(speakerOn = isVideo)
+
+            rtcExecutor.execute {
+                val ok = runCatching {
+                    initializePeerConnectionInternal(
+                        gen = gen,
+                        callId = callId,
+                        conversationId = conversationId,
+                        peerUserId = peerUserId,
+                        isVideo = isVideo,
+                        iceServers = iceServers,
+                        onStageChanged = onStageChanged
+                    )
+                }.getOrElse { t ->
+                    SafeLogger.e("WebRTC", "startSessionAsync failed", t.javaClass.simpleName)
+                    false
+                }
+                if (!ok && gen == sessionGen.get()) {
+                    endSession()
+                }
+                if (cont.isActive) {
+                    cont.resume(ok)
+                }
+            }
+        } catch (t: Throwable) {
+            SafeLogger.e("WebRTC", "startSessionAsync dispatch failed", t.javaClass.simpleName)
+            endSession()
+            if (cont.isActive) {
+                cont.resume(false)
+            }
+        }
+    }
+
     open fun startSession(
         callId: String,
         conversationId: String,
@@ -227,6 +281,41 @@ open class WebRtcCallManager(
         iceServers: List<IceServerConfig>,
         onStageChanged: (WebRtcConnectionStage) -> Unit
     ): Boolean {
+        val gen = beginSessionSetup(callId, conversationId, peerUserId, isVideo)
+        return try {
+            acquireCallLocks()
+            requestCallAudioFocus()
+            configureAudioRouting(speakerOn = isVideo)
+
+            val task = rtcExecutor.submit<Boolean> {
+                initializePeerConnectionInternal(
+                    gen = gen,
+                    callId = callId,
+                    conversationId = conversationId,
+                    peerUserId = peerUserId,
+                    isVideo = isVideo,
+                    iceServers = iceServers,
+                    onStageChanged = onStageChanged
+                )
+            }
+            val ok = task.get()
+            if (!ok) {
+                endSession()
+            }
+            ok
+        } catch (t: Throwable) {
+            SafeLogger.e("WebRTC", "startSession failed", t.javaClass.simpleName)
+            endSession()
+            false
+        }
+    }
+
+    private fun beginSessionSetup(
+        callId: String,
+        conversationId: String,
+        peerUserId: String,
+        isVideo: Boolean
+    ): Long {
         val gen = sessionGen.incrementAndGet()
         currentCallId = callId
         currentConversationId = conversationId
@@ -242,181 +331,174 @@ open class WebRtcCallManager(
         synchronized(pendingIceCandidates) {
             pendingIceCandidates.clear()
         }
+        return gen
+    }
 
-        return try {
-            acquireCallLocks()
-            requestCallAudioFocus()
-            configureAudioRouting(speakerOn = isVideo)
+    private fun initializePeerConnectionInternal(
+        gen: Long,
+        callId: String,
+        conversationId: String,
+        peerUserId: String,
+        isVideo: Boolean,
+        iceServers: List<IceServerConfig>,
+        onStageChanged: (WebRtcConnectionStage) -> Unit
+    ): Boolean {
+        if (gen != sessionGen.get()) return false
+        internalCleanupPeerResources()
+        ensureFactoryInitialized()
 
-            val task = rtcExecutor.submit<Boolean> {
-                if (gen != sessionGen.get()) return@submit false
-                internalCleanupPeerResources()
-                ensureFactoryInitialized()
-
-                val sanitizedConfigs = IceServerSanitizer.sanitize(iceServers)
-                val rtcIceServers = sanitizedConfigs.mapNotNull { cfg ->
-                    runCatching {
-                        val builder = PeerConnection.IceServer.builder(cfg.urls)
-                        if (!cfg.username.isNullOrBlank() && !cfg.credential.isNullOrBlank()) {
-                            builder.setUsername(cfg.username).setPassword(cfg.credential)
-                        }
-                        builder.createIceServer()
-                    }.getOrElse { err ->
-                        SafeLogger.w("WebRTC", "Skipping invalid ICE server config: ${err.javaClass.simpleName}")
-                        null
-                    }
-                }.ifEmpty {
-                    IceServerSanitizer.DEFAULT_STUN_URLS.mapNotNull { stunUrl ->
-                        runCatching { PeerConnection.IceServer.builder(stunUrl).createIceServer() }.getOrNull()
-                    }
+        val sanitizedConfigs = IceServerSanitizer.sanitize(iceServers)
+        val rtcIceServers = sanitizedConfigs.mapNotNull { cfg ->
+            runCatching {
+                val builder = PeerConnection.IceServer.builder(cfg.urls)
+                if (!cfg.username.isNullOrBlank() && !cfg.credential.isNullOrBlank()) {
+                    builder.setUsername(cfg.username).setPassword(cfg.credential)
                 }
-
-                val rtcConfig = PeerConnection.RTCConfiguration(rtcIceServers).apply {
-                    sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-                    continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-                    bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
-                    rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
-                    tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
-                    // Keep pool small so initial offer/answer signaling finishes fast on weak internet.
-                    iceCandidatePoolSize = 2
-                }
-
-                val createdPc = factory?.createPeerConnection(
-                    rtcConfig,
-                    object : PeerConnection.Observer {
-                        override fun onIceCandidate(candidate: IceCandidate) {
-                            if (gen != sessionGen.get()) return
-                            val payload = JSONObject().apply {
-                                put("callId", callId)
-                                put("conversationId", conversationId)
-                                put("targetUserId", peerUserId)
-                                put("sdpMid", candidate.sdpMid ?: "")
-                                put("sdpMLineIndex", candidate.sdpMLineIndex)
-                                put("candidate", candidate.sdp)
-                            }
-                            emitSignal("call.ice", payload)
-                        }
-
-                        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-                            if (gen != sessionGen.get()) return
-                            SafeLogger.d("WebRTC", "ICE state=$state")
-                            when (state) {
-                                PeerConnection.IceConnectionState.CHECKING -> {
-                                    if (!hasConnectedInSession) {
-                                        onStageChanged(WebRtcConnectionStage.CONNECTING)
-                                    }
-                                }
-                                PeerConnection.IceConnectionState.CONNECTED,
-                                PeerConnection.IceConnectionState.COMPLETED -> {
-                                    hasConnectedInSession = true
-                                    startAdaptiveStatsMonitor(gen)
-                                    configureAudioRouting(speakerOn = isSpeakerPreferred)
-                                    onStageChanged(WebRtcConnectionStage.CONNECTED)
-                                }
-                                PeerConnection.IceConnectionState.DISCONNECTED -> {
-                                    if (hasConnectedInSession) {
-                                        // Drop to LOW profile immediately on disconnect/stall so recovery prioritizes voice.
-                                        applyQualityTierOnExecutor(NetworkQualityTier.LOW)
-                                        onStageChanged(WebRtcConnectionStage.RECONNECTING)
-                                    }
-                                }
-                                PeerConnection.IceConnectionState.FAILED -> {
-                                    stopAdaptiveStatsMonitor()
-                                    onStageChanged(WebRtcConnectionStage.FAILED)
-                                }
-                                PeerConnection.IceConnectionState.CLOSED -> {
-                                    stopAdaptiveStatsMonitor()
-                                    onStageChanged(WebRtcConnectionStage.ENDED)
-                                }
-                                else -> Unit
-                            }
-                        }
-
-                        override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
-                            if (gen != sessionGen.get()) return
-                            SafeLogger.d("WebRTC", "PeerConnection state=$newState")
-                            when (newState) {
-                                PeerConnection.PeerConnectionState.CONNECTING -> {
-                                    if (!hasConnectedInSession) {
-                                        onStageChanged(WebRtcConnectionStage.CONNECTING)
-                                    }
-                                }
-                                PeerConnection.PeerConnectionState.CONNECTED -> {
-                                    hasConnectedInSession = true
-                                    startAdaptiveStatsMonitor(gen)
-                                    configureAudioRouting(speakerOn = isSpeakerPreferred)
-                                    onStageChanged(WebRtcConnectionStage.CONNECTED)
-                                }
-                                PeerConnection.PeerConnectionState.DISCONNECTED -> {
-                                    if (hasConnectedInSession) {
-                                        applyQualityTierOnExecutor(NetworkQualityTier.LOW)
-                                        onStageChanged(WebRtcConnectionStage.RECONNECTING)
-                                    }
-                                }
-                                PeerConnection.PeerConnectionState.FAILED -> {
-                                    stopAdaptiveStatsMonitor()
-                                    onStageChanged(WebRtcConnectionStage.FAILED)
-                                }
-                                PeerConnection.PeerConnectionState.CLOSED -> {
-                                    stopAdaptiveStatsMonitor()
-                                    onStageChanged(WebRtcConnectionStage.ENDED)
-                                }
-                                else -> Unit
-                            }
-                        }
-
-                        override fun onTrack(transceiver: org.webrtc.RtpTransceiver?) {
-                            if (gen != sessionGen.get()) return
-                            val track = transceiver?.receiver?.track()
-                            when (track) {
-                                is AudioTrack -> runCatching {
-                                    track.setEnabled(true)
-                                    track.setVolume(1.0)
-                                }
-                                is VideoTrack -> bindRemoteVideoTrack(track)
-                            }
-                        }
-
-                        override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
-                            if (gen != sessionGen.get()) return
-                            val track = receiver?.track()
-                            when (track) {
-                                is AudioTrack -> runCatching {
-                                    track.setEnabled(true)
-                                    track.setVolume(1.0)
-                                }
-                                is VideoTrack -> bindRemoteVideoTrack(track)
-                            }
-                        }
-
-                        override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
-                        override fun onIceConnectionReceivingChange(p0: Boolean) {}
-                        override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
-                        override fun onIceCandidatesRemoved(p0: Array<out IceCandidate>?) {}
-                        override fun onAddStream(p0: MediaStream?) {}
-                        override fun onRemoveStream(p0: MediaStream?) {}
-                        override fun onDataChannel(p0: DataChannel?) {}
-                        override fun onRenegotiationNeeded() {}
-                    }
-                )
-                if (createdPc == null) {
-                    SafeLogger.e("WebRTC", "createPeerConnection returned null")
-                    return@submit false
-                }
-                peerConnection = createdPc
-                setupLocalMediaTracks(isVideo)
-                true
+                builder.createIceServer()
+            }.getOrElse { err ->
+                SafeLogger.w("WebRTC", "Skipping invalid ICE server config: ${err.javaClass.simpleName}")
+                null
             }
-            val ok = task.get()
-            if (!ok) {
-                endSession()
+        }.ifEmpty {
+            IceServerSanitizer.DEFAULT_STUN_URLS.mapNotNull { stunUrl ->
+                runCatching { PeerConnection.IceServer.builder(stunUrl).createIceServer() }.getOrNull()
             }
-            ok
-        } catch (t: Throwable) {
-            SafeLogger.e("WebRTC", "startSession failed", t.javaClass.simpleName)
-            endSession()
-            false
         }
+
+        val rtcConfig = PeerConnection.RTCConfiguration(rtcIceServers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+            rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+            tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
+            // Pre-gather a few STUN/TURN candidates immediately for faster worldwide connection.
+            iceCandidatePoolSize = 4
+        }
+
+        val createdPc = factory?.createPeerConnection(
+            rtcConfig,
+            object : PeerConnection.Observer {
+                override fun onIceCandidate(candidate: IceCandidate) {
+                    if (gen != sessionGen.get()) return
+                    val payload = JSONObject().apply {
+                        put("callId", callId)
+                        put("conversationId", conversationId)
+                        put("targetUserId", peerUserId)
+                        put("sdpMid", candidate.sdpMid ?: "")
+                        put("sdpMLineIndex", candidate.sdpMLineIndex)
+                        put("candidate", candidate.sdp)
+                    }
+                    emitSignal("call.ice", payload)
+                }
+
+                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                    if (gen != sessionGen.get()) return
+                    SafeLogger.d("WebRTC", "ICE state=$state")
+                    when (state) {
+                        PeerConnection.IceConnectionState.CHECKING -> {
+                            if (!hasConnectedInSession) {
+                                onStageChanged(WebRtcConnectionStage.CONNECTING)
+                            }
+                        }
+                        PeerConnection.IceConnectionState.CONNECTED,
+                        PeerConnection.IceConnectionState.COMPLETED -> {
+                            hasConnectedInSession = true
+                            startAdaptiveStatsMonitor(gen)
+                            configureAudioRouting(speakerOn = isSpeakerPreferred)
+                            onStageChanged(WebRtcConnectionStage.CONNECTED)
+                        }
+                        PeerConnection.IceConnectionState.DISCONNECTED -> {
+                            if (hasConnectedInSession) {
+                                applyQualityTierOnExecutor(NetworkQualityTier.LOW)
+                                onStageChanged(WebRtcConnectionStage.RECONNECTING)
+                            }
+                        }
+                        PeerConnection.IceConnectionState.FAILED -> {
+                            stopAdaptiveStatsMonitor()
+                            onStageChanged(WebRtcConnectionStage.FAILED)
+                        }
+                        PeerConnection.IceConnectionState.CLOSED -> {
+                            stopAdaptiveStatsMonitor()
+                            onStageChanged(WebRtcConnectionStage.ENDED)
+                        }
+                        else -> Unit
+                    }
+                }
+
+                override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
+                    if (gen != sessionGen.get()) return
+                    SafeLogger.d("WebRTC", "PeerConnection state=$newState")
+                    when (newState) {
+                        PeerConnection.PeerConnectionState.CONNECTING -> {
+                            if (!hasConnectedInSession) {
+                                onStageChanged(WebRtcConnectionStage.CONNECTING)
+                            }
+                        }
+                        PeerConnection.PeerConnectionState.CONNECTED -> {
+                            hasConnectedInSession = true
+                            startAdaptiveStatsMonitor(gen)
+                            configureAudioRouting(speakerOn = isSpeakerPreferred)
+                            onStageChanged(WebRtcConnectionStage.CONNECTED)
+                        }
+                        PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                            if (hasConnectedInSession) {
+                                applyQualityTierOnExecutor(NetworkQualityTier.LOW)
+                                onStageChanged(WebRtcConnectionStage.RECONNECTING)
+                            }
+                        }
+                        PeerConnection.PeerConnectionState.FAILED -> {
+                            stopAdaptiveStatsMonitor()
+                            onStageChanged(WebRtcConnectionStage.FAILED)
+                        }
+                        PeerConnection.PeerConnectionState.CLOSED -> {
+                            stopAdaptiveStatsMonitor()
+                            onStageChanged(WebRtcConnectionStage.ENDED)
+                        }
+                        else -> Unit
+                    }
+                }
+
+                override fun onTrack(transceiver: org.webrtc.RtpTransceiver?) {
+                    if (gen != sessionGen.get()) return
+                    val track = transceiver?.receiver?.track()
+                    when (track) {
+                        is AudioTrack -> runCatching {
+                            track.setEnabled(true)
+                            track.setVolume(1.0)
+                        }
+                        is VideoTrack -> bindRemoteVideoTrack(track)
+                    }
+                }
+
+                override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
+                    if (gen != sessionGen.get()) return
+                    val track = receiver?.track()
+                    when (track) {
+                        is AudioTrack -> runCatching {
+                            track.setEnabled(true)
+                            track.setVolume(1.0)
+                        }
+                        is VideoTrack -> bindRemoteVideoTrack(track)
+                    }
+                }
+
+                override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
+                override fun onIceConnectionReceivingChange(p0: Boolean) {}
+                override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
+                override fun onIceCandidatesRemoved(p0: Array<out IceCandidate>?) {}
+                override fun onAddStream(p0: MediaStream?) {}
+                override fun onRemoveStream(p0: MediaStream?) {}
+                override fun onDataChannel(p0: DataChannel?) {}
+                override fun onRenegotiationNeeded() {}
+            }
+        )
+        if (createdPc == null) {
+            SafeLogger.e("WebRTC", "createPeerConnection returned null")
+            return false
+        }
+        peerConnection = createdPc
+        setupLocalMediaTracks(isVideo)
+        return true
     }
 
     private fun bindRemoteVideoTrack(track: VideoTrack) {

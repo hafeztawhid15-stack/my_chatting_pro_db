@@ -1,14 +1,15 @@
 package com.mychattingpro.features.ai
 
 import android.Manifest
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.speech.RecognizerIntent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
@@ -76,7 +77,9 @@ import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PermMedia
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Schedule
@@ -136,13 +139,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.mychattingpro.core.localization.AppLanguage
 import com.mychattingpro.core.localization.DateTimeFormatters
 import com.mychattingpro.core.theme.ReadTickCyan
+import com.mychattingpro.features.media.VoiceRecorderManager
 import java.io.File
+import java.io.FileInputStream
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -202,12 +208,32 @@ fun GtsacmAiChatScreen(
         }
     }
 
-    DisposableEffect(speechHelper) {
-        onDispose { speechHelper.release() }
+    val voiceRecorder = remember(context) {
+        VoiceRecorderManager(context.applicationContext)
+    }
+    val voiceState by voiceRecorder.state.collectAsStateWithLifecycle()
+
+    DisposableEffect(speechHelper, voiceRecorder) {
+        onDispose {
+            speechHelper.release()
+            voiceRecorder.release()
+        }
+    }
+
+    LaunchedEffect(voiceState.error) {
+        val err = voiceState.error ?: return@LaunchedEffect
+        val displayMsg = if (err.contains("too short", ignoreCase = true)) {
+            context.getString(R.string.gtsacm_ai_voice_recording_short)
+        } else {
+            err
+        }
+        Toast.makeText(context, displayMsg, Toast.LENGTH_SHORT).show()
+        voiceRecorder.clearError()
     }
 
     BackHandler {
         speechHelper.stop()
+        voiceRecorder.stopPlayback()
         onBack()
     }
 
@@ -220,19 +246,46 @@ fun GtsacmAiChatScreen(
         }
     }
 
-    val voiceInputLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-                .orEmpty()
-            if (spoken.isNotBlank()) {
-                inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
-            }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            speechHelper.stop()
+            speakingMessageId = null
+            voiceRecorder.startRecording()
+        } else {
+            Toast.makeText(
+                context,
+                context.getString(R.string.perm_mic_rationale),
+                Toast.LENGTH_SHORT
+            ).show()
         }
+    }
+
+    fun startVoiceNoteCapture() {
+        if (isSending) return
+        speechHelper.stop()
+        speakingMessageId = null
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            voiceRecorder.startRecording()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun sendRecordedVoiceNote() {
+        if (isSending) return
+        val result = voiceRecorder.stopRecording()
+        if (result == null) {
+            return
+        }
+        val (file, durationMs) = result
+        voiceRecorder.clearRecordedStateWithoutDeleting()
+        viewModel.sendVoiceNote(file, durationMs)
     }
 
     var pendingLocationMessage by remember { mutableStateOf<String?>(null) }
@@ -960,6 +1013,19 @@ fun GtsacmAiChatScreen(
                 tonalElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                if (voiceState.isRecording || voiceState.recordedFile != null) {
+                    GtsacmAiVoiceRecordingBar(
+                        isRecording = voiceState.isRecording,
+                        elapsedMs = voiceState.elapsedMs,
+                        amplitude = voiceState.amplitude,
+                        isPlayingPreview = voiceState.isPreviewPlaying,
+                        isSending = isSending,
+                        onStop = { voiceRecorder.stopRecording() },
+                        onCancel = { voiceRecorder.cancelRecording() },
+                        onTogglePreview = { voiceRecorder.togglePreviewPlayback() },
+                        onSend = ::sendRecordedVoiceNote
+                    )
+                } else {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1122,29 +1188,8 @@ fun GtsacmAiChatScreen(
                         }
                     } else {
                         FilledIconButton(
-                            onClick = {
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(
-                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                                    )
-                                    putExtra(
-                                        RecognizerIntent.EXTRA_LANGUAGE,
-                                        selectedAiLanguage.speechLocaleTag.ifBlank { "bn-BD" }
-                                    )
-                                    putExtra(
-                                        RecognizerIntent.EXTRA_PROMPT,
-                                        context.getString(R.string.gtsacm_ai_voice_prompt)
-                                    )
-                                }
-                                runCatching { voiceInputLauncher.launch(intent) }.onFailure {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.gtsacm_ai_voice_unavailable),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
+                            onClick = ::startVoiceNoteCapture,
+                            enabled = !isSending,
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer
@@ -1153,12 +1198,165 @@ fun GtsacmAiChatScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Mic,
-                                contentDescription = stringResource(R.string.gtsacm_ai_voice_prompt)
+                                contentDescription = stringResource(R.string.attach_voice)
                             )
                         }
                     }
                 }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun GtsacmAiVoiceRecordingBar(
+    isRecording: Boolean,
+    elapsedMs: Long,
+    amplitude: Float,
+    isPlayingPreview: Boolean,
+    isSending: Boolean,
+    onStop: () -> Unit,
+    onCancel: () -> Unit,
+    onTogglePreview: () -> Unit,
+    onSend: () -> Unit
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "ai_voice_pulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ai_voice_dot_scale"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        IconButton(
+            onClick = onCancel,
+            modifier = Modifier.testTag("gtsacm_ai_voice_cancel_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.action_cancel),
+                tint = MaterialTheme.colorScheme.error
+            )
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(
+                1.dp,
+                if (isRecording) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+            ),
+            modifier = Modifier.weight(1f)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (isRecording) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .scale(pulseScale)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.error)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = DateTimeFormatters.formatDuration(elapsedMs / 1000L),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (isRecording) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val barFactors = listOf(0.4f, 0.7f, 1.0f, 0.65f, 0.85f, 0.5f, 0.9f, 0.6f, 0.75f, 0.45f)
+                        barFactors.forEachIndexed { idx, factor ->
+                            val dynamicLevel = (0.18f + (amplitude * factor * 0.82f) + ((idx % 3) * 0.06f)).coerceIn(0.18f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height((6 + (16 * dynamicLevel)).dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.attach_voice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        if (isRecording) {
+            FilledIconButton(
+                onClick = onStop,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ),
+                modifier = Modifier.testTag("gtsacm_ai_voice_stop_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Stop,
+                    contentDescription = stringResource(R.string.action_stop)
+                )
+            }
+        } else {
+            IconButton(
+                onClick = onTogglePreview,
+                modifier = Modifier.testTag("gtsacm_ai_voice_preview_button")
+            ) {
+                Icon(
+                    imageVector = if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.action_preview),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        FilledIconButton(
+            onClick = onSend,
+            enabled = !isSending,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
+            modifier = Modifier.testTag("gtsacm_ai_voice_send_button")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Send,
+                contentDescription = stringResource(R.string.action_send)
+            )
         }
     }
 }
@@ -1314,6 +1512,16 @@ private fun AiMessageBubble(
                             }
                         }
                     }
+                    if (message.text.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+                if (message.audioPath != null) {
+                    AiVoiceNoteBubble(
+                        audioPath = message.audioPath,
+                        durationMs = message.audioDurationMs,
+                        isUser = isUser
+                    )
                     if (message.text.isNotBlank()) {
                         Spacer(modifier = Modifier.height(8.dp))
                     }
@@ -2536,3 +2744,154 @@ private fun AiQuotaExhaustedBox(
     }
 }
 
+@Composable
+private fun AiVoiceNoteBubble(
+    audioPath: String,
+    durationMs: Long,
+    isUser: Boolean
+) {
+    val context = LocalContext.current
+    var isPlaying by remember(audioPath) { mutableStateOf(false) }
+    var progress by remember(audioPath) { mutableStateOf(0f) }
+    var playerRef by remember(audioPath) { mutableStateOf<MediaPlayer?>(null) }
+
+    fun releasePlayer() {
+        runCatching {
+            if (playerRef?.isPlaying == true) playerRef?.stop()
+            playerRef?.release()
+        }
+        playerRef = null
+        isPlaying = false
+        progress = 0f
+    }
+
+    DisposableEffect(audioPath) {
+        onDispose { releasePlayer() }
+    }
+
+    LaunchedEffect(isPlaying, playerRef) {
+        while (isPlaying && playerRef != null) {
+            val mp = playerRef
+            if (mp != null) {
+                val total = runCatching { mp.duration }.getOrDefault(0)
+                val pos = runCatching { mp.currentPosition }.getOrDefault(0)
+                if (total > 0) {
+                    progress = (pos.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+            kotlinx.coroutines.delay(100L)
+        }
+    }
+
+    fun togglePlay() {
+        if (isPlaying) {
+            releasePlayer()
+            return
+        }
+        val file = File(audioPath)
+        if (!file.exists()) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.gtsacm_ai_voice_note_unsupported),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                FileInputStream(file).use { fis -> setDataSource(fis.fd) }
+                setVolume(1.0f, 1.0f)
+                prepare()
+                setOnCompletionListener { releasePlayer() }
+                setOnErrorListener { _, _, _ ->
+                    releasePlayer()
+                    true
+                }
+                start()
+            }
+            playerRef = mp
+            isPlaying = true
+        }.onFailure {
+            releasePlayer()
+        }
+    }
+
+    val fgColor = if (isUser) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val accentColor = MaterialTheme.colorScheme.primary
+    val trackBg = fgColor.copy(alpha = 0.22f)
+    val bars = remember { listOf(0.35f, 0.65f, 0.9f, 0.55f, 0.8f, 0.45f, 0.95f, 0.6f, 0.75f, 0.4f, 0.85f, 0.5f) }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .widthIn(min = 190.dp, max = 250.dp)
+            .testTag("gtsacm_ai_voice_note_bubble")
+    ) {
+        FilledIconButton(
+            onClick = ::togglePlay,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = accentColor,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
+            modifier = Modifier.testTag("gtsacm_ai_voice_note_play_button")
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = stringResource(
+                    if (isPlaying) R.string.gtsacm_ai_voice_pause_cd
+                    else R.string.gtsacm_ai_voice_play_cd
+                )
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp)
+            ) {
+                bars.forEachIndexed { idx, heightFraction ->
+                    val threshold = idx.toFloat() / bars.size.toFloat()
+                    val isPlayed = isPlaying && threshold <= progress
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height((6 + (16 * heightFraction)).dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (isPlayed) accentColor else trackBg)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = null,
+                    tint = fgColor.copy(alpha = 0.72f),
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = "${stringResource(R.string.attach_voice)} • ${DateTimeFormatters.formatDuration((durationMs.coerceAtLeast(1000L)) / 1000L)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fgColor.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}

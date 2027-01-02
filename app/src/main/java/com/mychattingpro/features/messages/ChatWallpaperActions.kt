@@ -222,15 +222,37 @@ object ChatWallpaperExporter {
             return@withContext renderBuiltInBitmap(builtIn)
         }
         val localFile = ChatWallpaperOfflineStore.findLocalFile(context, wallpaperId)
-            ?: if (wallpaperId.startsWith("nw:") && imageUrl.startsWith("https://")) {
-                ChatWallpaperOfflineStore.downloadAndSave(context, okHttpClient, wallpaperId, imageUrl, title)
-            } else {
-                null
-            }
         if (localFile != null && localFile.exists() && localFile.length() > 1024L) {
             return@withContext decodeSafeBitmap(localFile)
         }
+        if (wallpaperId.startsWith("nw:") && imageUrl.startsWith("https://")) {
+            return@withContext fetchRemoteBitmapInMemory(okHttpClient, imageUrl)
+        }
         null
+    }
+
+    private fun fetchRemoteBitmapInMemory(okHttpClient: OkHttpClient, imageUrl: String): Bitmap? {
+        return runCatching {
+            val req = okhttp3.Request.Builder().url(imageUrl).get().build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val bytes = resp.body?.bytes() ?: return@runCatching null
+                if (bytes.size < 1024) return@runCatching null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val maxDim = 2400
+                var sample = 1
+                while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeByteArray(
+                    bytes,
+                    0,
+                    bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                )
+            }
+        }.getOrNull()
     }
 
     private fun decodeSafeBitmap(file: File): Bitmap? {

@@ -32,6 +32,7 @@ export interface Env {
   // Optional dedicated TURN server credentials
   CLOUDFLARE_TURN_TOKEN_ID?: string;
   CLOUDFLARE_TURN_API_TOKEN?: string;
+  TURNIX_API_TOKEN?: string;
   STATIC_TURN_URLS?: string;
   STATIC_TURN_USERNAME?: string;
   STATIC_TURN_CREDENTIAL?: string;
