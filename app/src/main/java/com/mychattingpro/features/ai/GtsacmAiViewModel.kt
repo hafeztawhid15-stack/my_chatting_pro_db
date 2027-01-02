@@ -552,7 +552,8 @@ class GtsacmAiViewModel(
                     val localeCode = currentLanguage().code
                     val aiLang = _selectedAiLanguage.value
                     val clock = buildClientClock()
-                    val isProjectBuild = !requestImageGen && (isEditingProject || isLikelyProjectBuildPrompt(text))
+                    val isProjectBuild = !requestImageGen &&
+                        (isEditingProject || isLikelyProjectBuildPrompt(text, historySnapshot))
                     val deviceLocation = if (!requestImageGen && !isProjectBuild && needsDeviceGpsFor(text)) {
                         GtsacmAiLocationHelper.getBestLocationOrNull(appContext)
                     } else {
@@ -1461,14 +1462,37 @@ class GtsacmAiViewModel(
         return MATH_KEYWORDS.any { lower.contains(it) }
     }
 
-    private fun isLikelyProjectBuildPrompt(raw: String): Boolean {
+    private fun isLikelyProjectBuildPrompt(
+        raw: String,
+        history: List<AiChatHistoryItemDto> = emptyList()
+    ): Boolean {
         val lower = raw.lowercase(Locale.ROOT).trim()
         if (lower.isEmpty()) return false
         if (PROJECT_BUILD_KEYWORDS.any { lower.contains(it) }) return true
         val hasExplicitMediaGen = EXPLICIT_MEDIA_GEN_REGEX.containsMatchIn(lower)
         if (hasExplicitMediaGen) return false
-        return PROJECT_BUILD_VERB_REGEX.containsMatchIn(lower) &&
+        if (PROJECT_BUILD_VERB_REGEX.containsMatchIn(lower) &&
             PROJECT_BUILD_NOUN_REGEX.containsMatchIn(lower)
+        ) {
+            return true
+        }
+        // Context-aware follow-up detection (e.g., turn 1: "ki ki wab banate paro" -> turn 2: "Amar Super shop")
+        if (lower.length > 140 || history.isEmpty()) return false
+        val isGreeting = PURE_GREETING_REGEX.matches(lower)
+        val isGeneralQuestion = (lower.endsWith("?") || lower.endsWith("？")) &&
+            FOLLOWUP_QUESTION_REGEX.containsMatchIn(lower)
+        if (isGreeting || isGeneralQuestion) return false
+
+        val recent = history.takeLast(6)
+        val hadProjectContext = recent.any { item ->
+            PROJECT_CONTEXT_REGEX.containsMatchIn(item.text.lowercase(Locale.ROOT))
+        }
+        if (!hadProjectContext) return false
+
+        val looksLikeChoice = PROJECT_CHOICE_REGEX.containsMatchIn(lower) ||
+            (recent.lastOrNull()?.role == "model" &&
+                MODEL_ASKED_PROJECT_REGEX.containsMatchIn(recent.last().text.lowercase(Locale.ROOT)))
+        return looksLikeChoice
     }
 
     private fun isLikelyCodeQuery(raw: String): Boolean {
@@ -1628,7 +1652,27 @@ class GtsacmAiViewModel(
             RegexOption.IGNORE_CASE
         )
         private val PROJECT_BUILD_NOUN_REGEX = Regex(
-            "(\\b(website|web\\s*app|webapp|site|app|apk|software|program|tool|utility|dashboard|portal|system|platform|store|shop|blog|game|bot|extension|plugin|tracker|manager|calculator|converter|crm|erp|pos|cms|saas|script)\\b|ওয়েবসাইট|ওয়েবসাইট|ওয়েব|ওয়েব|সাইট|অ্যাপ|এপ|সফটওয়্যার|সফটওয়্যার|সফ্টওয়্যার|প্রোগ্রাম|টুল|ড্যাশবোর্ড|পোর্টাল|সিস্টেম|প্ল্যাটফর্ম|প্লাটফর্ম|দোকান|শপ|ব্লগ|গেম|বট|এক্সটেনশন|প্লাগইন|ট্র্যাকার|ম্যানেজার|ক্যালকুলেটর|কনভার্টার|স্ক্রিপ্ট)",
+            "(\\b(website|wab\\s*site|wabsite|wab|websait|wepsite|web\\s*app|webapp|site|app|apk|software|softwar|program|tool|utility|dashboard|portal|system|platform|store|shop|supershop|ecommerce|e-commerce|blog|game|bot|extension|plugin|tracker|manager|calculator|converter|crm|erp|pos|cms|saas|script)\\b|ওয়েবসাইট|ওয়েবসাইট|ওয়েব|ওয়েব|সাইট|অ্যাপ|এপ|সফটওয়্যার|সফটওয়্যার|সফ্টওয়্যার|প্রোগ্রাম|টুল|ড্যাশবোর্ড|পোর্টাল|সিস্টেম|প্ল্যাটফর্ম|প্লাটফর্ম|দোকান|শপ|স্টোর|ব্লগ|গেম|বট|এক্সটেনশন|প্লাগইন|ট্র্যাকার|ম্যানেজার|ক্যালকুলেটর|কনভার্টার|স্ক্রিপ্ট)",
+            RegexOption.IGNORE_CASE
+        )
+        private val PURE_GREETING_REGEX = Regex(
+            "^(hi|hello|hey|salam|assalamu alaikum|thanks|thank you|ok|okay|bye|হাই|হ্যালো|সালাম|ধন্যবাদ|ওকে|বাই)[!?.।]*$",
+            RegexOption.IGNORE_CASE
+        )
+        private val FOLLOWUP_QUESTION_REGEX = Regex(
+            "(কিভাবে|কীভাবে|কেন|কত|কোথায়|কোথায়|কবে|কোনটা|কি কি|কী কী|how|why|what|when|where|which|price|cost|time)",
+            RegexOption.IGNORE_CASE
+        )
+        private val PROJECT_CONTEXT_REGEX = Regex(
+            "(\\b(website|wab\\s*site|wabsite|wab|websait|wepsite|web\\s*app|webapp|ecommerce|e-commerce|super\\s*shop|online\\s*shop|landing\\s*page|portfolio|dashboard|portal|android\\s*app|software|softwar|zip\\s*file|html|css|app\\.js)\\b|ওয়েবসাইট|ওয়েবসাইট|ওয়েব|ওয়েব|সুপার\\s*শপ|অনলাইন\\s*শপ|ই-কমার্স|ইকমার্স|পোর্টাল|ড্যাশবোর্ড|সফটওয়্যার|সফটওয়্যার|অ্যান্ড্রয়েড\\s*অ্যাপ|জিপ\\s*ফাইল)",
+            RegexOption.IGNORE_CASE
+        )
+        private val PROJECT_CHOICE_REGEX = Regex(
+            "(\\b(shop|store|supershop|super shop|market|mart|ecommerce|e-commerce|grocery|boutique|pharmacy|restaurant|cafe|hotel|clinic|hospital|school|madrasa|coaching|agency|studio|blog|news|portal|portfolio|dashboard|calculator|game|pos|crm|booking|app|site|web|wab)\\b|শপ|দোকান|স্টোর|মার্কেট|বাজার|ফার্মেসি|রেস্টুরেন্ট|হোটেল|ক্লিনিক|হাসপাতাল|স্কুল|মাদ্রাসা|কোচিং|ব্লগ|নিউজ|পোর্টাল|পোর্টফোলিও|ড্যাশবোর্ড|ক্যালকুলেটর|গেম|বুকিং|অ্যাপ|সাইট|ওয়েব|ওয়েব)",
+            RegexOption.IGNORE_CASE
+        )
+        private val MODEL_ASKED_PROJECT_REGEX = Regex(
+            "(বানাতে চান|কোন ধরনের|নাম কি|কী ধরনের|তৈরি করবো|তৈরি করতে চান|want to build|what kind of|tell me the name|which type)",
             RegexOption.IGNORE_CASE
         )
         private val PROJECT_BUILD_KEYWORDS = listOf(
@@ -1638,12 +1682,14 @@ class GtsacmAiViewModel(
             "build software", "create software", "make software", "build a software", "create a software",
             "android project", "android app", "web app", "webapp", "landing page", "portfolio site", "news website",
             "news portal", "dashboard", "management system", "booking system", "pos system", "chrome extension",
-            "ecommerce website", "e-commerce website", "blog website", "html css js", "with ads", "adsense", "admob",
+            "ecommerce", "e-commerce", "super shop", "supershop", "online shop",
+            "blog website", "html css js", "with ads", "adsense", "admob",
             "ওয়েবসাইট বানা", "ওয়েবসাইট তৈরি", "ওয়েবসাইট তৈরী", "ওয়েবসাইট করে দাও", "ওয়েবসাইট বানা", "ওয়েবসাইট তৈরি",
             "ওয়েবসাইট করে দাও", "ওয়েবসাইট দাও", "ওয়েবসাইট দাও",
             "ওয়েব বানা", "ওয়েব বানা", "ওয়েব তৈরি", "ওয়েব তৈরি", "ওয়েব তৈরী", "ওয়েব তৈরী",
             "ওয়েব বানিয়ে", "ওয়েব বানিয়ে", "ওয়েব করে দাও", "ওয়েব করে দাও", "ওয়েব দাও", "ওয়েব দাও",
             "ওয়েব লাগবে", "ওয়েব লাগবে", "একটা ওয়েব", "একটা ওয়েব", "একটা সাইট", "সাইট বানা", "সাইট দাও",
+            "সুপার শপ", "অনলাইন শপ", "ই-কমার্স", "ইকমার্স", "মুদি দোকান", "দোকানের ওয়েবসাইট", "দোকানের ওয়েবসাইট",
             "সফটওয়্যার বানা", "সফটওয়্যার তৈরি", "সফটওয়্যার তৈরী", "সফটওয়্যার বানা", "সফটওয়্যার তৈরি",
             "অ্যাপ বানা", "অ্যাপ তৈরি", "অ্যাপ তৈরী", "এপ বানা", "এপ তৈরি", "অ্যান্ড্রয়েড অ্যাপ", "অ্যান্ড্রয়েড অ্যাপ",
             "গেম বানা", "গেম তৈরি", "ড্যাশবোর্ড বানা", "পোর্টাল বানা", "ই-কমার্স সাইট", "বুকিং সিস্টেম", "ম্যানেজমেন্ট সিস্টেম",
@@ -1651,6 +1697,7 @@ class GtsacmAiViewModel(
             "এডসেন্স", "অ্যাডসেন্স", "এডমব", "অ্যাডমব",
             "website banao", "website banie", "website baniye", "website toiri", "website dao",
             "web banao", "web banie", "web baniye", "web toiri", "web dao", "web lagbe",
+            "wab banao", "wabsite banao", "wab site banao", "websait banao", "wepsite banao",
             "app banao", "app banie", "app baniye", "app toiri",
             "software banao", "software toiri", "game banao", "zip file dao", "zip banao", "project banao",
             "वेबसाइट बनाओ", "ऐप बनाओ", "सॉफ्टवेयर बनाओ", "ज़िप फाइल", "ویب سائٹ بناؤ", "سافٹ ویئر بناؤ", "ایپ بناؤ"

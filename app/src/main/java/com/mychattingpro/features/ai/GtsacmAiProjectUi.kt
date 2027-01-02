@@ -20,6 +20,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -75,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +87,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -94,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import com.example.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1085,28 +1089,11 @@ private fun WorkspacePreviewTab(
     previewHtml: String
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     var isLaptopMode by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var loadProgress by remember { mutableIntStateOf(100) }
     var jsErrorText by remember { mutableStateOf<String?>(null) }
-
-    val htmlForMode = remember(previewHtml, isLaptopMode) {
-        if (!isLaptopMode) {
-            previewHtml
-        } else {
-            val viewportRegex = Regex("<meta[^>]*name=[\"']viewport[\"'][^>]*>", RegexOption.IGNORE_CASE)
-            val desktopMeta = "<meta name=\"viewport\" content=\"width=1280, initial-scale=0.32, minimum-scale=0.2, maximum-scale=3.0, user-scalable=yes\">"
-            when {
-                viewportRegex.containsMatchIn(previewHtml) -> viewportRegex.replace(previewHtml, desktopMeta)
-                previewHtml.contains("<head", ignoreCase = true) -> {
-                    val m = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(previewHtml)
-                    if (m != null) previewHtml.replaceRange(m.range, "${m.value}\n$desktopMeta")
-                    else "$desktopMeta\n$previewHtml"
-                }
-                else -> "$desktopMeta\n$previewHtml"
-            }
-        }
-    }
 
     Column(
         modifier = Modifier
@@ -1226,37 +1213,59 @@ private fun WorkspacePreviewTab(
             }
         }
 
-        // Live Device Frame
-        Box(
+        // Live Device Frame (dynamically measured for crisp Mobile 1:1 & Desktop 1280px scaling)
+        BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp)
+                .padding(horizontal = if (isLaptopMode) 6.dp else 12.dp, vertical = 10.dp)
         ) {
+            val availableWidthDp = maxWidth
+            val availableHeightDp = maxHeight
+            val phoneFrameWidthDp = if (availableWidthDp < 372.dp) availableWidthDp else 360.dp
+            val laptopFrameWidthDp = availableWidthDp
+            val laptopFrameHeightDp = (availableHeightDp - 18.dp).coerceAtLeast(240.dp).let { maxH ->
+                val idealH = (laptopFrameWidthDp * 0.78f).coerceAtLeast(280.dp)
+                if (idealH > maxH) maxH else idealH
+            }
+            val laptopInnerWidthDp = (laptopFrameWidthDp - 4.dp).value.coerceAtLeast(200f)
+            val laptopInnerWidthPx = with(density) { (laptopFrameWidthDp - 4.dp).toPx().coerceAtLeast(240f) }
+            val desktopViewportWidth = 1280f
+            val desktopDpScaleFloat = (laptopInnerWidthDp / desktopViewportWidth).coerceIn(0.18f, 1.25f)
+            val desktopScalePercent = ((laptopInnerWidthPx / desktopViewportWidth) * 100f).roundToInt().coerceIn(20, 150)
+
+            val htmlForMode = remember(previewHtml, isLaptopMode, desktopDpScaleFloat) {
+                preparePreviewHtmlForMode(
+                    rawHtml = previewHtml,
+                    isLaptopMode = isLaptopMode,
+                    desktopScaleFloat = desktopDpScaleFloat
+                )
+            }
+
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = if (isLaptopMode) {
-                    Modifier.fillMaxWidth()
+                    Modifier.width(laptopFrameWidthDp)
                 } else {
                     Modifier
-                        .widthIn(max = 410.dp)
+                        .width(phoneFrameWidthDp)
                         .fillMaxHeight()
                 }
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     shape = RoundedCornerShape(
-                        topStart = if (isLaptopMode) 12.dp else 20.dp,
-                        topEnd = if (isLaptopMode) 12.dp else 20.dp,
-                        bottomStart = if (isLaptopMode) 2.dp else 16.dp,
-                        bottomEnd = if (isLaptopMode) 2.dp else 16.dp
+                        topStart = if (isLaptopMode) 12.dp else 22.dp,
+                        topEnd = if (isLaptopMode) 12.dp else 22.dp,
+                        bottomStart = if (isLaptopMode) 3.dp else 20.dp,
+                        bottomEnd = if (isLaptopMode) 3.dp else 20.dp
                     ),
                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = if (isLaptopMode) {
                         Modifier
                             .fillMaxWidth()
-                            .fillMaxHeight(0.72f)
+                            .height(laptopFrameHeightDp)
                     } else {
                         Modifier
                             .fillMaxWidth()
@@ -1276,23 +1285,27 @@ private fun WorkspacePreviewTab(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.error.copy(alpha = 0.8f))
+                                    .background(MaterialTheme.colorScheme.error.copy(alpha = 0.85f))
                             )
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f))
+                                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f))
                             )
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isLaptopMode) "$projectName • Desktop (1280px)" else "$projectName • Mobile",
+                                text = if (isLaptopMode) {
+                                    "$projectName • Desktop (1280px • ${(desktopDpScaleFloat * 100f).roundToInt()}%)"
+                                } else {
+                                    "$projectName • Mobile (${phoneFrameWidthDp.value.roundToInt()}px)"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1300,79 +1313,103 @@ private fun WorkspacePreviewTab(
                             )
                         }
 
-                        AndroidView(
-                            factory = { ctx ->
-                                WebView(ctx).apply {
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    settings.allowFileAccess = false
-                                    settings.allowContentAccess = false
-                                    settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                                    settings.useWideViewPort = true
-                                    settings.loadWithOverviewMode = true
-                                    settings.builtInZoomControls = true
-                                    settings.displayZoomControls = false
-                                    settings.defaultTextEncodingName = "UTF-8"
-                                    webChromeClient = object : WebChromeClient() {
-                                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                            loadProgress = newProgress
+                        // Keying by mode & reloadNonce forces a fresh WebView so Mobile <-> Laptop
+                        // never carries over stale zoom scale, viewport width, or scroll offset.
+                        key(isLaptopMode, reloadNonce) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    WebView(ctx).apply {
+                                        settings.javaScriptEnabled = true
+                                        settings.domStorageEnabled = true
+                                        settings.allowFileAccess = false
+                                        settings.allowContentAccess = false
+                                        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                                        settings.builtInZoomControls = true
+                                        settings.displayZoomControls = false
+                                        settings.textZoom = 100
+                                        settings.defaultTextEncodingName = "UTF-8"
+                                        if (isLaptopMode) {
+                                            settings.useWideViewPort = true
+                                            settings.loadWithOverviewMode = true
+                                            setInitialScale(desktopScalePercent)
+                                        } else {
+                                            settings.useWideViewPort = false
+                                            settings.loadWithOverviewMode = false
+                                            setInitialScale(0)
                                         }
+                                        webChromeClient = object : WebChromeClient() {
+                                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                                loadProgress = newProgress
+                                            }
 
-                                        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                                            if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                                jsErrorText = "JS: ${consoleMessage.message()}"
-                                            }
-                                            return super.onConsoleMessage(consoleMessage)
-                                        }
-                                    }
-                                    webViewClient = object : WebViewClient() {
-                                        override fun shouldOverrideUrlLoading(
-                                            view: WebView?,
-                                            request: WebResourceRequest?
-                                        ): Boolean {
-                                            val url = request?.url?.toString().orEmpty()
-                                            if (url.startsWith("https://preview.local") || url.startsWith("about:") || url.startsWith("data:")) {
-                                                return false
-                                            }
-                                            if (url.startsWith("http://") || url.startsWith("https://")) {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        }
-                                                    )
+                                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                                if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                                    jsErrorText = "JS: ${consoleMessage.message()}"
                                                 }
+                                                return super.onConsoleMessage(consoleMessage)
                                             }
-                                            return true
+                                        }
+                                        webViewClient = object : WebViewClient() {
+                                            override fun onPageFinished(view: WebView?, url: String?) {
+                                                super.onPageFinished(view, url)
+                                                view?.scrollTo(0, 0)
+                                            }
+
+                                            override fun shouldOverrideUrlLoading(
+                                                view: WebView?,
+                                                request: WebResourceRequest?
+                                            ): Boolean {
+                                                val url = request?.url?.toString().orEmpty()
+                                                if (url.startsWith("https://preview.local") || url.startsWith("about:") || url.startsWith("data:")) {
+                                                    return false
+                                                }
+                                                if (url.startsWith("http://") || url.startsWith("https://")) {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                                return true
+                                            }
                                         }
                                     }
-                                }
-                            },
-                            update = { webView ->
-                                val tagKey = "$isLaptopMode:$reloadNonce:${htmlForMode.hashCode()}"
-                                if (webView.tag != tagKey) {
-                                    webView.tag = tagKey
-                                    loadProgress = 15
-                                    jsErrorText = null
-                                    webView.settings.useWideViewPort = true
-                                    webView.settings.loadWithOverviewMode = isLaptopMode
-                                    webView.loadDataWithBaseURL(
-                                        "https://preview.local/",
-                                        htmlForMode,
-                                        "text/html",
-                                        "UTF-8",
-                                        null
-                                    )
-                                }
-                            },
-                            onRelease = { webView ->
-                                runCatching {
-                                    webView.stopLoading()
-                                    webView.destroy()
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                                },
+                                update = { webView ->
+                                    val tagKey = "$isLaptopMode:$reloadNonce:$desktopScalePercent:${htmlForMode.hashCode()}"
+                                    if (webView.tag != tagKey) {
+                                        webView.tag = tagKey
+                                        loadProgress = 15
+                                        jsErrorText = null
+                                        if (isLaptopMode) {
+                                            webView.settings.useWideViewPort = true
+                                            webView.settings.loadWithOverviewMode = true
+                                            webView.setInitialScale(desktopScalePercent)
+                                        } else {
+                                            webView.settings.useWideViewPort = false
+                                            webView.settings.loadWithOverviewMode = false
+                                            webView.setInitialScale(0)
+                                        }
+                                        webView.loadDataWithBaseURL(
+                                            "https://preview.local/",
+                                            htmlForMode,
+                                            "text/html",
+                                            "UTF-8",
+                                            null
+                                        )
+                                    }
+                                },
+                                onRelease = { webView ->
+                                    runCatching {
+                                        webView.stopLoading()
+                                        webView.destroy()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
 
@@ -1380,15 +1417,50 @@ private fun WorkspacePreviewTab(
                     Spacer(modifier = Modifier.height(3.dp))
                     Surface(
                         color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp),
+                        shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp),
                         modifier = Modifier
-                            .fillMaxWidth(0.94f)
+                            .fillMaxWidth(0.96f)
                             .height(10.dp)
                     ) {}
                 }
             }
         }
     }
+}
+
+private fun preparePreviewHtmlForMode(
+    rawHtml: String,
+    isLaptopMode: Boolean,
+    desktopScaleFloat: Float
+): String {
+    val viewportRegex = Regex("<meta[^>]*name=[\"']viewport[\"'][^>]*>", RegexOption.IGNORE_CASE)
+    val scaleFormatted = String.format(java.util.Locale.US, "%.2f", desktopScaleFloat.coerceIn(0.18f, 1.25f))
+    val metaTag = if (isLaptopMode) {
+        "<meta name=\"viewport\" content=\"width=1280, initial-scale=$scaleFormatted, minimum-scale=0.15, maximum-scale=3.0, user-scalable=yes\">"
+    } else {
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes\">"
+    }
+    val layoutGuardCss = if (isLaptopMode) {
+        "<style id=\"gtsacm-viewport-guard\">html{width:1280px;min-width:1280px;overflow-x:auto;}body{width:1280px;min-width:1280px;margin:0 auto;overflow-x:auto;box-sizing:border-box;}*,*::before,*::after{box-sizing:border-box;}</style>"
+    } else {
+        "<style id=\"gtsacm-viewport-guard\">html,body{max-width:100% !important;overflow-x:hidden !important;box-sizing:border-box;}*,*::before,*::after{box-sizing:border-box;}img,video,svg,canvas,iframe{max-width:100%;height:auto;}</style>"
+    }
+    var updated = when {
+        viewportRegex.containsMatchIn(rawHtml) -> viewportRegex.replace(rawHtml, metaTag)
+        rawHtml.contains("<head", ignoreCase = true) -> {
+            val m = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(rawHtml)
+            if (m != null) rawHtml.replaceRange(m.range, "${m.value}\n$metaTag")
+            else "$metaTag\n$rawHtml"
+        }
+        else -> "$metaTag\n$rawHtml"
+    }
+    val headClose = Regex("</head>", RegexOption.IGNORE_CASE).find(updated)
+    updated = if (headClose != null) {
+        updated.replaceRange(headClose.range, "$layoutGuardCss\n</head>")
+    } else {
+        "$layoutGuardCss\n$updated"
+    }
+    return updated
 }
 
 @Composable

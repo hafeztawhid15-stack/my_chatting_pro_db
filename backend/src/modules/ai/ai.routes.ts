@@ -443,7 +443,7 @@ function isProjectBuildPrompt(raw: string): boolean {
     'zip file', 'zip', 'project zip', 'source code zip', 'full website', 'complete website',
     'build a website', 'create a website', 'make a website', 'build website', 'create website', 'make website',
     'web app', 'webapp', 'landing page', 'portfolio website', 'portfolio site', 'ecommerce', 'e-commerce',
-    'online shop', 'news portal', 'blog website', 'game website', 'dashboard', 'management system',
+    'online shop', 'super shop', 'supershop', 'grocery', 'retail', 'boutique', 'news portal', 'blog website', 'game website', 'dashboard', 'management system',
     'build an app', 'create an app', 'make an app', 'android app', 'flutter app', 'mobile app', 'ios app',
     'build software', 'create software', 'make software', 'full software', 'complete software', 'desktop app',
     'calculator app', 'todo app', 'quiz app', 'chat app', 'booking app', 'booking system', 'pos system',
@@ -454,6 +454,7 @@ function isProjectBuildPrompt(raw: string): boolean {
     'ওয়েব বানা', 'ওয়েব বানা', 'ওয়েব তৈরি', 'ওয়েব তৈরি', 'ওয়েব তৈরী', 'ওয়েব তৈরী',
     'ওয়েব বানিয়ে', 'ওয়েব বানিয়ে', 'ওয়েব করে দাও', 'ওয়েব করে দাও', 'ওয়েব দাও', 'ওয়েব দাও',
     'ওয়েব লাগবে', 'ওয়েব লাগবে', 'একটা ওয়েব', 'একটা ওয়েব', 'একটা সাইট', 'সাইট বানা', 'সাইট দাও',
+    'সুপার শপ', 'অনলাইন শপ', 'ই-কমার্স', 'ইকমার্স', 'মুদি দোকান', 'দোকানের ওয়েবসাইট', 'দোকানের ওয়েবসাইট',
     'সফটওয়্যার বানা', 'সফটওয়্যার বানা', 'সফটওয়্যার তৈরি', 'সফটওয়্যার তৈরি', 'সফটওয়্যার বানিয়ে', 'সফটওয়্যার বানিয়ে',
     'সফটওয়্যার তৈরী', 'সফটওয়্যার তৈরী', 'সফটওয়্যার করে দাও', 'সফটওয়্যার করে দাও', 'সফ্টওয়্যার বানা',
     'অ্যাপ বানা', 'অ্যাপ তৈরি', 'অ্যাপ তৈরী', 'অ্যাপ বানিয়ে', 'অ্যাপ বানিয়ে', 'এপ বানা', 'এপ তৈরি', 'এপ বানিয়ে',
@@ -462,6 +463,7 @@ function isProjectBuildPrompt(raw: string): boolean {
     'বিজ্ঞাপন যুক্ত', 'বিজ্ঞাপন সহ', 'বিজ্ঞাপনসহ', 'অ্যাডসেন্স', 'এডসেন্স', 'অ্যাডমব', 'এডমব',
     'ল্যান্ডিং পেজ', 'পোর্টফোলিও সাইট', 'ওয়েব অ্যাপ', 'ওয়েব অ্যাপ', 'ই-কমার্স সাইট', 'বুকিং সিস্টেম', 'ম্যানেজমেন্ট সিস্টেম',
     'website banao', 'website baniye', 'website toiri', 'website dao', 'web banao', 'web baniye', 'web toiri', 'web dao', 'web lagbe',
+    'wab banao', 'wabsite banao', 'wab site banao', 'websait banao', 'wepsite banao', 'super shop', 'online shop',
     'app banao', 'app baniye', 'app toiri', 'software banao', 'software toiri', 'game banao', 'zip file dao', 'zip banao', 'project banao',
     'वेबसाइट बनाओ', 'सॉफ्टवेयर बनाओ', 'ऐप बनाओ', 'ज़िप फाइल', 'ویب سائٹ بناؤ', 'سافٹ ویئر بناؤ', 'ایپ بناؤ',
   ];
@@ -472,11 +474,57 @@ function isProjectBuildPrompt(raw: string): boolean {
     /\b(build|create|make|develop|generate|code|design|write)\b/i.test(lower) ||
     /(বানা|তৈরি|তৈরী|করে\s*দাও|লিখে\s*দাও|ডেভেলপ|banao|baniye|banie|toiri|बनाओ|बना|بناؤ)/.test(lower);
   const hasProjectNoun =
-    /\b(website|wab\s*site|wabsite|wab|websait|wepsite|web\s*app|webapp|site|app|apk|software|softwar|program|tool|utility|dashboard|portal|system|platform|store|shop|blog|game|bot|extension|plugin|tracker|manager|calculator|converter|crm|erp|pos|cms|saas|script)\b/i.test(lower) ||
-    /(ওয়েবসাইট|ওয়েবসাইট|ওয়েব|ওয়েব|সাইট|অ্যাপ|এপ|সফটওয়্যার|সফটওয়্যার|সফ্টওয়্যার|প্রোগ্রাম|টুল|ড্যাশবোর্ড|পোর্টাল|সিস্টেম|প্ল্যাটফর্ম|প্লাটফর্ম|দোকান|শপ|ব্লগ|গেম|বট|এক্সটেনশন|প্লাগইন|ট্র্যাকার|ম্যানেজার|ক্যালকুলেটর|কনভার্টার|স্ক্রিপ্ট)/.test(lower);
+    /\b(website|wab\s*site|wabsite|wab|websait|wepsite|web\s*app|webapp|site|app|apk|software|softwar|program|tool|utility|dashboard|portal|system|platform|store|shop|supershop|ecommerce|e-commerce|blog|game|bot|extension|plugin|tracker|manager|calculator|converter|crm|erp|pos|cms|saas|script)\b/i.test(lower) ||
+    /(ওয়েবসাইট|ওয়েবসাইট|ওয়েব|ওয়েব|সাইট|অ্যাপ|এপ|সফটওয়্যার|সফটওয়্যার|সফ্টওয়্যার|প্রোগ্রাম|টুল|ড্যাশবোর্ড|পোর্টাল|সিস্টেম|প্ল্যাটফর্ম|প্লাটফর্ম|দোকান|শপ|স্টোর|ব্লগ|গেম|বট|এক্সটেনশন|প্লাগইন|ট্র্যাকার|ম্যানেজার|ক্যালকুলেটর|কনভার্টার|স্ক্রিপ্ট)/.test(lower);
 
   if (hasBuildVerb && hasProjectNoun && !hasExplicitMediaGen) return true;
   return false;
+}
+
+function isProjectBuildWithHistory(
+  rawMessage: string,
+  history: Array<{ role?: string; text?: string }>
+): boolean {
+  if (isProjectBuildPrompt(rawMessage)) return true;
+  const lower = rawMessage.toLowerCase().trim();
+  if (!lower || lower.length > 140) return false;
+
+  // Exclude greetings, pure questions, or explicit image/video requests
+  const isGreeting =
+    /^(hi|hello|hey|salam|assalamu alaikum|thanks|thank you|ok|okay|bye|হাই|হ্যালো|সালাম|ধন্যবাদ|ওকে|বাই)[!?.।]*$/i.test(
+      lower
+    );
+  const isMediaOnly =
+    /\b(generate|create|make|draw)\s+(an?\s+)?(image|photo|picture|logo|poster|banner|video|reel|clip)\b/i.test(lower) ||
+    /(ছবি\s*(বানা|তৈরি|তৈরী|আঁক|এঁকে)|ভিডিও\s*(বানা|তৈরি|তৈরী|এডিট))/.test(lower);
+  const isGeneralQuestion =
+    /[?？]$/.test(lower) &&
+    /(কিভাবে|কীভাবে|কেন|কত|কোথায়|কোথায়|কবে|কোনটা|কি কি|কী কী|how|why|what|when|where|which|price|cost|time)/i.test(lower);
+  if (isGreeting || isMediaOnly || isGeneralQuestion) return false;
+
+  const recent = history.slice(-6);
+  const hadProjectContext = recent.some((item) => {
+    const t = typeof item?.text === 'string' ? item.text.toLowerCase() : '';
+    if (!t) return false;
+    return (
+      /\b(website|wab\s*site|wabsite|wab|websait|wepsite|web\s*app|webapp|ecommerce|e-commerce|super\s*shop|online\s*shop|landing\s*page|portfolio|dashboard|portal|android\s*app|software|softwar|zip\s*file|html|css|app\.js)\b/i.test(t) ||
+      /(ওয়েবসাইট|ওয়েবসাইট|ওয়েব|ওয়েব|সুপার\s*শপ|অনলাইন\s*শপ|ই-কমার্স|ইকমার্স|পোর্টাল|ড্যাশবোর্ড|সফটওয়্যার|সফটওয়্যার|অ্যান্ড্রয়েড\s*অ্যাপ|জিপ\s*ফাইল)/.test(t)
+    );
+  });
+
+  if (!hadProjectContext) return false;
+
+  // Short follow-up naming a business/shop/website type right after discussing websites/apps
+  const looksLikeProjectChoiceOrName =
+    /\b(shop|store|supershop|super shop|market|mart|ecommerce|e-commerce|grocery|boutique|pharmacy|restaurant|cafe|hotel|clinic|hospital|school|madrasa|coaching|agency|studio|blog|news|portal|portfolio|dashboard|calculator|game|pos|crm|booking|app|site|web|wab)\b/i.test(lower) ||
+    /(শপ|দোকান|স্টোর|মার্কেট|বাজার|ফার্মেসি|রেস্টুরেন্ট|হোটেল|ক্লিনিক|হাসপাতাল|স্কুল|মাদ্রাসা|কোচিং|ব্লগ|নিউজ|পোর্টাল|পোর্টফোলিও|ড্যাশবোর্ড|ক্যালকুলেটর|গেম|বুকিং|অ্যাপ|সাইট|ওয়েব|ওয়েব)/.test(lower) ||
+    (recent.length >= 2 &&
+      recent[recent.length - 1]?.role === 'model' &&
+      /(বানাতে চান|কোন ধরনের|নাম কি|কী ধরনের|তৈরি করবো|তৈরি করতে চান|want to build|what kind of|tell me the name|which type)/i.test(
+        recent[recent.length - 1]?.text ?? ''
+      ));
+
+  return looksLikeProjectChoiceOrName;
 }
 
 function sanitizeProjectRelativePath(raw: string): string | null {
@@ -605,7 +653,7 @@ CODING, PROGRAMMING & ERROR-FIXING EXPERTISE:
 - You are an expert senior software engineer proficient in: Kotlin, Android Jetpack Compose, Java, Python, JavaScript/TypeScript, React, Next.js, Node.js, Cloudflare Workers, HTML/CSS, SQL/PostgreSQL, C/C++, C#, PHP, Dart/Flutter, Go, Rust, Bash, Git, REST/WebSocket APIs, algorithms, data structures, and debugging.
 - When fixing an error, stack trace, or bug: first pinpoint the exact root cause in 1-2 short, clear sentences, then provide the complete, fixed, copy-ready code with zero missing imports or placeholders.
 - Double-check syntax, imports, types, edge cases, and null safety before answering.
-- In TEXT CHAT: give complete, clean, runnable, copy-ready code inside proper fenced markdown code blocks (e.g., \`\`\`kotlin ... \`\`\`) with brief, crystal-clear explanations of the fix or usage.
+- In TEXT CHAT: for standalone Q&A or debugging snippets, give complete, clean, runnable code inside fenced markdown code blocks — **EXCEPT when PROJECT BUILDER & ZIP PACKAGING MODE is active below, in which case NEVER output fenced code blocks outside \`\`\`gtsacm_project\`\`\`!**
 - In AUDIO/VIDEO CALLS: explain the bug, logic, or solution simply in plain everyday spoken words (NEVER read out curly braces, semicolons, backticks, or raw code syntax aloud).
 
 MATH, SCIENCE & PROBLEM SOLVING EXPERTISE:
@@ -637,8 +685,10 @@ PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL — MULTI-FILE QUALITY OVER SPEED
 - STRICT JSON VALIDITY: properly escape quotes (\\"), backslashes (\\\\), and newlines (\\n) inside every string. NO trailing commas, NO comments inside JSON.
 - ALWAYS include a clear "description" for EVERY file telling the user exactly what code lives inside that file (written in the reply language).
 - STRICT MULTI-FILE RULE (NEVER RETURN ONLY 1 FILE FOR A WEBSITE):
-  - For websites / web apps (type: "website"), ALWAYS output AT LEAST THREE separate complete files: \`index.html\`, \`styles.css\`, and \`app.js\` (plus optional extra files like \`data.js\` or \`README.md\` when helpful). NEVER put all CSS and JS inline inside one single \`index.html\`!
-  - Make it visually stunning, modern, cohesive, and fully responsive for BOTH mobile (390px) and laptop (1280px) viewports!
+  - For websites / web apps / super shops / e-commerce / stores / portals / dashboards (type: "website"), **ALWAYS use pure standalone HTML5 + CSS3 + Vanilla JavaScript** with AT LEAST THREE separate complete files: \`index.html\`, \`styles.css\`, and \`app.js\` (plus optional extra files like \`data.js\` or \`README.md\` when helpful).
+  - **NEVER output React, Next.js, TSX, JSX, Vue, Angular, or \`app/page.tsx\` for a website request** unless the user explicitly asks for React / Next.js / TSX / Vue by name! Pure HTML/CSS/JS is MANDATORY so the user's in-app Mobile & Laptop Live Preview works instantly right out of the ZIP!
+  - NEVER put all CSS and JS inline inside one single \`index.html\`!
+  - Make it visually stunning, modern, cohesive, and genuinely responsive with proper CSS media queries for BOTH mobile (360px–420px) and desktop/laptop (1280px+) viewports!
   - Use clean relative links: \`<link rel="stylesheet" href="styles.css">\` and \`<script src="app.js"></script>\` (our app automatically inlines them into the live preview sandbox and keeps all separate files in the downloadable ZIP).
   - Do NOT rely on random external image URLs (such as images.unsplash.com) that may fail or block loading inside the offline preview WebView. Instead, use tasteful inline SVG illustrations, CSS gradients, geometric art, or crisp emoji/icon badges so 100% of the design renders beautifully immediately.
   - Ensure every button, cart, modal, search box, filter, tab, and form actually works in \`app.js\` with zero runtime errors.
@@ -654,7 +704,7 @@ PROJECT BUILDER & ZIP PACKAGING MODE (CRITICAL — MULTI-FILE QUALITY OVER SPEED
   1. ${isProjectEdit ? 'Exactly what changes/fixes you made inside the ZIP files.' : 'What project/website was built and its key features.'}
   2. Brief bullet list of the exact file names (e.g. \`index.html\`, \`styles.css\`, \`app.js\`) and what lives in each.
   3. Tell the user that ALL code is packaged inside the ZIP card pins below — tap any file pin to inspect its code, tap **Preview** at the top-right corner (or inside the card) to view Mobile/Laptop live preview, download the ZIP, or send a photo/voice/text edit request.
-- ABSOLUTELY ZERO RAW CODE OUTSIDE \`\`\`gtsacm_project: NEVER output \`\`\`html, \`\`\`css, \`\`\`js, \`\`\`javascript, \`\`\`json, \`\`\`kotlin, \`\`\`xml, or any other fenced code block or raw HTML/CSS/JS snippet outside the single \`\`\`gtsacm_project block! 100% of source code belongs ONLY inside the JSON "files" array so the chat stays spotless like Google AI Studio.
+- ABSOLUTELY ZERO RAW CODE OUTSIDE \`\`\`gtsacm_project: NEVER output \`\`\`html, \`\`\`css, \`\`\`js, \`\`\`javascript, \`\`\`tsx, \`\`\`jsx, \`\`\`ts, \`\`\`json, \`\`\`kotlin, \`\`\`xml, or any other fenced code block or raw HTML/CSS/JS/TSX snippet outside the single \`\`\`gtsacm_project block! 100% of source code belongs ONLY inside the JSON "files" array so the chat stays spotless like Google AI Studio.
 `
     : ''
 }
@@ -1434,7 +1484,21 @@ aiRoutes.post(
       ? rawConfiguredModel
       : '';
     const isProjectBuild =
-      mode === 'chat' && (isEditingExistingProject || isProjectBuildPrompt(message));
+      mode === 'chat' &&
+      (isEditingExistingProject || isProjectBuildWithHistory(message, rawHistory));
+
+    if (isProjectBuild) {
+      // Strong trailing reminder so even fast models (gemini-flash-latest in mega_fast mode)
+      // NEVER dump raw Next.js/React/HTML code outside the ZIP JSON block.
+      const userAskedFramework = /\b(react|next\.?js|tsx|jsx|vue|angular|svelte|flutter|kotlin|android|java|python|php)\b/i.test(
+        message
+      );
+      userParts.push({
+        text: userAskedFramework
+          ? '[DELIVERY FORMAT — MANDATORY]: Put 100% of source code inside ONE ```gtsacm_project JSON block (with "name", "type", "files", "previewHtml": null, "nextSteps"). Write ZERO fenced code blocks outside it.'
+          : '[DELIVERY FORMAT — MANDATORY]: Build this as a pure standalone multi-file HTML5 + CSS3 + Vanilla JS website ("index.html", "styles.css", "app.js" — NO React/Next.js/TSX/JSX) inside ONE ```gtsacm_project JSON block so the in-app Mobile & Laptop Live Preview and ZIP download work immediately. Write ZERO code blocks outside ```gtsacm_project.',
+      });
+    }
 
     const orderedModels: string[] = isProjectBuild
       ? modelTier === 'mega_fast'

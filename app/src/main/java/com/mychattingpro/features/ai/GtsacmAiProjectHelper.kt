@@ -138,7 +138,7 @@ object GtsacmAiProjectHelper {
             .filterNot { line ->
                 val trimmed = line.trim().lowercase(Locale.ROOT)
                 trimmed.matches(
-                    Regex("^(?:\\*\\*|#+|\\d+[.)])?\\s*`?[a-z0-9_./-]+\\.(?:html|htm|css|js|mjs|ts|tsx|kt|java|xml|py|php|sql|json|kts|gradle)`?\\s*:?\\s*(?:\\*\\*)?$")
+                    Regex("^(?:\\*\\*|#+|\\d+[.)]|//|/\\*|<!--)?\\s*`?[a-z0-9_./-]+\\.(?:html|htm|css|js|mjs|ts|tsx|jsx|kt|java|xml|py|php|sql|json|kts|gradle)`?\\s*:?\\s*(?:\\*\\*|\\*/|-->)?$")
                 )
             }
             .joinToString("\n")
@@ -577,7 +577,23 @@ object GtsacmAiProjectHelper {
                 extracted[0].content.contains("<style", ignoreCase = true) ||
                 extracted[0].content.contains("<div", ignoreCase = true))
 
-        if (extracted.size < 2 && !isSingleStandaloneHtml) return null
+        val isSingleSubstantialAppFile = extracted.size == 1 && run {
+            val single = extracted[0]
+            val lineCount = single.content.lines().size
+            val ext = single.path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val isAppExt = ext in setOf("tsx", "jsx", "ts", "js", "mjs", "css", "kt", "java", "py", "php", "xml", "sql")
+            val hasStructure = single.content.contains("export default", ignoreCase = false) ||
+                single.content.contains("function ", ignoreCase = false) ||
+                single.content.contains("class ", ignoreCase = false) ||
+                single.content.contains("fun ", ignoreCase = false) ||
+                single.content.contains("return (", ignoreCase = false) ||
+                single.content.contains("<div", ignoreCase = true) ||
+                single.content.contains("<header", ignoreCase = true) ||
+                single.content.contains("import React", ignoreCase = true)
+            isAppExt && (lineCount >= 12 || (single.content.length >= 260 && hasStructure))
+        }
+
+        if (extracted.size < 2 && !isSingleStandaloneHtml && !isSingleSubstantialAppFile) return null
 
         val isWeb = extracted.any { it.path.endsWith(".html", ignoreCase = true) || it.path.endsWith(".htm", ignoreCase = true) }
         val isAndroid = extracted.any {
@@ -859,6 +875,8 @@ object GtsacmAiProjectHelper {
             "css" -> "styles.css"
             "javascript", "js" -> "app.js"
             "typescript", "ts" -> "app.ts"
+            "tsx" -> "app/page.tsx"
+            "jsx" -> "App.jsx"
             "kotlin", "kt" -> "MainActivity.kt"
             "java" -> "MainActivity.java"
             "xml" -> "layout_$index.xml"
